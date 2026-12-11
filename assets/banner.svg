@@ -1,0 +1,161 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 480" width="1200" height="480" role="img" aria-label="格城——等距方块城市横幅">
+  <title>格城 GECHENG</title>
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#dcefe6"/>
+      <stop offset="1" stop-color="#f6f8ee"/>
+    </linearGradient>
+    <clipPath id="groundClip">
+      <polygon points="198,60 630,276 390,396 -42,180"/>
+    </clipPath>
+  </defs>
+
+  <rect width="1200" height="480" fill="url(#sky)"/>
+  <circle cx="1045" cy="88" r="34" fill="#f4d98c" opacity="0.85"/>
+  <g fill="#ffffff" opacity="0.75">
+    <ellipse cx="830" cy="96" rx="72" ry="20"/>
+    <ellipse cx="880" cy="82" rx="48" ry="16"/>
+    <ellipse cx="1085" cy="170" rx="88" ry="22"/>
+    <ellipse cx="1140" cy="156" rx="50" ry="16"/>
+  </g>
+
+  <!-- 地面：滨海平原 -->
+  <ellipse cx="300" cy="392" rx="330" ry="34" fill="#9db8a4" opacity="0.35"/>
+  <polygon points="198,60 630,276 390,396 -42,180" fill="#b9dca6"/>
+  <g clip-path="url(#groundClip)" stroke="#ffffff" stroke-opacity="0.38" stroke-width="1.5">
+    <path d="M-60 132 L510 90 M-12 156 L558 102 M36 180 L606 114 M84 204 L654 126 M132 228 L702 138" fill="none"/>
+    <path d="M96 300 L630 252 M144 324 L678 264 M192 348 L726 276" fill="none"/>
+    <path d="M198 60 L6 180 M246 84 L54 204 M294 108 L102 228 M342 132 L150 252 M390 156 L198 276 M438 180 L246 300 M486 204 L294 324 M534 228 L342 348 M582 252 L390 372" fill="none"/>
+    <path d="M198 60 L630 276 M150 84 L582 300 M102 108 L534 324 M54 132 L486 348 M6 156 L438 372" fill="none"/>
+  </g>
+  <!-- 水体与山地 -->
+  <g>
+    <polygon points="294,300 342,324 342,372 294,348" fill="#a9cdea"/>
+    <polygon points="342,324 390,348 390,396 342,372" fill="#9cc3e6"/>
+    <polygon points="390,348 438,372 390,396 342,372" fill="#a9cdea"/>
+    <polygon points="198,60 246,84 198,108 150,84" fill="#d3d8db"/>
+    <polygon points="246,84 294,108 246,132 198,108" fill="#c3c9cc"/>
+  </g>
+  <!-- 道路 -->
+  <g fill="none" stroke="#8f9791" stroke-width="15" stroke-linejoin="round" opacity="0.9">
+    <polyline points="54,228 150,252 246,276 294,300 342,324 390,348"/>
+    <polyline points="582,276 534,300 486,324 438,348 390,372"/>
+  </g>
+  <g fill="none" stroke="#cfd4cc" stroke-width="2" stroke-dasharray="10 12">
+    <polyline points="54,228 150,252 246,276 294,300 342,324 390,348"/>
+  </g>
+
+  <!-- 建筑：住宅（暖绿米白） -->
+  <g>
+    <polygon points="246,126 280,143 246,160 212,143" fill="#f6ead0"/>
+    <polygon points="212,143 246,160 246,190 212,173" fill="#e6d2a8"/>
+    <polygon points="280,143 246,160 246,190 280,173" fill="#d3ba8a"/>
+    <polygon points="294,122 328,139 328,180 294,197" fill="#e9dcc0" opacity="0"/>
+    <polygon points="150,130 184,147 184,177 150,194" fill="#e6d2a8"/>
+    <polygon points="184,147 218,130 218,160 184,177" fill="#d3ba8a"/>
+    <polygon points="150,113 184,130 150,147 116,130" fill="#f6ead0"/>
+    <polygon points="116,130 150,147 150,177 116,160" fill="#e6d2a8"/>
+  </g>
+  <!-- 高层住宅 -->
+  <g>
+    <polygon points="294,122 328,139 294,156 260,139" fill="#f8efdb"/>
+    <polygon points="260,139 294,156 294,238 260,221" fill="#e9dcc0"/>
+    <polygon points="328,139 294,156 294,238 328,221" fill="#d8c49c"/>
+    <g fill="#ffffff" opacity="0.85">
+      <polygon points="270,150 282,156 282,166 270,160"/>
+      <polygon points="270,172 282,178 282,188 270,182"/>
+      <polygon points="270,194 282,200 282,210 270,204"/>
+      <polygon points="306,156 318,150 318,160 306,166"/>
+      <polygon points="306,178 318,172 318,182 306,188"/>
+      <polygon points="306,200 318,194 318,204 306,210"/>
+    </g>
+  </g>
+  <!-- 商业（天蓝） -->
+  <g>
+    <polygon points="342,160 376,177 342,194 308,177" fill="#a9d0f0"/>
+    <polygon points="308,177 342,194 342,238 308,221" fill="#82b4de"/>
+    <polygon points="376,177 342,194 342,238 376,221" fill="#6396c6"/>
+    <g fill="#ffffff" opacity="0.8">
+      <polygon points="318,184 330,190 330,200 318,194"/>
+      <polygon points="354,190 366,184 366,194 354,200"/>
+      <polygon points="354,212 366,206 366,216 354,222"/>
+    </g>
+    <polygon points="486,180 520,197 486,214 452,197" fill="#a9d0f0"/>
+    <polygon points="452,197 486,214 486,262 452,245" fill="#82b4de"/>
+    <polygon points="520,197 486,214 486,262 520,245" fill="#6396c6"/>
+    <polygon points="390,234 424,251 390,268 356,251" fill="#a9d0f0"/>
+    <polygon points="356,251 390,268 390,310 356,293" fill="#82b4de"/>
+    <polygon points="424,251 390,268 390,310 424,293" fill="#6396c6"/>
+  </g>
+  <!-- 工业（暖黄浅褐） -->
+  <g>
+    <polygon points="534,272 568,289 534,306 500,289" fill="#ecc27e"/>
+    <polygon points="500,289 534,306 534,334 500,317" fill="#d9a45b"/>
+    <polygon points="568,289 534,306 534,334 568,317" fill="#bd8a45"/>
+    <polygon points="552,250 562,255 562,272 552,267" fill="#8a6a3e"/>
+    <polygon points="438,318 472,335 438,352 404,335" fill="#ecc27e"/>
+    <polygon points="404,335 438,352 438,382 404,365" fill="#d9a45b"/>
+    <polygon points="472,335 438,352 438,382 472,365" fill="#bd8a45"/>
+  </g>
+  <!-- 燃煤电站（深炭灰 + 橙色警示纹） -->
+  <g>
+    <polygon points="390,190 424,207 390,224 356,207" fill="#6b7178"/>
+    <polygon points="356,207 390,224 390,262 356,245" fill="#4c5157"/>
+    <polygon points="424,207 390,224 390,262 424,245" fill="#3a3e44"/>
+    <polygon points="424,207 390,224 390,238 424,221" fill="#e08a3c"/>
+    <polygon points="404,152 414,157 414,190 404,185" fill="#555a60"/>
+  </g>
+  <!-- 算力中心（蓝白机柜 + 青色呼吸灯带） -->
+  <g>
+    <polygon points="150,150 184,167 150,184 116,167" fill="#eef4fa"/>
+    <polygon points="116,167 150,184 150,238 116,221" fill="#cfe0ef"/>
+    <polygon points="184,167 150,184 150,238 184,221" fill="#a9c2dc"/>
+    <polygon points="184,167 150,184 150,196 184,179" fill="#2dd4bf"/>
+    <polygon points="116,167 150,184 150,192 116,175" fill="#67e8d4"/>
+    <g fill="#5b87b0" opacity="0.8">
+      <polygon points="126,190 138,196 138,204 126,198"/>
+      <polygon points="126,208 138,214 138,222 126,216"/>
+      <polygon points="162,196 174,190 174,198 162,204"/>
+      <polygon points="162,214 174,208 174,216 162,222"/>
+    </g>
+  </g>
+  <!-- AI 自动化工厂（灰橙、无烟囱） -->
+  <g>
+    <polygon points="438,266 472,283 438,300 404,283" fill="#ddd5c8"/>
+    <polygon points="404,283 438,300 438,334 404,317" fill="#b3a893"/>
+    <polygon points="472,283 438,300 438,334 472,317" fill="#93876f"/>
+    <polygon points="472,283 438,300 438,310 472,293" fill="#e08a3c"/>
+    <polygon points="438,266 472,283 438,292 404,275" fill="#f0e8d8" opacity="0.6"/>
+  </g>
+  <!-- 住宅 B -->
+  <g>
+    <polygon points="246,216 280,233 246,250 212,233" fill="#f6ead0"/>
+    <polygon points="212,233 246,250 246,286 212,269" fill="#e6d2a8"/>
+    <polygon points="280,233 246,250 246,286 280,269" fill="#d3ba8a"/>
+    <polygon points="294,240 328,257 294,274 260,257" fill="#f2e7cd"/>
+    <polygon points="260,257 294,274 294,306 260,289" fill="#dfc99e"/>
+    <polygon points="328,257 294,274 294,306 328,289" fill="#cbb27f"/>
+  </g>
+  <!-- 公园与绿化 -->
+  <g>
+    <circle cx="138" cy="240" r="13" fill="#6fae6d"/>
+    <circle cx="166" cy="254" r="11" fill="#5d9c5f"/>
+    <circle cx="150" cy="264" r="9" fill="#7fbb7c"/>
+    <rect x="147" y="248" width="5" height="12" fill="#8a6a3e"/>
+    <circle cx="330" cy="286" r="10" fill="#6fae6d"/>
+    <circle cx="216" cy="196" r="9" fill="#7fbb7c"/>
+    <circle cx="590" cy="258" r="10" fill="#6fae6d"/>
+    <circle cx="560" cy="280" r="8" fill="#5d9c5f"/>
+  </g>
+  <!-- 高压线杆 -->
+  <g stroke="#6b7178" stroke-width="3">
+    <path d="M470 214 L470 246 M390 228 L390 262 M310 242 L310 276" fill="none"/>
+  </g>
+
+  <!-- 标题 -->
+  <text x="758" y="212" font-family="'PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="96" font-weight="800" letter-spacing="8" fill="#1f3d34">格城</text>
+  <text x="766" y="262" font-family="'Segoe UI',Helvetica,Arial,sans-serif" font-size="30" font-weight="700" letter-spacing="14" fill="#3f7d6b">GECHENG</text>
+  <text x="764" y="314" font-family="'PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="28" fill="#46685c">在方格里，建一座会算账的城市。</text>
+  <text x="764" y="352" font-family="'Segoe UI',Helvetica,Arial,sans-serif" font-size="19" fill="#7a9189">roads &#183; zones &#183; power &#183; taxes &#183; an AI-wise city</text>
+  <text x="764" y="402" font-family="'Segoe UI',Helvetica,Arial,sans-serif" font-size="16" letter-spacing="2" fill="#9db8a4">macOS desktop &#183; Tauri 2 &#183; Rust + Three.js &#183; MIT</text>
+</svg>

@@ -1,0 +1,28 @@
+# Rust
+/target/
+**/target/
+*.rs.bk
+# Node / pnpm
+node_modules/
+dist/
+build/
+.vite/
+*.tsbuildinfo
+# Tauri
+src-tauri/target/
+*.dmg
+*.app/
+# 本地检查与打包产物（tech-architecture §2.1：不入库）
+/artifacts/
+# 本地密钥与环境（绝不入库）
+.env
+.env.*
+!.env.example
+ai-secrets.json
+ai-quota.json
+# macOS
+.DS_Store
+# 工作区与工具状态
+.worktrees/
+.omc/
+.claude/settings.local.json
