@@ -90,7 +90,11 @@ fn repeated_placement_rejected_keeps_hash_after_first() {
     // 但城市资源没变：国库、地块、回放条目数都与第一次之后相同（见下）。
     assert_eq!(engine.state().treasury_cents, after_first_treasury);
     assert_eq!(engine.state().tiles[20 * 64 + 20].road_mask, 0);
-    assert_eq!(engine.export_replay().len(), 1, "越界/占用跳过不入回放流");
+    assert_eq!(
+        engine.export_replay().len(),
+        2,
+        "拒绝的指令同样写入回放流（§5.3、§6.2）"
+    );
 }
 
 #[test]
@@ -102,4 +106,34 @@ fn display_version_and_render_seq_do_not_affect_state_hash() {
     assert_ne!(full_a.display_version, full_b.display_version);
     assert_eq!(engine.compute_state_hash(), hash, "展示版本号不入哈希");
     assert_eq!(full_a.state_seq, engine.state_seq());
+}
+
+#[test]
+fn replay_including_rejected_commands_keeps_command_seq_and_hash() {
+    let mut engine = SimEngine::new_with_seed(test_seed(), "city-reject-replay").unwrap();
+    // 成功、重复、越界、拖拽各一，覆盖四种结果路径
+    let _ = engine.apply_command(road(12, 12));
+    let _ = engine.apply_command(road(12, 12));
+    let _ = engine.apply_command(road(-1, 0));
+    let _ = engine.apply_command(SimCommand::PlaceRoadPath {
+        start: TileCoord { x: 0, y: 0 },
+        end: TileCoord { x: 5, y: 0 },
+        bend: BendDirection::HorizontalFirst,
+    });
+    assert_eq!(engine.state().command_seq, 4);
+    assert_eq!(engine.export_replay().len(), 4, "每条指令都入回放流");
+
+    let original = engine.compute_state_hash();
+    let replay = engine.export_replay().to_vec();
+    let replayed = SimEngine::replay_from_seed(test_seed(), "city-reject-replay", &replay).unwrap();
+    assert_eq!(
+        replayed.state().command_seq,
+        4,
+        "回放后 command_seq 不得变小"
+    );
+    assert_eq!(
+        replayed.compute_state_hash(),
+        original,
+        "回放哈希应与原状态一致"
+    );
 }

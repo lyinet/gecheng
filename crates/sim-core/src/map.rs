@@ -26,15 +26,23 @@ pub fn coord_to_index(coord: TileCoord) -> Option<u16> {
     Some((coord.y as u16) * WIDTH + (coord.x as u16))
 }
 
-/// 将行主序下标转为格网坐标；下标越界返回 `None`（防越界读取）。
-pub fn index_to_coord(index: u16) -> Option<TileCoord> {
+/// 将行主序下标转为格网坐标（骨架 87f4038 的公开签名：全函数，不做越界判定）。
+///
+/// 下标 ≥ 4096 时返回的坐标已在地图外，调用方需再用 [`coord_to_index`] 校验；
+/// 内核内部需要「越界返回 None」时用 [`try_index_to_coord`]。
+pub fn index_to_coord(index: u16) -> TileCoord {
+    TileCoord {
+        x: i32::from(index % WIDTH),
+        y: i32::from(index / WIDTH),
+    }
+}
+
+/// 将行主序下标转为格网坐标；下标越界返回 `None`（内核内部安全版本）。
+pub fn try_index_to_coord(index: u16) -> Option<TileCoord> {
     if usize::from(index) >= COUNT {
         return None;
     }
-    Some(TileCoord {
-        x: i32::from(index % WIDTH),
-        y: i32::from(index / WIDTH),
-    })
+    Some(index_to_coord(index))
 }
 
 /// 4 邻接坐标，固定顺序 N、E、S、W（越界坐标原样返回，调用方自行 `coord_to_index` 过滤）。
@@ -91,8 +99,9 @@ mod tests {
     #[test]
     fn index_and_coord_roundtrip_and_bounds() {
         for index in [0u16, 63, 64, 4095] {
-            let coord = index_to_coord(index).unwrap();
+            let coord = index_to_coord(index);
             assert_eq!(coord_to_index(coord), Some(index));
+            assert_eq!(try_index_to_coord(index), Some(coord));
         }
         assert_eq!(
             coord_to_index(TileCoord { x: 0, y: 0 }),
@@ -110,7 +119,12 @@ mod tests {
             "y 方向步进 64"
         );
         assert_eq!(coord_to_index(TileCoord { x: 63, y: 63 }), Some(4095));
-        assert_eq!(index_to_coord(4096), None, "下标 4096 越界");
+        assert_eq!(try_index_to_coord(4096), None, "下标 4096 越界");
+        assert_eq!(
+            index_to_coord(4096),
+            TileCoord { x: 0, y: 64 },
+            "全函数版本照骨架语义换算，越界由调用方校验"
+        );
     }
 
     #[test]

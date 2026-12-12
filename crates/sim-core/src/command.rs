@@ -9,8 +9,8 @@
 //!   `road_mask`，`state_seq + 1`，写回放流。
 
 use sim_protocol::types::{
-    CommandErrorCode, CommandResult, RejectedTile, ReplayEntry, SimCommand, TileCoord,
-    TileOccupancy, TileRejectReason, TileSnapshot,
+    CommandErrorCode, CommandResult, RejectedTile, TileCoord, TileOccupancy, TileRejectReason,
+    TileSnapshot,
 };
 
 use crate::finance;
@@ -26,7 +26,6 @@ impl SimEngine {
         &mut self,
         command_id: u64,
         coord: TileCoord,
-        original_cmd: SimCommand,
     ) -> (CommandResult, Vec<TileSnapshot>) {
         let snapshot_seq = self.state_seq();
         let epoch = self.city_epoch();
@@ -140,13 +139,6 @@ impl SimEngine {
             state.tiles[idx as usize].road_mask = compute_road_mask(&state.tiles, idx);
         }
 
-        // 6) 写回放流
-        state.replay_log.push(ReplayEntry {
-            tick: state.tick,
-            command_seq: command_id,
-            command: original_cmd,
-        });
-
         let dirty: Vec<TileSnapshot> = affected
             .iter()
             .map(|&idx| state.tiles[idx as usize].clone())
@@ -170,9 +162,7 @@ impl SimEngine {
 
 /// 计算某格的道路 4-bit 邻接掩码（四邻均为道路时置位）。
 pub fn compute_road_mask(tiles: &[TileSnapshot], index: u16) -> u8 {
-    let Some(coord) = crate::map::index_to_coord(index) else {
-        return 0;
-    };
+    let coord = crate::map::index_to_coord(index);
     let mut mask = 0u8;
     for (neighbor, bit) in cardinal(coord).into_iter().zip(CARDINAL_ROAD_BITS) {
         if let Some(n_idx) = coord_to_index(neighbor) {

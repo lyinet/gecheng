@@ -268,6 +268,14 @@ impl SimEngine {
         let epoch = self.city_epoch;
         let seq = self.state_seq;
 
+        // 每条指令一分配 command_seq 就写入回放流，不论接受、跳过还是拒绝
+        // （tech-architecture §5.3、§6.2）。回放时被拒绝的指令会重新执行并得到同样的结果。
+        self.state.replay_log.push(ReplayEntry {
+            tick: self.state.tick,
+            command_seq: command_id,
+            command: cmd.clone(),
+        });
+
         match cmd.clone() {
             SimCommand::PlaceRoadPath { start, end, .. } => {
                 // 0.0.0.1：只收单格（start == end）；拖拽批量留到 0.0.0.2
@@ -277,7 +285,7 @@ impl SimEngine {
                         Vec::new(),
                     );
                 }
-                self.place_road_single(command_id, start, cmd)
+                self.place_road_single(command_id, start)
             }
             SimCommand::PlacePowerLinePath { .. } => (
                 command::unsupported_result(command_id, epoch, seq, "place_power_line_path"),

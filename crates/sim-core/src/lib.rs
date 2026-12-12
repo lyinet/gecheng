@@ -18,4 +18,6 @@ pub mod save;
 pub mod state;
 
 pub use command::ROAD_BASIC_DEF_ID;
+// 保持 0.0.0.1 冻结接口：骨架期坐标换算从 crate 根导出，拆分模块后在此重导出
+pub use map::{coord_to_index, index_to_coord};
 pub use state::*;
