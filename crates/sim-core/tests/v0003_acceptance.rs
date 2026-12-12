@@ -19,7 +19,6 @@ use sim_protocol::types::{
 
 const SEED: [u8; 32] = [0x73; 32];
 const CITY: &str = "city-v0003-acceptance";
-const ROAD_COST: i64 = 10_000;
 const ZONE_COST: i64 = 5_000;
 
 fn engine() -> SimEngine {
