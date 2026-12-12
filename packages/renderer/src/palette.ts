@@ -40,6 +40,12 @@ export const SCENE_COLORS = {
   hoverInvalid: 0xef4444,
   ghostValid: 0x4ade80,
   ghostInvalid: 0xf87171,
+  zoneResidential: 0x65c466,
+  zoneCommercial: 0x60a5fa,
+  zoneIndustrial: 0xf59e0b,
+  scaffoldBase: 0xcbd5e1,
+  scaffoldBeam: 0xd97706,
+  scaffoldPost: 0x92400e,
 } as const;
 
 /**

@@ -3,14 +3,21 @@ import rawBuildingsData from "@gecheng/game-data/buildings.json";
 import {
   BANKRUPT_MESSAGE,
   CityViewport,
+  ZONE_UNIT_COST_CENTS,
   expandRectTiles,
   expandRoadPath,
+  formatGameDate,
+  formatPopulation,
   formatShortfall,
   formatYuan,
   needsBulldozeConfirm,
   previewRoadCost,
+  previewZoneCost,
+  resolveSpaceToggleSpeed,
+  resolveTileVisualKind,
   type HoverPreviewStatus,
   type PreviewTileItem,
+  type RunningSimSpeed,
 } from "@gecheng/renderer";
 import {
   MAP_WIDTH,
@@ -20,6 +27,7 @@ import {
   type FpsStats,
   type HudSnapshot,
   type RejectedTile,
+  type SimSpeed,
   type SimcityDebugApi,
   type StateFrame,
   type TileCoord,
@@ -33,7 +41,7 @@ declare global {
   }
 }
 
-type ActiveTool = "none" | "road" | "bulldoze";
+type ActiveTool = "none" | "road" | "zone_residential" | "bulldoze";
 
 interface ToastMessage {
   text: string;
@@ -47,14 +55,14 @@ interface HoverReadout {
 }
 
 interface ActiveDragSession {
-  tool: "road" | "bulldoze";
+  tool: "road" | "zone_residential" | "bulldoze";
   start: TileCoord;
   end: TileCoord;
   bend: BendDirection;
 }
 
 interface BuildPreviewBanner {
-  tool: "road" | "bulldoze";
+  tool: "road" | "zone_residential" | "bulldoze";
   text: string;
   insufficient: boolean;
   bend?: BendDirection;
@@ -73,6 +81,20 @@ interface PendingBulldozeConfirm {
 const BUILDINGS_DATA = rawBuildingsData as unknown as BuildingsGameDataFile;
 const ROAD_BUILDING_DEF = BUILDINGS_DATA.buildings.find((b) => b.def_id === "road_basic");
 const ROAD_COST_CENTS = ROAD_BUILDING_DEF?.cost_cents ?? 10_000;
+const ZONE_COST_CENTS = BUILDINGS_DATA.zone_cost_cents ?? ZONE_UNIT_COST_CENTS;
+
+const SPEED_OPTIONS: ReadonlyArray<{ speed: SimSpeed; label: string; testId: string }> = [
+  { speed: "paused", label: "暂停", testId: "speed-paused" },
+  { speed: "x1", label: "1x", testId: "speed-x1" },
+  { speed: "x2", label: "2x", testId: "speed-x2" },
+  { speed: "x4", label: "4x", testId: "speed-x4" },
+];
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
+}
 
 const DEFAULT_FPS_STATS: FpsStats = {
   currentFps: 0,
@@ -153,14 +175,21 @@ function evaluateLocalHover(
   const tile = tileCache.get(tileIndex(coord));
 
   if (tool === "none") {
+    const visual = tile ? resolveTileVisualKind(tile) : null;
     const label =
-      tile?.occupancy === "road"
-        ? "普通道路"
-        : tile?.occupancy === "building"
-          ? "建筑地块"
-          : tile?.terrain === "water"
-            ? "水域"
-            : "空地（平原）";
+      visual?.kind === "constructing"
+        ? "施工中"
+        : visual?.kind === "building"
+          ? tile?.def_id === "res_lv1"
+            ? "住宅 1 级"
+            : "建筑地块"
+          : visual?.kind === "road"
+            ? "普通道路"
+            : visual?.kind === "zone"
+              ? "住宅区划"
+              : tile?.terrain === "water"
+                ? "水域"
+                : "空地（平原）";
     return {
       coord,
       status: "inspect",
@@ -176,7 +205,7 @@ function evaluateLocalHover(
         summary: `(${coord.x}, ${coord.y}) · 等待地图加载`,
       };
     }
-    if (tile.occupancy !== "empty") {
+    if (tile.occupancy !== "empty" || tile.zone !== null) {
       return {
         coord,
         status: "invalid",
@@ -204,18 +233,28 @@ function evaluateLocalHover(
       summary: `(${coord.x}, ${coord.y}) · 地形不可建造`,
     };
   }
-  if (tile.occupancy !== "empty") {
+  if (tile.occupancy !== "empty" || tile.zone !== null) {
     return {
       coord,
       status: "invalid",
       summary: `(${coord.x}, ${coord.y}) · 地块已占用`,
     };
   }
-  if (hud && hud.treasury_cents < ROAD_COST_CENTS) {
+
+  const unitCostCents = tool === "zone_residential" ? ZONE_COST_CENTS : ROAD_COST_CENTS;
+  if (hud && hud.treasury_cents < unitCostCents) {
     return {
       coord,
       status: "invalid",
-      summary: `(${coord.x}, ${coord.y}) · ${formatShortfall(ROAD_COST_CENTS, hud.treasury_cents)}`,
+      summary: `(${coord.x}, ${coord.y}) · ${formatShortfall(unitCostCents, hud.treasury_cents)}`,
+    };
+  }
+
+  if (tool === "zone_residential") {
+    return {
+      coord,
+      status: "valid",
+      summary: `(${coord.x}, ${coord.y}) · 住宅区划 ${formatYuan(ZONE_COST_CENTS)}（拖拽框选）`,
     };
   }
 
@@ -239,6 +278,8 @@ export function App() {
   const hoveredCoordRef = useRef<TileCoord | null>(null);
   const dragSessionRef = useRef<ActiveDragSession | null>(null);
   const pendingConfirmRef = useRef<PendingBulldozeConfirm | null>(null);
+  const lastRunningSpeedRef = useRef<RunningSimSpeed>("x1");
+  const handleStateFrameRef = useRef<((frame: StateFrame) => void) | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const syncStateRef = useRef<{ cityEpoch: number; stateSeq: number; resyncing: boolean }>({
     cityEpoch: 0,
@@ -278,7 +319,9 @@ export function App() {
     if (readout) {
       viewportRef.current?.setHoverPreviewStatus(readout.status);
     } else {
-      viewportRef.current?.setHoverPreviewStatus(tool === "road" ? "valid" : "inspect");
+      viewportRef.current?.setHoverPreviewStatus(
+        tool === "road" || tool === "zone_residential" ? "valid" : "inspect",
+      );
     }
   }, []);
 
@@ -314,6 +357,29 @@ export function App() {
         text: bannerText,
         insufficient: !preview.affordable,
         bend: session.bend,
+      });
+      return;
+    }
+
+    if (session.tool === "zone_residential") {
+      const rectCoords = expandRectTiles(session.start, session.end);
+      const preview = previewZoneCost(rectCoords, tileCache, treasuryCents, ZONE_COST_CENTS);
+      const buildableSet = new Set(preview.buildableTiles.map((c) => `${c.x},${c.y}`));
+      const items: PreviewTileItem[] = rectCoords.map((coord) => ({
+        coord,
+        status: preview.affordable && buildableSet.has(`${coord.x},${coord.y}`) ? "valid" : "invalid",
+      }));
+      viewportRef.current?.setPreviewTiles(items);
+
+      const baseText = `住宅区划 ${preview.buildableCount} 格 · 预计 ${formatYuan(preview.costCents)}`;
+      const bannerText = preview.affordable
+        ? baseText
+        : `${baseText} · ${formatShortfall(preview.costCents, treasuryCents)}`;
+
+      setPreviewBanner({
+        tool: "zone_residential",
+        text: bannerText,
+        insufficient: !preview.affordable,
       });
       return;
     }
@@ -407,7 +473,7 @@ export function App() {
   }, [clearPendingConfirm]);
 
   const selectTool = useCallback(
-    (target: "road" | "bulldoze") => {
+    (target: "road" | "zone_residential" | "bulldoze") => {
       clearPendingConfirm();
       if (dragSessionRef.current) {
         cancelDragAndExitTool(false);
@@ -416,6 +482,17 @@ export function App() {
     },
     [cancelDragAndExitTool, clearPendingConfirm],
   );
+
+  /** 通过 SimBridge 切换模拟倍速，高亮严格由内核回推帧驱动 */
+  const handleSelectSpeed = useCallback(async (target: SimSpeed) => {
+    const bundle = bridgeBundleRef.current;
+    if (!bundle) return;
+    if (target !== "paused") {
+      lastRunningSpeedRef.current = target;
+    }
+    const frame = await bundle.bridge.setSpeed(target);
+    handleStateFrameRef.current?.(frame);
+  }, []);
 
   // 同步 ?e2e=1 标记到根文档以关闭全部 CSS 过渡与动画（D-T-44）
   useEffect(() => {
@@ -433,9 +510,30 @@ export function App() {
     refreshHoverPreview(hoveredCoordRef.current, activeTool);
   }, [activeTool, refreshHoverPreview]);
 
-  // 全局快捷键：拖拽中 Tab 翻转折弯方向；Esc 作废拖拽 / 关闭确认框 / 退回检查模式
+  // 全局快捷键：Space 切换暂停/倍速；拖拽中 Tab 翻转折弯方向；Esc 作废拖拽 / 关闭确认框 / 退回检查模式
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (
+        (event.code === "Space" || event.key === " ") &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey &&
+        !isEditableTarget(event.target)
+      ) {
+        // 阻止默认滚动以及聚焦在按钮上时由浏览器补发的二次点击
+        event.preventDefault();
+        if (!event.repeat) {
+          const currentSpeed: SimSpeed = hudRef.current?.speed ?? "paused";
+          const { nextSpeed, nextLastRunningSpeed } = resolveSpaceToggleSpeed(
+            currentSpeed,
+            lastRunningSpeedRef.current,
+          );
+          lastRunningSpeedRef.current = nextLastRunningSpeed;
+          void handleSelectSpeed(nextSpeed);
+        }
+        return;
+      }
+
       if (event.key === "Tab") {
         const session = dragSessionRef.current;
         if (session && session.tool === "road") {
@@ -465,11 +563,11 @@ export function App() {
         }
       }
     };
-    window.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("keydown", handleKeyDown, { capture: true });
     return () => {
-      window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("keydown", handleKeyDown, { capture: true });
     };
-  }, [cancelDragAndExitTool, clearPendingConfirm, syncDragPreview]);
+  }, [cancelDragAndExitTool, clearPendingConfirm, handleSelectSpeed, syncDragPreview]);
 
   // 初始化 SimBridge 与 Three.js 渲染视口
   useEffect(() => {
@@ -500,6 +598,9 @@ export function App() {
 
     const updateHudFromKernel = (nextHud: HudSnapshot) => {
       hudRef.current = nextHud;
+      if (nextHud.speed !== "paused") {
+        lastRunningSpeedRef.current = nextHud.speed;
+      }
       setHud(nextHud);
       refreshHoverPreview(hoveredCoordRef.current, activeToolRef.current);
       if (dragSessionRef.current) {
@@ -545,10 +646,11 @@ export function App() {
         applySnapshotTiles(frame.dirty_tiles, false);
       }
     };
+    handleStateFrameRef.current = handleStateFrame;
 
     const handleBuildDragStart = (coord: TileCoord) => {
       const tool = activeToolRef.current;
-      if (tool !== "road" && tool !== "bulldoze") return;
+      if (tool !== "road" && tool !== "zone_residential" && tool !== "bulldoze") return;
       // 开始新框选时自动收起旧的推土机轻确认框
       if (pendingConfirmRef.current) {
         clearPendingConfirm();
@@ -605,6 +707,40 @@ export function App() {
             text: isSingle
               ? `已铺设道路 (${finalEnd.x}, ${finalEnd.y})`
               : `已铺设 ${result.accepted_tiles.length} 格道路（花费 ${formatYuan(result.total_cost_cents)}）`,
+            tone: "success",
+          });
+          return;
+        }
+
+        const firstRejected = result.rejected_tiles[0];
+        if (firstRejected) {
+          showToast({
+            text: describeRejectedReason(firstRejected.reason),
+            tone: "info",
+          });
+        }
+        return;
+      }
+
+      if (session.tool === "zone_residential") {
+        syncDragPreview(null);
+        // 住宅区划框选松手只发 1 条 PlaceZoneRect，扣款与结果严格以内核回执为准
+        const result = await bundle.bridge.dispatch({
+          type: "PlaceZoneRect",
+          zone: "residential",
+          start: session.start,
+          end: finalEnd,
+        });
+        if (disposed) return;
+
+        if (!result.ok && result.error) {
+          showToast({ text: describeCommandError(result), tone: "error" });
+          return;
+        }
+
+        if (result.accepted_tiles.length > 0) {
+          showToast({
+            text: `已划定 ${result.accepted_tiles.length} 格住宅区（花费 ${formatYuan(result.total_cost_cents)}）`,
             tone: "success",
           });
           return;
@@ -717,6 +853,7 @@ export function App() {
 
     return () => {
       disposed = true;
+      handleStateFrameRef.current = null;
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
         toastTimerRef.current = null;
@@ -734,7 +871,14 @@ export function App() {
 
   const modeAttr = activeTool === "none" ? "inspect" : "build";
   const modeLabel =
-    activeTool === "road" ? "建造模式" : activeTool === "bulldoze" ? "拆除模式" : "检查模式";
+    activeTool === "road"
+      ? "道路模式"
+      : activeTool === "zone_residential"
+        ? "区划模式"
+        : activeTool === "bulldoze"
+          ? "拆除模式"
+          : "检查模式";
+  const currentSpeed: SimSpeed = hud?.speed ?? "paused";
 
   return (
     <div
@@ -758,6 +902,12 @@ export function App() {
             </span>
           </div>
           <div className="hud-item">
+            <span className="hud-label">人口</span>
+            <span className="hud-value" data-testid="hud-population">
+              {hud ? formatPopulation(hud.population) : "0"}
+            </span>
+          </div>
+          <div className="hud-item">
             <span className="hud-label">上月净收支</span>
             <span className="hud-value" data-testid="hud-net-income">
               {hud ? formatSignedCurrencyYuan(hud.last_month_net_cents) : "¥0"}
@@ -766,12 +916,32 @@ export function App() {
           <div className="hud-item">
             <span className="hud-label">日期</span>
             <span className="hud-value" data-testid="hud-date">
-              {hud ? `第 ${hud.year} 年 ${hud.month} 月 ${hud.day} 日` : "第 1 年 1 月 1 日"}
+              {hud ? formatGameDate(hud.year, hud.month, hud.day) : formatGameDate(1, 1, 1)}
             </span>
           </div>
         </div>
 
         <div className="hud-group hud-group-right">
+          <div className="speed-control" data-testid="speed-control" role="group" aria-label="模拟倍速">
+            {SPEED_OPTIONS.map((opt) => (
+              <button
+                key={opt.speed}
+                type="button"
+                className="speed-button"
+                data-testid={opt.testId}
+                data-active={currentSpeed === opt.speed ? "true" : "false"}
+                aria-pressed={currentSpeed === opt.speed}
+                title={`${opt.label}（Space 暂停/恢复）`}
+                onClick={(event) => {
+                  // 点击后移出焦点，配合全局 Space 拦截杜绝重复触发按钮点击
+                  event.currentTarget.blur();
+                  void handleSelectSpeed(opt.speed);
+                }}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
           <span className="hud-mode-badge" data-mode={modeAttr} data-tool={activeTool}>
             {modeLabel}
           </span>
@@ -780,7 +950,10 @@ export function App() {
             className="hud-action-button"
             data-testid="btn-reset-camera"
             title="视角回正 (H / Home)"
-            onClick={handleResetCamera}
+            onClick={(event) => {
+              event.currentTarget.blur();
+              handleResetCamera();
+            }}
           >
             回正
           </button>
@@ -876,21 +1049,39 @@ export function App() {
             className="tool-button"
             data-testid="tool-road"
             data-active={activeTool === "road" ? "true" : "false"}
-            onClick={() => selectTool("road")}
+            onClick={(event) => {
+              event.currentTarget.blur();
+              selectTool("road");
+            }}
           >
             普通道路（{formatYuan(ROAD_COST_CENTS)}）
+          </button>
+          <button
+            type="button"
+            className="tool-button tool-button-zone"
+            data-testid="tool-zone-residential"
+            data-active={activeTool === "zone_residential" ? "true" : "false"}
+            onClick={(event) => {
+              event.currentTarget.blur();
+              selectTool("zone_residential");
+            }}
+          >
+            住宅区（{formatYuan(ZONE_COST_CENTS)}）
           </button>
           <button
             type="button"
             className="tool-button tool-button-bulldoze"
             data-testid="tool-bulldoze"
             data-active={activeTool === "bulldoze" ? "true" : "false"}
-            onClick={() => selectTool("bulldoze")}
+            onClick={(event) => {
+              event.currentTarget.blur();
+              selectTool("bulldoze");
+            }}
           >
             推土机
           </button>
           <span className="island-hint">
-            拖拽铺路 · Tab 翻折弯 · 右键拖平移 · H 回正 · Esc 取消
+            拖拽建造 · Tab 翻折弯 · Space 暂停 · H 回正 · Esc 取消
           </span>
         </nav>
       </main>
