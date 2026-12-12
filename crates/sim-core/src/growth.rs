@@ -146,6 +146,7 @@ pub fn residential_day_step(
 fn provide_res_lv1(tiles: &mut [TileSnapshot], idx: u16) -> i64 {
     let tile = &mut tiles[idx as usize];
     tile.flags &= !TILE_FLAG_CONSTRUCTING;
+    tile.occupancy = TileOccupancy::Building;
     tile.def_id = Some(RES_LV1_DEF_ID.to_string());
     tile.level = 1;
     tile.building_id = Some(u64::from(idx) + 1);
@@ -164,6 +165,7 @@ pub fn clear_zone_tile(tile: &mut TileSnapshot) -> ZoneClearResult {
     let was_settled = tile.building_id.is_some() && tile.level >= 1;
     let population = if was_settled { -RES_LV1_RESIDENTS } else { 0 };
     tile.zone = None;
+    tile.occupancy = TileOccupancy::Empty;
     tile.flags = 0;
     tile.def_id = None;
     tile.level = 0;
