@@ -1,0 +1,118 @@
+//! 状态哈希（tech-architecture §6.3，D-T-13）。
+//!
+//! `compute_state_hash()` = 对「规则版本 + 状态」的定宽小端规范编码做 SHA-256。
+//! - 最前面写 `ENGINE_RULES_VERSION`；
+//! - 覆盖所有影响未来模拟的状态（tick、PRNG 位置、国库、税率、地块、计数器、回放指令序号等）；
+//! - 排除展示版本号、保存时间、密钥、配额、`state_seq`、`city_epoch`、`overlay_rev` 这类渲染序号。
+//! - 显式排除 `replay_log` 全文：条目确定地由 `command_seq` 流水派生，且指令里含字符串，
+//!   这里改为纳入 `command_seq` 与条目数，避免为不变性引入 JSON 编码差异。
+
+use sha2::{Digest, Sha256};
+
+use crate::SimState;
+use sim_protocol::save::ENGINE_RULES_VERSION;
+use sim_protocol::types::{SimSpeed, TileOccupancy};
+
+/// 计算城市状态哈希（十六进制小写）。
+pub fn compute_state_hash(state: &SimState, game_data_hash: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(b"GECHENG_SIM_STATE_V1");
+    hasher.update(ENGINE_RULES_VERSION.to_le_bytes());
+    update_str(&mut hasher, game_data_hash);
+
+    // 城市身份与指令流水
+    update_str(&mut hasher, &state.city_id);
+    hasher.update(state.command_seq.to_le_bytes());
+    // 回放条目数（与 command_seq 不等说明有未入流指令，应暴露为差异）
+    hasher.update((state.replay_log.len() as u64).to_le_bytes());
+
+    // 时钟
+    hasher.update(state.tick.to_le_bytes());
+    hasher.update(state.year.to_le_bytes());
+    hasher.update([state.month, state.day, speed_code(state.speed)]);
+
+    // PRNG
+    hasher.update(state.rng.seed);
+    hasher.update(state.rng.stream.to_le_bytes());
+    hasher.update(state.rng.word_pos.to_le_bytes());
+
+    // 财政与调度
+    hasher.update(state.treasury_cents.to_le_bytes());
+    hasher.update(state.last_month_net_cents.to_le_bytes());
+    hasher.update([
+        state.tax_r,
+        state.tax_c,
+        state.tax_i,
+        state.budget_power,
+        state.budget_water,
+    ]);
+    hasher.update(state.built_seq.to_le_bytes());
+    hasher.update(state.next_entity_id.to_le_bytes());
+    hasher.update(state.proposal_seq.to_le_bytes());
+    hasher.update(state.last_proposal_tick.to_le_bytes());
+    hasher.update([state.milestone_mask, state.pending_proposals]);
+
+    // 地块（行主序）
+    hasher.update((state.tiles.len() as u32).to_le_bytes());
+    for tile in &state.tiles {
+        hasher.update(tile.index.to_le_bytes());
+        hasher.update([
+            terrain_code(tile.terrain),
+            occupancy_code(tile.occupancy),
+            tile.zone.map_or(255, |z| z as u8),
+            tile.level,
+            u8::from(tile.is_anchor),
+            tile.road_mask,
+            tile.flags,
+            tile.rotation,
+        ]);
+        match &tile.def_id {
+            Some(def_id) => {
+                hasher.update([1u8]);
+                update_str(&mut hasher, def_id);
+            }
+            None => hasher.update([0u8]),
+        }
+        match tile.building_id {
+            Some(id) => {
+                hasher.update([1u8]);
+                hasher.update(id.to_le_bytes());
+            }
+            None => hasher.update([0u8]),
+        }
+    }
+
+    hex_encode(&hasher.finalize())
+}
+
+fn update_str(hasher: &mut Sha256, s: &str) {
+    hasher.update((s.len() as u32).to_le_bytes());
+    hasher.update(s.as_bytes());
+}
+
+fn speed_code(speed: SimSpeed) -> u8 {
+    match speed {
+        SimSpeed::Paused => 0,
+        SimSpeed::X1 => 1,
+        SimSpeed::X2 => 2,
+        SimSpeed::X4 => 3,
+    }
+}
+
+fn terrain_code(terrain: sim_protocol::types::TerrainKind) -> u8 {
+    terrain as u8
+}
+
+fn occupancy_code(occupancy: TileOccupancy) -> u8 {
+    occupancy as u8
+}
+
+fn hex_encode(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    out
+}

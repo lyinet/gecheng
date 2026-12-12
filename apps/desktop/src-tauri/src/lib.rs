@@ -1,34 +1,40 @@
 #![forbid(unsafe_code)]
 
+//! Tauri 壳层：把 IPC 命令转给 [`service::SimService`]，负责状态帧广播。
+//!
+//! 业务与校验在 `service.rs`（可 `cargo test` 覆盖），这一层只做 Tauri 适配：
+//! 命令注册、托管状态、Channel 广播。
+
+pub mod service;
+
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
-use sim_core::SimEngine;
+use serde::Deserialize;
 use sim_protocol::types::{
-    CommandResult, FullSnapshot, IpcError, IpcErrorCode, SimCommand, SimSpeed, StateFrame,
+    CommandResult, FullSnapshot, IpcError, IpcErrorCode, SimSpeed, StateFrame,
 };
 use tauri::ipc::Channel;
 use tauri::State;
 
-/// 构建期由 build.rs 从根 VERSION 注入的四段展示版本号（不入内核状态与哈希）
+use service::{SimService, DEFAULT_CITY_SEED};
+
+/// 构建期由 build.rs 从根 VERSION 注入的四段展示版本号（不入内核状态与哈希）。
 pub const DISPLAY_VERSION: &str = env!("SIMCITY_DISPLAY_VERSION");
 
-/// 固定默认种子（0.0.0.1 最小垂直穿透用；后续版本支持新城市随机种子与读档）
-const DEFAULT_CITY_SEED: [u8; 32] = [0x47; 32];
-
-/// Tauri 托管的模拟状态与订阅通道表
+/// Tauri 托管的模拟状态与订阅通道表。
 pub struct ManagedSim {
-    engine: Mutex<SimEngine>,
+    service: Mutex<SimService>,
     subscribers: Mutex<BTreeMap<u64, Channel<StateFrame>>>,
     next_sub_id: AtomicU64,
 }
 
 impl ManagedSim {
     fn new() -> Result<Self, String> {
-        let engine = SimEngine::new_with_seed(DEFAULT_CITY_SEED, "city-0001")?;
+        let service = SimService::new(DEFAULT_CITY_SEED, "city-0001").map_err(|e| e.message)?;
         Ok(Self {
-            engine: Mutex::new(engine),
+            service: Mutex::new(service),
             subscribers: Mutex::new(BTreeMap::new()),
             next_sub_id: AtomicU64::new(1),
         })
@@ -49,40 +55,36 @@ impl ManagedSim {
     }
 }
 
-/// 获取当前城市的全量快照（启动初始化与 state_seq 失步兜底调用）
-#[tauri::command]
-fn sim_get_full_snapshot(state: State<'_, ManagedSim>) -> Result<FullSnapshot, IpcError> {
-    let engine = state.engine.lock().map_err(|_| IpcError {
+fn lock_err(what: &str) -> IpcError {
+    IpcError {
         code: IpcErrorCode::SimThreadUnavailable,
-        message: "模拟核心状态锁不可用".to_string(),
-    })?;
-    let snapshot = engine.full_snapshot(DISPLAY_VERSION);
-    snapshot.validate_safe_integers()?;
-    Ok(snapshot)
+        message: format!("{what}锁不可用"),
+    }
 }
 
-/// 分发玩家操作指令，执行后同步向已订阅的前端通道推送 StateFrame
+/// 获取全量快照（启动初始化与 `state_seq` 失步兜底）。
+#[tauri::command]
+fn sim_get_full_snapshot(state: State<'_, ManagedSim>) -> Result<FullSnapshot, IpcError> {
+    let service = state.service.lock().map_err(|_| lock_err("模拟核心状态"))?;
+    service.full_snapshot(DISPLAY_VERSION)
+}
+
+/// `sim_dispatch` 的 Tauri 入参：前端传 `{ command: SimCommand }`（`docs/ipc-v0.0.0.1.md` §2.1）。
+#[derive(Debug, Deserialize)]
+struct DispatchArgs {
+    command: sim_protocol::types::SimCommand,
+}
+
+/// 提交玩家指令，状态变更时向已订阅通道推送一帧。
 #[tauri::command]
 fn sim_dispatch(
-    command: SimCommand,
+    args: DispatchArgs,
     state: State<'_, ManagedSim>,
 ) -> Result<CommandResult, IpcError> {
     let (result, maybe_frame) = {
-        let mut engine = state.engine.lock().map_err(|_| IpcError {
-            code: IpcErrorCode::SimThreadUnavailable,
-            message: "模拟核心状态锁不可用".to_string(),
-        })?;
-        let prev_seq = engine.state().state_seq;
-        let (result, dirty_tiles) = engine.apply_command(command);
-        let frame = if engine.state().state_seq > prev_seq {
-            let f = engine.build_state_frame(dirty_tiles);
-            f.validate_safe_integers()?;
-            Some(f)
-        } else {
-            None
-        };
-        result.validate_safe_integers()?;
-        (result, frame)
+        let mut service = state.service.lock().map_err(|_| lock_err("模拟核心状态"))?;
+        let outcome = service.dispatch(args.command)?;
+        (outcome.result, outcome.frame)
     };
 
     if let Some(frame) = maybe_frame {
@@ -91,53 +93,61 @@ fn sim_dispatch(
     Ok(result)
 }
 
-/// 切换模拟倍速（0.0.0.1 保留接口并推送 StateFrame，暂不推进游戏日期）
-#[tauri::command]
-fn sim_set_speed(speed: SimSpeed, state: State<'_, ManagedSim>) -> Result<StateFrame, IpcError> {
-    let frame = {
-        let mut engine = state.engine.lock().map_err(|_| IpcError {
-            code: IpcErrorCode::SimThreadUnavailable,
-            message: "模拟核心状态锁不可用".to_string(),
-        })?;
-        let frame = engine.set_speed(speed);
-        frame.validate_safe_integers()?;
-        frame
-    };
+/// `sim_set_speed` 的 Tauri 入参：前端传 `{ speed: SimSpeed }`（`docs/ipc-v0.0.0.1.md` §2.1）。
+#[derive(Debug, Deserialize)]
+struct SetSpeedArgs {
+    speed: SimSpeed,
+}
 
+/// 切换倍速（0.0.0.1 保留入口并推帧，暂不推进游戏日期），同时向订阅者广播。
+#[tauri::command]
+fn sim_set_speed(args: SetSpeedArgs, state: State<'_, ManagedSim>) -> Result<StateFrame, IpcError> {
+    let frame = {
+        let mut service = state.service.lock().map_err(|_| lock_err("模拟核心状态"))?;
+        service.set_speed(args.speed)?
+    };
     state.broadcast_frame(&frame);
     Ok(frame)
 }
 
-/// 注册增量状态帧推送通道，返回订阅 ID 供页面卸载时清理
+/// 注册增量状态帧推送通道，返回订阅 ID 供页面卸载时清理。
 #[tauri::command]
 fn sim_subscribe_state(
     on_frame: Channel<StateFrame>,
     state: State<'_, ManagedSim>,
 ) -> Result<u64, IpcError> {
     let sub_id = state.next_sub_id.fetch_add(1, Ordering::Relaxed);
-    let mut subs = state.subscribers.lock().map_err(|_| IpcError {
-        code: IpcErrorCode::SimThreadUnavailable,
-        message: "状态订阅表不可用".to_string(),
-    })?;
+    let mut subs = state
+        .subscribers
+        .lock()
+        .map_err(|_| lock_err("状态订阅表"))?;
     subs.insert(sub_id, on_frame);
     Ok(sub_id)
 }
 
-/// 取消增量状态帧订阅
+/// `sim_unsubscribe_state` 的 Tauri 入参：前端传 `{ subscriptionId: u64 }`。
+#[derive(Debug, Deserialize)]
+struct UnsubscribeArgs {
+    #[serde(rename = "subscriptionId")]
+    subscription_id: u64,
+}
+
+/// 取消增量状态帧订阅（订阅 ID 先过安全整数边界，D-T-02）。
 #[tauri::command]
 fn sim_unsubscribe_state(
-    subscription_id: u64,
+    args: UnsubscribeArgs,
     state: State<'_, ManagedSim>,
 ) -> Result<(), IpcError> {
-    let mut subs = state.subscribers.lock().map_err(|_| IpcError {
-        code: IpcErrorCode::SimThreadUnavailable,
-        message: "状态订阅表不可用".to_string(),
-    })?;
-    subs.remove(&subscription_id);
+    service::validate_subscription_id(args.subscription_id)?;
+    let mut subs = state
+        .subscribers
+        .lock()
+        .map_err(|_| lock_err("状态订阅表"))?;
+    subs.remove(&args.subscription_id);
     Ok(())
 }
 
-/// 安装脱敏 panic hook，防止意外崩溃将敏感路径暴露到外部日志
+/// 安装脱敏 panic hook，防止意外崩溃把敏感路径写进外部日志。
 fn install_panic_hook() {
     std::panic::set_hook(Box::new(|info| {
         eprintln!("[gecheng-desktop] 捕获未预期 panic: {info}");
