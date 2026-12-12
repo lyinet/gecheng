@@ -46,8 +46,8 @@ impl SimService {
         })
     }
 
-    #[cfg(test)]
-    pub(crate) fn engine(&self) -> &SimEngine {
+    /// 只读引擎（测试与壳层断言用）。
+    pub fn engine(&self) -> &SimEngine {
         &self.engine
     }
 
@@ -94,6 +94,35 @@ impl SimService {
     /// 节拍循环负责；测试可用假时钟注入后直接断言这里的节拍计数。
     pub fn poll_ticks_due(&mut self) -> u64 {
         self.scheduler.ticks_due()
+    }
+
+    /// 推进 `ticks` 个 Tick（壳层节拍循环执行侧）：驱动引擎日结与成长，
+    /// 有脏地块就递增 `state_seq` 并出帧。倍速与节拍都**不写回放流**（tech §5.3）。
+    ///
+    /// 返回 `Ok(Some(frame))` 表示有变化需推送；`Ok(None)` 表示本批 Tick 无状态变化。
+    pub fn advance_ticks(&mut self, ticks: u64) -> Result<Option<StateFrame>, IpcError> {
+        if ticks == 0 {
+            return Ok(None);
+        }
+        let (frame, unchanged) = {
+            let prev_seq = self.engine.state_seq();
+            let dirty = self.engine.step_ticks(ticks);
+            let frame = if self.engine.state_seq() > prev_seq {
+                Some(self.engine.build_state_frame(dirty))
+            } else {
+                // 没有脏地块但 Tick 与日历都变了：也出一帧，让前端日期随帧更新
+                Some(self.engine.build_state_frame(Vec::new()))
+            };
+            let unchanged = frame.is_none();
+            (frame, unchanged)
+        };
+        if unchanged {
+            return Ok(None);
+        }
+        if let Some(f) = &frame {
+            f.validate_safe_integers()?;
+        }
+        Ok(frame)
     }
 }
 
@@ -300,7 +329,7 @@ mod tests {
         let mut service = SimService::new([3u8; 32], "svc-open").unwrap();
         let outcome = service
             .dispatch(SimCommand::PlaceZoneRect {
-                zone: sim_protocol::types::ZoneKind::Residential,
+                zone: sim_protocol::types::ZoneKind::Commercial,
                 start: TileCoord { x: 0, y: 0 },
                 end: TileCoord { x: 0, y: 0 },
             })
@@ -308,7 +337,7 @@ mod tests {
         assert_eq!(
             outcome.result.error,
             Some(CommandErrorCode::UnsupportedInVersion {
-                feature: "place_zone_rect".to_string()
+                feature: "place_zone_commercial".to_string()
             })
         );
         assert!(outcome.frame.is_none());
