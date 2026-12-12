@@ -500,10 +500,10 @@ export function formatMonthLabel(year: number, month: number): string {
 }
 
 /**
- * 将内核月度记录按时间倒序排列（最新在最上）并截取最近 maxRows 行；
+ * 将内核月度记录按时间倒序排列（最新在最上）并截取最近 maxRows 行（默认 12 行）；
  * 不修改入参数组，也不对三项金额做任何重算
  */
-export function sortMonthlyRecordsDesc(
+export function selectRecentMonthlyRecords(
   records: ReadonlyArray<MonthRecord>,
   maxRows: number = MAX_MONTHLY_RECORD_ROWS,
 ): MonthRecord[] {
@@ -519,6 +519,9 @@ export function sortMonthlyRecordsDesc(
     .slice(0, limit)
     .map((item) => item.record);
 }
+
+/** selectRecentMonthlyRecords 的兼容别名 */
+export const sortMonthlyRecordsDesc = selectRecentMonthlyRecords;
 
 /**
  * 计算按 Space 键时的暂停/恢复目标倍速，记住上一次非暂停倍速（默认 x1）

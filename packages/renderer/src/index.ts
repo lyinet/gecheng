@@ -96,6 +96,7 @@ export {
   previewZoneCost,
   resolveSpaceToggleSpeed,
   resolveTileVisualKind,
+  selectRecentMonthlyRecords,
   selectRoadSliceIndex,
   sortMonthlyRecordsDesc,
   type BulldozeConfirmOptions,

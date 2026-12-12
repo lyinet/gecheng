@@ -7,6 +7,7 @@ import {
   formatSignedCurrencyYuan,
   formatSignedYuan,
   formatYuan,
+  selectRecentMonthlyRecords,
   sortMonthlyRecordsDesc,
 } from "@gecheng/renderer";
 import type { MonthRecord } from "@gecheng/shared-protocol";
@@ -63,15 +64,16 @@ describe("formatMonthLabel", () => {
   });
 });
 
-describe("sortMonthlyRecordsDesc", () => {
-  it("将内核升序数组转为最新在最上，且不修改原数组", () => {
+describe("selectRecentMonthlyRecords / sortMonthlyRecordsDesc", () => {
+  it("别名一致且将内核升序数组转为最新在最上，不修改原数组", () => {
+    expect(sortMonthlyRecordsDesc).toBe(selectRecentMonthlyRecords);
     const input: MonthRecord[] = [
       rec(1, 1, 8_280, 10_000, -1_720),
       rec(1, 2, 18_000, 10_000, 8_000),
       rec(2, 1, 20_000, 10_000, 10_000),
     ];
     const snapshot = input.map((r) => ({ ...r }));
-    const sorted = sortMonthlyRecordsDesc(input);
+    const sorted = selectRecentMonthlyRecords(input);
 
     expect(sorted.map((r) => `${r.year}-${r.month}`)).toEqual(["2-1", "1-2", "1-1"]);
     expect(input).toEqual(snapshot);

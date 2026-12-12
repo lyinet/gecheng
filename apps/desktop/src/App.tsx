@@ -18,7 +18,7 @@ import {
   previewZoneCost,
   resolveSpaceToggleSpeed,
   resolveTileVisualKind,
-  sortMonthlyRecordsDesc,
+  selectRecentMonthlyRecords,
   type HoverPreviewStatus,
   type PreviewTileItem,
   type RunningSimSpeed,
@@ -883,7 +883,7 @@ export function App() {
           : "检查模式";
   const currentSpeed: SimSpeed = hud?.speed ?? "paused";
   const monthlyRows = useMemo(
-    () => sortMonthlyRecordsDesc(hud?.monthly_records ?? []),
+    () => selectRecentMonthlyRecords(hud?.monthly_records ?? []),
     [hud?.monthly_records],
   );
 
