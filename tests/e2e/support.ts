@@ -26,7 +26,7 @@ export interface TileLike {
   index: number;
   terrain: "plain" | "water" | "mountain";
   occupancy: "empty" | "road" | "power_line" | "zone" | "building";
-  zone: null;
+  zone: "residential" | "commercial" | "industrial" | null;
   def_id: string | null;
   level: number;
   building_id: number | null;
@@ -69,6 +69,16 @@ export function buildingTile(index: number, defId: string): TileLike {
     def_id: defId,
     level: 1,
     is_anchor: true,
+  };
+}
+
+/** 空住宅区划格（v0.0.0.3）。 */
+export function zoneTile(index: number, flags = 0): TileLike {
+  return {
+    ...plainTile(index),
+    occupancy: "zone",
+    zone: "residential",
+    flags,
   };
 }
 
@@ -183,10 +193,19 @@ export async function dragAndCancel(
   await page.mouse.up();
 }
 
-/** 注入一帧：设置国库并写入给定的地块快照（dirty_tiles）。 */
+/** 注入一帧：国库、地块、人口、日期与倍速都可按需指定（v0.0.0.3 起）。 */
 export async function emitFrame(
   page: Page,
-  options: { treasuryCents: number; tiles: TileLike[] },
+  options: {
+    treasuryCents?: number;
+    tiles?: TileLike[];
+    speed?: "paused" | "x1" | "x2" | "x4";
+    population?: number;
+    tick?: number;
+    year?: number;
+    month?: number;
+    day?: number;
+  } = {},
 ): Promise<void> {
   await page.evaluate((opts) => {
     const w = window as Record<string, any>;
@@ -196,14 +215,14 @@ export async function emitFrame(
       city_epoch: stats.lastCityEpoch || 1,
       state_seq: stats.lastStateSeq + 1,
       hud: {
-        tick: 0,
-        year: 1,
-        month: 1,
-        day: 1,
-        speed: "paused",
-        treasury_cents: opts.treasuryCents,
+        tick: opts.tick ?? 0,
+        year: opts.year ?? 1,
+        month: opts.month ?? 1,
+        day: opts.day ?? 1,
+        speed: opts.speed ?? "paused",
+        treasury_cents: opts.treasuryCents ?? 5_000_000,
         last_month_net_cents: 0,
-        population: 0,
+        population: opts.population ?? 0,
         happiness_avg: null,
         demand_r: 0,
         demand_c: 0,
@@ -217,7 +236,7 @@ export async function emitFrame(
         pending_proposals: 0,
         ai_mode: "local_rule",
       },
-      dirty_tiles: opts.tiles,
+      dirty_tiles: opts.tiles ?? [],
       overlay_rev: 0,
     });
   }, options);

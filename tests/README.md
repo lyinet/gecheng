@@ -2,7 +2,21 @@
 
 本目录是各版本的自动化测试，按 `tech-architecture.md` §10 分层，接进 `pnpm check` 第 5 / 9 / 10 步。
 
-## v0.0.0.2（当前版本：拖拽铺路与推土机）
+## v0.0.0.3（当前版本：住宅区划、倍速与暂停）
+
+| 路径 | 层 | 覆盖 |
+| :--- | :--- | :--- |
+| `crates/sim-core/tests/v0003_acceptance.rs` | Rust 集成 | 15 日成长与第 5/14/15 日边界、开工名额 3、E4 不升级、断邻清零、无路/斜角不开工、日历 tick 400/3600、区划批量扣款与冲突、商业/工业不支持、4,096 上限、拆区划人口/计数器/不退费、成长回放与内存往返 |
+| `apps/desktop/src-tauri/tests/v0003_shell.rs` | 壳层 cargo | 假时钟注入 `SimService::new_with_clock`；暂停/1x/2x/4x 走 10 秒为 0/100/200/400 Tick；余量结转、切速不补算、恢复不补算暂停时间 |
+| `tests/unit/v0003-build-math.test.ts` | 前端单测 | `previewZoneCost`（¥50/格、冲突/非平地/越界跳过）、`resolveTileVisualKind`（空地/道路/区划/施工/建筑与标记优先级）、`formatGameDate`、`formatPopulation`、`resolveSpaceToggleSpeed`、区划计入 `needsBulldozeConfirm`；经 `@gecheng/renderer` 具名导出引入 |
+| `tests/e2e/specs/v0003-zone.spec.ts` | 薄桩浏览器 | 住宅区划 1 条 PlaceZoneRect、预览价与冲突格、资金不足提示、人口照帧显示、1/100 栋住宅 DrawCall 与实例数 |
+| `tests/e2e/specs/v0003-speed.spec.ts` | 薄桩浏览器 | 默认暂停、点 4x 只切一次、注入帧改高亮、Space 记忆、日期照帧、暂停时照常发建造指令 |
+| `tests/e2e/specs/v0003-bulldoze-zone.spec.ts` | 薄桩浏览器 | 5 格空区划先确认/取消/确认、4 格直接拆 |
+| `tests/smoke/v0.0.0.3.md` | 真包冒烟清单 | 运维执行，测试核对 |
+
+前端纯函数统一在 `packages/renderer/src/build-math.ts`，经 `@gecheng/renderer` 具名导出；四层都已就位。
+
+## v0.0.0.2（历史：拖拽铺路与推土机）
 
 | 路径 | 层 | 覆盖 |
 | :--- | :--- | :--- |
