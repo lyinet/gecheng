@@ -31,13 +31,22 @@ export interface AiBridge {
 }
 
 /**
- * 渲染帧率统计（供 window.__SIMCITY_DEBUG__.getFpsStats 暴露）
+ * 渲染帧率统计（供 window.__SIMCITY_DEBUG__.getFpsStats 暴露，tech §10.4）
+ * v0.0.0.2 接口确认补齐 p95FrameMs / drawCalls / instanceCount：
+ * §10.4 自 0.0.0.1 起要求可读到这三项，运行时（RendererFpsStats）原已返回，
+ * 本次把共享类型 FpsStats 与运行时对齐，字段为可选增量、不破坏旧读法。
  */
 export interface FpsStats {
   currentFps: number;
   avgFps: number;
   frameCount: number;
   lastFrameMs: number;
+  /** 窗口内帧时间的 p95（毫秒，tech §10.4/§10.5 门禁口径） */
+  p95FrameMs: number;
+  /** 最近一帧的 DrawCall 数（tech §8.1 预算 ≤25，以此为准） */
+  drawCalls: number;
+  /** 当前实例化网格的实例总数（道路等走实例化，不随实例数增长 DrawCall） */
+  instanceCount: number;
 }
 
 /**
@@ -58,7 +67,11 @@ export interface IpcStats {
  * 测试与调试统一观测接口（挂载于 window.__SIMCITY_DEBUG__）
  */
 export interface SimcityDebugApi {
-  getFpsStats(): FpsStats;
+  /**
+   * 读取渲染统计（tech §10.4）：windowSec 为采样窗口秒数，默认 60。
+   * 浏览器用例可凭 drawCalls/instanceCount 验证道路走实例化、不随格数增长 DrawCall。
+   */
+  getFpsStats(options?: { windowSec?: number }): FpsStats;
   getIpcStats(): IpcStats;
   /** 返回当前生效的测试注入器（仅在 ?e2e=1 的 Mock 模式下存在） */
   mock?: MockSimBridgeController;
