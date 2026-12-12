@@ -40,8 +40,8 @@ pnpm check                             # 基础档门禁（第 5/9/10 步自动�
 | 7. tag 与记录 | 运维；测试核对 `pnpm check --release-note` 结果 |
 | 8. 安装包与真包冒烟 | 运维；测试在迭代记录核对结果 |
 
-## 已知问题（0.0.0.1 实现阶段，待裁决/修复）
+## 联调后已收敛的口径（v0.0.0.1）
 
-1. **回放流未记录被拒绝的指令**：`sim-core` 的 `apply_command` 对已占用 / 越界等被跳过的指令只递增 `command_seq`，不写入 `replay_log`；`replay_from_seed` 只重放记录下来的指令，导致含被拒绝点击的真实操作序列回放后 `command_seq` 与状态哈希原值不一致。与 `tech-architecture.md` §6.2「回放流按 Tick 记录全部 SimCommand」冲突。用例 `replay_stream_records_rejected_commands_too` 固定该要求，待后端修复后转绿。
-2. **状态哈希覆盖了 `state_seq` / `city_epoch`（以及渲染用的 `overlay_rev`）**：`compute_state_hash()` 当前把它们计入，与 D-T-13 / §6.3 的排除清单（渲染序号、`city_epoch`）不一致；0.0.6.0 存档 payload 又不含 `state_seq` / `city_epoch`，届时会出现「保存前与读档后哈希不等」。建议后端在实现存档前收敛到文档口径。
-3. MockSimBridge 当前包含单格铺路的扣款与掩码计算，比 §10.2「薄桩、不含规则计算」更厚。E2E 已按接口文档 §3.6 使用注入接口，不依赖 Mock 的规则结果；是否收敛由架构师裁决。
+1. **回放流记录全部指令**：后端已按 tech-architecture §5.3、§6.2 在分配 `command_seq` 后不论接受还是拒绝都写回放流；`replay_stream_records_rejected_commands_too` 用例保留，作为该口径的回归保护。
+2. **状态哈希只覆盖模拟状态**：`city_epoch` / `state_seq` / `overlay_rev` 已移出 `SimState`，与 D-T-13 / §6.3 的排除清单一致。
+3. **MockSimBridge 是薄桩**：按 D-T-16、§10.2 只注入场景、原样透传预置 `CommandResult` 与 `StateFrame`；扣款、占用、余额不足、拖拽拒绝等规则由 `crates/sim-core/tests/v0001_acceptance.rs` 覆盖，vitest / E2E 只验证注入契约与前端原样显示。

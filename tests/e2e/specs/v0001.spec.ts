@@ -96,12 +96,38 @@ test.describe("首屏与 HUD（验收 1）", () => {
 });
 
 test.describe("单格铺路与实时扣款（验收 2）", () => {
-  test("点一格扣 ¥100，再点同格不扣款", async ({ page }) => {
+  test("顶栏原样显示注入的国库 ¥49,900，无新帧时保持不变", async ({ page }) => {
+    // 薄桩口径（D-T-16、§10.2）：扣款规则由 cargo 的 v0001_acceptance.rs 覆盖；
+    // E2E 只验证前端把注入的状态帧原样显示，不自行计算。
     await openApp(page);
+    await page.evaluate(() => {
+      const w = window as Record<string, any>;
+      w.__SIMCITY_DEBUG__.mock.setNextCommandResult((_cmd: any, current: any) => {
+        w.__SIMCITY_DEBUG__.mock.emitStateFrame({
+          city_epoch: current.city_epoch,
+          state_seq: current.state_seq + 1,
+          hud: { ...current.hud, treasury_cents: 4_990_000 },
+          dirty_tiles: [],
+          overlay_rev: current.overlay_rev,
+        });
+        return {
+          ok: true,
+          command_id: 1,
+          city_epoch: current.city_epoch,
+          state_seq: current.state_seq + 1,
+          accepted_tiles: [0],
+          rejected_tiles: [],
+          total_cost_cents: 10_000,
+          error: null,
+        };
+      });
+    });
+
     const center = await canvasCenter(page);
     await page.mouse.click(center.x, center.y);
     await expect(page.getByTestId(TREASURY_HUD)).toHaveText("¥49,900");
 
+    // 覆写已消费：第二次点击只得到薄桩默认空结果，不推新帧，顶栏不得自行变化。
     const statsAfterFirst = await getIpcStats(page);
     await page.mouse.click(center.x, center.y);
     await page.waitForTimeout(200);
@@ -280,10 +306,15 @@ test.describe("模式与状态同步（tech §5.2、§8.4）", () => {
     expect(after.dispatchCount).toBe(before.dispatchCount);
     await expect(page.getByTestId(TREASURY_HUD)).toHaveText("¥50,000");
 
+    // 重新选中道路工具后恢复下发；薄桩不计算扣款，因此只断言 dispatch 次数。
     await page.getByTestId("tool-road").click();
     await expect(page.getByTestId("tool-road")).toHaveAttribute("data-active", "true");
+    const beforeReselect = await getIpcStats(page);
     await page.mouse.click(center.x, center.y);
-    await expect(page.getByTestId(TREASURY_HUD)).toHaveText("¥49,900");
+    await expect
+      .poll(async () => (await getIpcStats(page)).dispatchCount, { timeout: 3_000 })
+      .toBe(beforeReselect.dispatchCount + 1);
+    await expect(page.getByTestId(TREASURY_HUD)).toHaveText("¥50,000");
   });
 
   test("state_seq 跳号触发全量快照兜底", async ({ page }) => {
