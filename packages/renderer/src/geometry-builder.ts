@@ -8,9 +8,17 @@ import {
   LinearFilter,
   LinearMipmapLinearFilter,
   Matrix4,
+  MeshLambertMaterial,
   SRGBColorSpace,
 } from "three";
-import type { ProceduralVisualSpec, VisualPartSpec } from "@gecheng/shared-protocol";
+import {
+  ROAD_MASK_E,
+  ROAD_MASK_N,
+  ROAD_MASK_S,
+  ROAD_MASK_W,
+  type ProceduralVisualSpec,
+  type VisualPartSpec,
+} from "@gecheng/shared-protocol";
 import { resolvePaletteColor, SCENE_COLORS } from "./palette";
 
 /** 单个外观按材质桶拆分的预合并几何结果 */
@@ -237,4 +245,168 @@ export function createGroundGridTexture(mapWidth: number, mapHeight: number): Ca
   texture.magFilter = LinearFilter;
   texture.needsUpdate = true;
   return texture;
+}
+
+/**
+ * 生成单格道路实例化几何体（1×0.06×1，底面贴合 y=0），用于 16 切片图集单 InstancedMesh 合批
+ */
+export function createRoadSliceGeometry(): BufferGeometry {
+  const geometry = new BoxGeometry(1.0, 0.06, 1.0);
+  geometry.translate(0, 0.03, 0);
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
+/**
+ * 生成 4×4 共 16 张道路切片图集（对应 road_mask 0..15：N=1, E=2, S=4, W=8）
+ * 单张纹理 + 单 InstancedMesh，保证 1 格与 100 格道路永远只占 1 DrawCall
+ */
+export function createRoadAtlasTexture(): CanvasTexture | null {
+  if (typeof document === "undefined") {
+    return null;
+  }
+
+  const cellPx = 128;
+  const gridDim = 4;
+  const canvas = document.createElement("canvas");
+  canvas.width = cellPx * gridDim;
+  canvas.height = cellPx * gridDim;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) {
+    return null;
+  }
+
+  const curbBg = "#9aa5b1";
+  const curbBorder = "#7b8794";
+  const asphalt = "#475569";
+  const asphaltInner = "#3f4c5e";
+  const laneDash = "#e2e8f0";
+
+  // 路面主干宽度占每格中间 68%，四角保留人行道/路缘石以清晰呈现 16 种连通形态
+  const margin = Math.round(cellPx * 0.16);
+  const roadSpan = cellPx - margin * 2;
+  const center = cellPx / 2;
+
+  for (let mask = 0; mask < 16; mask += 1) {
+    const col = mask % gridDim;
+    const row = Math.floor(mask / gridDim);
+    const ox = col * cellPx;
+    const oy = row * cellPx;
+
+    const hasN = (mask & ROAD_MASK_N) !== 0;
+    const hasE = (mask & ROAD_MASK_E) !== 0;
+    const hasS = (mask & ROAD_MASK_S) !== 0;
+    const hasW = (mask & ROAD_MASK_W) !== 0;
+    const degree = (hasN ? 1 : 0) + (hasE ? 1 : 0) + (hasS ? 1 : 0) + (hasW ? 1 : 0);
+
+    // 1. 路缘人行道底色
+    ctx.fillStyle = curbBg;
+    ctx.fillRect(ox, oy, cellPx, cellPx);
+
+    // 2. 中心核心路面与四个方向的连接臂
+    ctx.fillStyle = asphalt;
+    ctx.fillRect(ox + margin, oy + margin, roadSpan, roadSpan);
+    if (hasN) {
+      ctx.fillRect(ox + margin, oy, roadSpan, margin + 2);
+    }
+    if (hasS) {
+      ctx.fillRect(ox + margin, oy + cellPx - margin - 2, roadSpan, margin + 2);
+    }
+    if (hasW) {
+      ctx.fillRect(ox, oy + margin, margin + 2, roadSpan);
+    }
+    if (hasE) {
+      ctx.fillRect(ox + cellPx - margin - 2, oy + margin, margin + 2, roadSpan);
+    }
+
+    // 3. 路缘内描边（无连接臂的一侧画深色路缘边线）
+    ctx.fillStyle = curbBorder;
+    const edgeThick = 4;
+    if (!hasN) {
+      ctx.fillRect(ox + margin, oy + margin, roadSpan, edgeThick);
+    }
+    if (!hasS) {
+      ctx.fillRect(ox + margin, oy + cellPx - margin - edgeThick, roadSpan, edgeThick);
+    }
+    if (!hasW) {
+      ctx.fillRect(ox + margin, oy + margin, edgeThick, roadSpan);
+    }
+    if (!hasE) {
+      ctx.fillRect(ox + cellPx - margin - edgeThick, oy + margin, edgeThick, roadSpan);
+    }
+
+    // 4. 路口内区微微加深，增强十字/丁字/拐角视觉辨识
+    if (degree >= 3) {
+      ctx.fillStyle = asphaltInner;
+      ctx.fillRect(ox + margin + 6, oy + margin + 6, roadSpan - 12, roadSpan - 12);
+    }
+
+    // 5. 白色道路中线与路口标线
+    ctx.fillStyle = laneDash;
+    const lineW = 6;
+    const halfW = lineW / 2;
+    if (degree === 0) {
+      // 孤立单格道路：中心方形标线
+      ctx.fillRect(ox + center - 8, oy + center - 8, 16, 16);
+    } else {
+      if (hasN) {
+        ctx.fillRect(ox + center - halfW, oy + 6, lineW, center - 16);
+      }
+      if (hasS) {
+        ctx.fillRect(ox + center - halfW, oy + center + 10, lineW, center - 16);
+      }
+      if (hasW) {
+        ctx.fillRect(ox + 6, oy + center - halfW, center - 16, lineW);
+      }
+      if (hasE) {
+        ctx.fillRect(ox + center + 10, oy + center - halfW, center - 16, lineW);
+      }
+      if (degree === 2) {
+        // 直线或 L 型拐角在中心连通标线
+        ctx.fillRect(ox + center - halfW, oy + center - halfW, lineW, lineW);
+      }
+    }
+  }
+
+  const texture = new CanvasTexture(canvas);
+  texture.colorSpace = SRGBColorSpace;
+  texture.generateMipmaps = false;
+  texture.minFilter = LinearFilter;
+  texture.magFilter = LinearFilter;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+/**
+ * 创建绑定 16 切片图集与每实例 UV 偏移属性（aSliceUv）的 Lambert 材质
+ * 仅在顶面采样对应切片，侧面固定采样路缘石色区，零额外 DrawCall
+ */
+export function createRoadAtlasMaterial(atlas: CanvasTexture | null): MeshLambertMaterial {
+  const material = new MeshLambertMaterial({
+    color: atlas ? 0xffffff : resolvePaletteColor("road_asphalt"),
+    map: atlas ?? undefined,
+  });
+
+  if (atlas) {
+    material.customProgramCacheKey = () => "gecheng-road-atlas-lambert-v1";
+    material.onBeforeCompile = (shader) => {
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          "#include <common>",
+          `#include <common>
+attribute vec2 aSliceUv;`,
+        )
+        .replace(
+          "#include <uv_vertex>",
+          `#include <uv_vertex>
+#ifdef USE_MAP
+  float roadTopMask = step(0.5, normal.y);
+  vec2 roadLocalUv = mix(vec2(0.06, 0.06), clamp(vMapUv, vec2(0.015), vec2(0.985)), roadTopMask);
+  vMapUv = aSliceUv + roadLocalUv * 0.25;
+#endif`,
+        );
+    };
+  }
+
+  return material;
 }

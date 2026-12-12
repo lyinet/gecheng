@@ -1,14 +1,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import rawBuildingsData from "@gecheng/game-data/buildings.json";
 import {
+  BANKRUPT_MESSAGE,
   CityViewport,
+  expandRectTiles,
+  expandRoadPath,
+  formatShortfall,
+  formatYuan,
+  needsBulldozeConfirm,
+  previewRoadCost,
   type HoverPreviewStatus,
-  type RendererFpsStats,
+  type PreviewTileItem,
 } from "@gecheng/renderer";
 import {
   MAP_WIDTH,
+  type BendDirection,
   type BuildingsGameDataFile,
   type CommandResult,
+  type FpsStats,
   type HudSnapshot,
   type RejectedTile,
   type SimcityDebugApi,
@@ -24,7 +33,7 @@ declare global {
   }
 }
 
-type ActiveTool = "none" | "road";
+type ActiveTool = "none" | "road" | "bulldoze";
 
 interface ToastMessage {
   text: string;
@@ -37,11 +46,35 @@ interface HoverReadout {
   summary: string;
 }
 
+interface ActiveDragSession {
+  tool: "road" | "bulldoze";
+  start: TileCoord;
+  end: TileCoord;
+  bend: BendDirection;
+}
+
+interface BuildPreviewBanner {
+  tool: "road" | "bulldoze";
+  text: string;
+  insufficient: boolean;
+  bend?: BendDirection;
+}
+
+interface PendingBulldozeConfirm {
+  start: TileCoord;
+  end: TileCoord;
+  removableCount: number;
+  hasCore2x2: boolean;
+  refundCents: number;
+  anchorX: number;
+  anchorY: number;
+}
+
 const BUILDINGS_DATA = rawBuildingsData as unknown as BuildingsGameDataFile;
 const ROAD_BUILDING_DEF = BUILDINGS_DATA.buildings.find((b) => b.def_id === "road_basic");
 const ROAD_COST_CENTS = ROAD_BUILDING_DEF?.cost_cents ?? 10_000;
 
-const DEFAULT_FPS_STATS: RendererFpsStats = {
+const DEFAULT_FPS_STATS: FpsStats = {
   currentFps: 0,
   avgFps: 0,
   frameCount: 0,
@@ -60,14 +93,8 @@ function tileIndex(coord: TileCoord): number {
   return coord.y * MAP_WIDTH + coord.x;
 }
 
-function formatCurrencyYuan(cents: number): string {
-  const yuan = Math.trunc(cents / 100);
-  const abs = Math.abs(yuan).toLocaleString("en-US");
-  return yuan < 0 ? `-¥${abs}` : `¥${abs}`;
-}
-
 function formatSignedCurrencyYuan(cents: number): string {
-  const yuan = Math.trunc(cents / 100);
+  const yuan = cents < 0 ? -Math.floor(Math.abs(cents) / 100) : Math.floor(cents / 100);
   if (yuan === 0) return "¥0";
   const abs = Math.abs(yuan).toLocaleString("en-US");
   return yuan > 0 ? `+¥${abs}` : `-¥${abs}`;
@@ -83,22 +110,27 @@ function describeRejectedReason(reason: RejectedTile["reason"]): string {
       return "超出地图边界，无法铺设道路";
     case "locked":
       return "该功能或建筑尚未解锁";
+    case "nothing_to_bulldoze":
+      return "选区内没有可拆除的地块";
     case "not_supported_in_version":
       return "当前版本暂不支持该操作";
     default:
-      return "该地块暂不可铺设道路";
+      return "该地块暂不可操作";
   }
 }
 
+/**
+ * 严格按内核 CommandResult 格式化错误提示（12-12 裁定，前端不自行推算金额）
+ */
 function describeCommandError(result: CommandResult): string {
   if (!result.error) return "操作未生效";
   switch (result.error.type) {
     case "InsufficientFunds":
-      return "国库余额不足，无法铺设道路";
+      return formatShortfall(result.error.needed_cents, result.error.available_cents);
     case "Bankrupt":
-      return "城市已破产，无法继续建造";
+      return BANKRUPT_MESSAGE;
     case "TooManyTiles":
-      return "单次建造地块数量超限";
+      return `单次操作地块过多（${result.error.count} / ${result.error.max}）`;
     case "InvalidArgument":
       return `参数错误：${result.error.message}`;
     case "UnsupportedInVersion":
@@ -120,7 +152,7 @@ function evaluateLocalHover(
   if (!coord) return null;
   const tile = tileCache.get(tileIndex(coord));
 
-  if (tool !== "road") {
+  if (tool === "none") {
     const label =
       tile?.occupancy === "road"
         ? "普通道路"
@@ -133,6 +165,28 @@ function evaluateLocalHover(
       coord,
       status: "inspect",
       summary: `(${coord.x}, ${coord.y}) · ${label}`,
+    };
+  }
+
+  if (tool === "bulldoze") {
+    if (!tile) {
+      return {
+        coord,
+        status: "inspect",
+        summary: `(${coord.x}, ${coord.y}) · 等待地图加载`,
+      };
+    }
+    if (tile.occupancy !== "empty") {
+      return {
+        coord,
+        status: "invalid",
+        summary: `(${coord.x}, ${coord.y}) · 可拆除（拖拽框选）`,
+      };
+    }
+    return {
+      coord,
+      status: "inspect",
+      summary: `(${coord.x}, ${coord.y}) · 空地（拖拽框选可拆格）`,
     };
   }
 
@@ -161,20 +215,21 @@ function evaluateLocalHover(
     return {
       coord,
       status: "invalid",
-      summary: `(${coord.x}, ${coord.y}) · 余额不足（需 ${formatCurrencyYuan(ROAD_COST_CENTS)}）`,
+      summary: `(${coord.x}, ${coord.y}) · ${formatShortfall(ROAD_COST_CENTS, hud.treasury_cents)}`,
     };
   }
 
   return {
     coord,
     status: "valid",
-    summary: `(${coord.x}, ${coord.y}) · 铺设道路 ${formatCurrencyYuan(ROAD_COST_CENTS)}`,
+    summary: `(${coord.x}, ${coord.y}) · 铺设道路 ${formatYuan(ROAD_COST_CENTS)}（拖拽可铺 L 型）`,
   };
 }
 
 export function App() {
   const isE2e = useMemo(() => isE2eQueryEnabled(), []);
 
+  const stageRef = useRef<HTMLElement | null>(null);
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
   const viewportRef = useRef<CityViewport | null>(null);
   const bridgeBundleRef = useRef<BridgeBundle | null>(null);
@@ -182,6 +237,8 @@ export function App() {
   const hudRef = useRef<HudSnapshot | null>(null);
   const tileCacheRef = useRef<Map<number, TileSnapshot>>(new Map());
   const hoveredCoordRef = useRef<TileCoord | null>(null);
+  const dragSessionRef = useRef<ActiveDragSession | null>(null);
+  const pendingConfirmRef = useRef<PendingBulldozeConfirm | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const syncStateRef = useRef<{ cityEpoch: number; stateSeq: number; resyncing: boolean }>({
     cityEpoch: 0,
@@ -194,6 +251,8 @@ export function App() {
   const [displayVersion, setDisplayVersion] = useState<string>(__SIMCITY_DISPLAY_VERSION__);
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const [hoverReadout, setHoverReadout] = useState<HoverReadout | null>(null);
+  const [previewBanner, setPreviewBanner] = useState<BuildPreviewBanner | null>(null);
+  const [pendingConfirm, setPendingConfirm] = useState<PendingBulldozeConfirm | null>(null);
 
   const showToast = useCallback(
     (next: ToastMessage | null) => {
@@ -223,6 +282,141 @@ export function App() {
     }
   }, []);
 
+  /** 按当前拖拽会话刷新画布多格预览与 DOM 预览条（纯本地计算，零 IPC） */
+  const syncDragPreview = useCallback((session: ActiveDragSession | null) => {
+    if (!session) {
+      viewportRef.current?.setPreviewTiles([]);
+      setPreviewBanner(null);
+      return;
+    }
+
+    const tileCache = tileCacheRef.current;
+    const treasuryCents = hudRef.current?.treasury_cents ?? 0;
+
+    if (session.tool === "road") {
+      const coords = expandRoadPath(session.start, session.end, session.bend);
+      const preview = previewRoadCost(coords, tileCache, treasuryCents, ROAD_COST_CENTS);
+      const buildableSet = new Set(preview.buildableTiles.map((c) => `${c.x},${c.y}`));
+      const items: PreviewTileItem[] = coords.map((coord) => ({
+        coord,
+        status: preview.affordable && buildableSet.has(`${coord.x},${coord.y}`) ? "valid" : "invalid",
+      }));
+      viewportRef.current?.setPreviewTiles(items);
+
+      const bendLabel = session.bend === "horizontal_first" ? "先横后竖" : "先竖后横";
+      const baseText = `道路 ${preview.buildableCount} 格 · 预计 ${formatYuan(preview.costCents)} · ${bendLabel}（Tab 翻转）`;
+      const bannerText = preview.affordable
+        ? baseText
+        : `${baseText} · ${formatShortfall(preview.costCents, treasuryCents)}`;
+
+      setPreviewBanner({
+        tool: "road",
+        text: bannerText,
+        insufficient: !preview.affordable,
+        bend: session.bend,
+      });
+      return;
+    }
+
+    // 推土机框选预览
+    const rectCoords = expandRectTiles(session.start, session.end);
+    const summary = needsBulldozeConfirm(session.start, session.end, tileCache, {
+      unitRoadCostCents: ROAD_COST_CENTS,
+    });
+    const removableSet = new Set(summary.removableTiles.map((c) => `${c.x},${c.y}`));
+    const items: PreviewTileItem[] = rectCoords.map((coord) => ({
+      coord,
+      status: removableSet.has(`${coord.x},${coord.y}`) ? "bulldoze" : "invalid",
+    }));
+    viewportRef.current?.setPreviewTiles(items);
+
+    const confirmSuffix = summary.needsConfirm ? " · 松手后需确认" : "";
+    setPreviewBanner({
+      tool: "bulldoze",
+      text: `推土机框选 · 可拆 ${summary.removableCount} 格 · 预计返还 ${formatYuan(summary.refundCents)}${confirmSuffix}`,
+      insufficient: false,
+    });
+  }, []);
+
+  const clearPendingConfirm = useCallback(() => {
+    pendingConfirmRef.current = null;
+    setPendingConfirm(null);
+    if (!dragSessionRef.current) {
+      viewportRef.current?.setPreviewTiles([]);
+    }
+  }, []);
+
+  const cancelDragAndExitTool = useCallback(
+    (exitTool: boolean) => {
+      viewportRef.current?.cancelActiveBuildDrag();
+      dragSessionRef.current = null;
+      syncDragPreview(null);
+      if (exitTool && activeToolRef.current !== "none") {
+        setActiveTool("none");
+      }
+    },
+    [syncDragPreview],
+  );
+
+  /** 执行推土机拆除指令（不需确认或点击确认按钮后调用） */
+  const dispatchBulldozeRect = useCallback(
+    async (start: TileCoord, end: TileCoord) => {
+      const bundle = bridgeBundleRef.current;
+      if (!bundle) return;
+      const result = await bundle.bridge.dispatch({
+        type: "BulldozeRect",
+        start,
+        end,
+      });
+
+      if (!result.ok && result.error) {
+        showToast({ text: describeCommandError(result), tone: "error" });
+        return;
+      }
+
+      if (result.accepted_tiles.length > 0) {
+        const refundText =
+          result.total_cost_cents < 0 ? `，返还 ${formatYuan(-result.total_cost_cents)}` : "";
+        showToast({
+          text: `已拆除 ${result.accepted_tiles.length} 格${refundText}`,
+          tone: "success",
+        });
+        return;
+      }
+
+      const firstRejected = result.rejected_tiles[0];
+      if (firstRejected) {
+        showToast({
+          text: describeRejectedReason(firstRejected.reason),
+          tone: "info",
+        });
+      }
+    },
+    [showToast],
+  );
+
+  const handleConfirmBulldoze = useCallback(() => {
+    const current = pendingConfirmRef.current;
+    if (!current) return;
+    clearPendingConfirm();
+    void dispatchBulldozeRect(current.start, current.end);
+  }, [clearPendingConfirm, dispatchBulldozeRect]);
+
+  const handleCancelBulldoze = useCallback(() => {
+    clearPendingConfirm();
+  }, [clearPendingConfirm]);
+
+  const selectTool = useCallback(
+    (target: "road" | "bulldoze") => {
+      clearPendingConfirm();
+      if (dragSessionRef.current) {
+        cancelDragAndExitTool(false);
+      }
+      setActiveTool((prev) => (prev === target ? "none" : target));
+    },
+    [cancelDragAndExitTool, clearPendingConfirm],
+  );
+
   // 同步 ?e2e=1 标记到根文档以关闭全部 CSS 过渡与动画（D-T-44）
   useEffect(() => {
     if (!isE2e) return;
@@ -235,14 +429,37 @@ export function App() {
   // 同步当前工具模式至渲染视口，并刷新悬停红绿反馈
   useEffect(() => {
     activeToolRef.current = activeTool;
-    viewportRef.current?.setInteractionMode(activeTool === "road" ? "build" : "inspect");
+    viewportRef.current?.setInteractionMode(activeTool === "none" ? "inspect" : "build");
     refreshHoverPreview(hoveredCoordRef.current, activeTool);
   }, [activeTool, refreshHoverPreview]);
 
-  // 全局 Esc 退回检查模式（tech-architecture §8.4）
+  // 全局快捷键：拖拽中 Tab 翻转折弯方向；Esc 作废拖拽 / 关闭确认框 / 退回检查模式
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Tab") {
+        const session = dragSessionRef.current;
+        if (session && session.tool === "road") {
+          event.preventDefault();
+          const nextBend: BendDirection =
+            session.bend === "horizontal_first" ? "vertical_first" : "horizontal_first";
+          const updated: ActiveDragSession = { ...session, bend: nextBend };
+          dragSessionRef.current = updated;
+          syncDragPreview(updated);
+        }
+        return;
+      }
+
       if (event.key === "Escape" && !event.repeat) {
+        if (dragSessionRef.current) {
+          event.preventDefault();
+          cancelDragAndExitTool(true);
+          return;
+        }
+        if (pendingConfirmRef.current) {
+          event.preventDefault();
+          clearPendingConfirm();
+          return;
+        }
         if (activeToolRef.current !== "none") {
           setActiveTool("none");
         }
@@ -252,7 +469,7 @@ export function App() {
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, []);
+  }, [cancelDragAndExitTool, clearPendingConfirm, syncDragPreview]);
 
   // 初始化 SimBridge 与 Three.js 渲染视口
   useEffect(() => {
@@ -261,7 +478,8 @@ export function App() {
     bridgeBundleRef.current = bundle;
 
     window.__SIMCITY_DEBUG__ = {
-      getFpsStats: () => viewportRef.current?.getFpsStats() ?? DEFAULT_FPS_STATS,
+      getFpsStats: (options?: { windowSec?: number }) =>
+        viewportRef.current?.getFpsStats(options) ?? DEFAULT_FPS_STATS,
       getIpcStats: () => bundle.getIpcStats(),
       mock: bundle.mockController,
     };
@@ -275,12 +493,18 @@ export function App() {
       }
       viewportRef.current?.applyTiles(tiles);
       refreshHoverPreview(hoveredCoordRef.current, activeToolRef.current);
+      if (dragSessionRef.current) {
+        syncDragPreview(dragSessionRef.current);
+      }
     };
 
     const updateHudFromKernel = (nextHud: HudSnapshot) => {
       hudRef.current = nextHud;
       setHud(nextHud);
       refreshHoverPreview(hoveredCoordRef.current, activeToolRef.current);
+      if (dragSessionRef.current) {
+        syncDragPreview(dragSessionRef.current);
+      }
     };
 
     const requestFullResync = async () => {
@@ -322,36 +546,130 @@ export function App() {
       }
     };
 
-    const handleTileClick = async (coord: TileCoord) => {
-      if (activeToolRef.current !== "road") return;
-      // 所有建造命令严格经由 SimBridge 派发，前端绝不本地扣款或伪造地块
-      const result = await bundle.bridge.dispatch({
-        type: "PlaceRoadPath",
+    const handleBuildDragStart = (coord: TileCoord) => {
+      const tool = activeToolRef.current;
+      if (tool !== "road" && tool !== "bulldoze") return;
+      // 开始新框选时自动收起旧的推土机轻确认框
+      if (pendingConfirmRef.current) {
+        clearPendingConfirm();
+      }
+      const nextSession: ActiveDragSession = {
+        tool,
         start: coord,
         end: coord,
         bend: "horizontal_first",
+      };
+      dragSessionRef.current = nextSession;
+      syncDragPreview(nextSession);
+    };
+
+    const handleBuildDragMove = (coord: TileCoord) => {
+      const session = dragSessionRef.current;
+      if (!session) return;
+      if (session.end.x === coord.x && session.end.y === coord.y) {
+        return;
+      }
+      const updated: ActiveDragSession = { ...session, end: coord };
+      dragSessionRef.current = updated;
+      syncDragPreview(updated);
+    };
+
+    const handleBuildDragEnd = async (endCoord: TileCoord | null) => {
+      const session = dragSessionRef.current;
+      if (!session) return;
+      dragSessionRef.current = null;
+      const finalEnd = endCoord ?? session.end;
+
+      if (session.tool === "road") {
+        syncDragPreview(null);
+        // 所有建造命令严格经由 SimBridge 派发，松手只发 1 条 PlaceRoadPath
+        const result = await bundle.bridge.dispatch({
+          type: "PlaceRoadPath",
+          start: session.start,
+          end: finalEnd,
+          bend: session.bend,
+        });
+        if (disposed) return;
+
+        if (!result.ok && result.error) {
+          showToast({ text: describeCommandError(result), tone: "error" });
+          return;
+        }
+
+        if (result.accepted_tiles.length > 0) {
+          const isSingle =
+            session.start.x === finalEnd.x &&
+            session.start.y === finalEnd.y &&
+            result.accepted_tiles.length === 1;
+          showToast({
+            text: isSingle
+              ? `已铺设道路 (${finalEnd.x}, ${finalEnd.y})`
+              : `已铺设 ${result.accepted_tiles.length} 格道路（花费 ${formatYuan(result.total_cost_cents)}）`,
+            tone: "success",
+          });
+          return;
+        }
+
+        const firstRejected = result.rejected_tiles[0];
+        if (firstRejected) {
+          showToast({
+            text: describeRejectedReason(firstRejected.reason),
+            tone: "info",
+          });
+        }
+        return;
+      }
+
+      // 推土机框选结算：按本地最近快照判定是否需要弹轻确认
+      const summary = needsBulldozeConfirm(session.start, finalEnd, tileCacheRef.current, {
+        unitRoadCostCents: ROAD_COST_CENTS,
       });
-      if (disposed) return;
 
-      if (!result.ok && result.error) {
-        showToast({ text: describeCommandError(result), tone: "error" });
+      if (summary.needsConfirm) {
+        setPreviewBanner(null);
+        // 保持选区高亮，在框旁弹出轻确认框
+        const rectCoords = expandRectTiles(session.start, finalEnd);
+        const removableSet = new Set(summary.removableTiles.map((c) => `${c.x},${c.y}`));
+        viewportRef.current?.setPreviewTiles(
+          rectCoords.map((coord) => ({
+            coord,
+            status: removableSet.has(`${coord.x},${coord.y}`) ? "bulldoze" : "invalid",
+          })),
+        );
+
+        const midCoord: TileCoord = {
+          x: Math.round((session.start.x + finalEnd.x) / 2),
+          y: Math.round((session.start.y + finalEnd.y) / 2),
+        };
+        const projected = viewportRef.current?.tileToScreen(midCoord);
+        const stageWidth = stageRef.current?.clientWidth ?? 1280;
+        const stageHeight = stageRef.current?.clientHeight ?? 720;
+        const anchorX = Math.min(Math.max((projected?.x ?? stageWidth / 2) + 20, 140), stageWidth - 150);
+        const anchorY = Math.min(Math.max((projected?.y ?? stageHeight / 2) - 12, 84), stageHeight - 160);
+
+        const confirmState: PendingBulldozeConfirm = {
+          start: session.start,
+          end: finalEnd,
+          removableCount: summary.removableCount,
+          hasCore2x2: summary.hasCore2x2,
+          refundCents: summary.refundCents,
+          anchorX,
+          anchorY,
+        };
+        pendingConfirmRef.current = confirmState;
+        setPendingConfirm(confirmState);
         return;
       }
 
-      if (result.accepted_tiles.length > 0) {
-        showToast({
-          text: `已铺设道路 (${coord.x}, ${coord.y})`,
-          tone: "success",
-        });
-        return;
-      }
+      syncDragPreview(null);
+      await dispatchBulldozeRect(session.start, finalEnd);
+    };
 
-      const firstRejected = result.rejected_tiles[0];
-      if (firstRejected) {
-        showToast({
-          text: describeRejectedReason(firstRejected.reason),
-          tone: "info",
-        });
+    const handleBuildDragCancel = () => {
+      dragSessionRef.current = null;
+      syncDragPreview(null);
+      if (activeToolRef.current !== "none") {
+        setActiveTool("none");
       }
     };
 
@@ -362,15 +680,21 @@ export function App() {
       viewportRef.current = new CityViewport({
         container: host,
         buildings: BUILDINGS_DATA.buildings,
-        initialMode: activeToolRef.current === "road" ? "build" : "inspect",
+        initialMode: activeToolRef.current === "none" ? "inspect" : "build",
         instantTransitions: isE2e,
-        onTileClick: (coord) => {
-          void handleTileClick(coord);
+        onBuildDragStart: handleBuildDragStart,
+        onBuildDragMove: handleBuildDragMove,
+        onBuildDragEnd: (coord) => {
+          void handleBuildDragEnd(coord);
         },
+        onBuildDragCancel: handleBuildDragCancel,
         onTileHover: (coord) => {
           refreshHoverPreview(coord, activeToolRef.current);
         },
         onSecondaryCancel: () => {
+          if (pendingConfirmRef.current) {
+            clearPendingConfirm();
+          }
           if (activeToolRef.current !== "none") {
             setActiveTool("none");
           }
@@ -402,18 +726,23 @@ export function App() {
       viewportRef.current = null;
       delete window.__SIMCITY_DEBUG__;
     };
-  }, [isE2e, refreshHoverPreview, showToast]);
+  }, [clearPendingConfirm, dispatchBulldozeRect, isE2e, refreshHoverPreview, showToast, syncDragPreview]);
 
   const handleResetCamera = () => {
     viewportRef.current?.resetCamera();
   };
+
+  const modeAttr = activeTool === "none" ? "inspect" : "build";
+  const modeLabel =
+    activeTool === "road" ? "建造模式" : activeTool === "bulldoze" ? "拆除模式" : "检查模式";
 
   return (
     <div
       className="app-root"
       data-testid="app-root"
       data-e2e={isE2e ? "1" : undefined}
-      data-mode={activeTool === "road" ? "build" : "inspect"}
+      data-mode={modeAttr}
+      data-tool={activeTool}
     >
       <header className="hud-bar">
         <div className="hud-group">
@@ -425,7 +754,7 @@ export function App() {
           <div className="hud-item">
             <span className="hud-label">国库余额</span>
             <span className="hud-value" data-testid="hud-treasury">
-              {hud ? formatCurrencyYuan(hud.treasury_cents) : "¥--"}
+              {hud ? formatYuan(hud.treasury_cents) : "¥--"}
             </span>
           </div>
           <div className="hud-item">
@@ -443,8 +772,8 @@ export function App() {
         </div>
 
         <div className="hud-group hud-group-right">
-          <span className="hud-mode-badge" data-mode={activeTool === "road" ? "build" : "inspect"}>
-            {activeTool === "road" ? "建造模式" : "检查模式"}
+          <span className="hud-mode-badge" data-mode={modeAttr} data-tool={activeTool}>
+            {modeLabel}
           </span>
           <button
             type="button"
@@ -464,10 +793,23 @@ export function App() {
         </div>
       </header>
 
-      <main className="viewport-stage">
+      <main className="viewport-stage" ref={stageRef}>
         <div className="canvas-host" ref={canvasHostRef} />
 
-        {hoverReadout && (
+        {previewBanner && (
+          <div
+            className="build-preview-banner"
+            data-testid="build-preview"
+            data-tool={previewBanner.tool}
+            data-insufficient={previewBanner.insufficient ? "true" : "false"}
+            data-bend={previewBanner.bend}
+            aria-live="polite"
+          >
+            {previewBanner.text}
+          </div>
+        )}
+
+        {!previewBanner && hoverReadout && (
           <div
             className="hover-pill"
             data-status={hoverReadout.status}
@@ -477,8 +819,53 @@ export function App() {
           </div>
         )}
 
+        {pendingConfirm && (
+          <div
+            className="bulldoze-confirm-card"
+            data-testid="bulldoze-confirm"
+            role="dialog"
+            aria-label="确认拆除"
+            style={{ left: `${pendingConfirm.anchorX}px`, top: `${pendingConfirm.anchorY}px` }}
+            onPointerDown={(event) => event.stopPropagation()}
+          >
+            <div className="bulldoze-confirm-title">确认拆除选区？</div>
+            <div className="bulldoze-confirm-body">
+              <span data-testid="bulldoze-confirm-count">
+                将拆除 {pendingConfirm.removableCount} 格
+                {pendingConfirm.hasCore2x2 ? "（含核心设施）" : ""}
+              </span>
+              <span className="bulldoze-confirm-refund">
+                预计返还 {formatYuan(pendingConfirm.refundCents)}
+              </span>
+            </div>
+            <div className="bulldoze-confirm-actions">
+              <button
+                type="button"
+                className="confirm-btn confirm-btn-cancel"
+                data-testid="btn-bulldoze-cancel"
+                onClick={handleCancelBulldoze}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className="confirm-btn confirm-btn-danger"
+                data-testid="btn-bulldoze-confirm"
+                onClick={handleConfirmBulldoze}
+              >
+                确认拆除
+              </button>
+            </div>
+          </div>
+        )}
+
         {toast && (
-          <div className="status-toast" data-tone={toast.tone} role="status">
+          <div
+            className="status-toast"
+            data-testid="status-toast"
+            data-tone={toast.tone}
+            role="status"
+          >
             {toast.text}
           </div>
         )}
@@ -489,12 +876,21 @@ export function App() {
             className="tool-button"
             data-testid="tool-road"
             data-active={activeTool === "road" ? "true" : "false"}
-            onClick={() => setActiveTool((prev) => (prev === "road" ? "none" : "road"))}
+            onClick={() => selectTool("road")}
           >
-            普通道路（{formatCurrencyYuan(ROAD_COST_CENTS)}）
+            普通道路（{formatYuan(ROAD_COST_CENTS)}）
+          </button>
+          <button
+            type="button"
+            className="tool-button tool-button-bulldoze"
+            data-testid="tool-bulldoze"
+            data-active={activeTool === "bulldoze" ? "true" : "false"}
+            onClick={() => selectTool("bulldoze")}
+          >
+            推土机
           </button>
           <span className="island-hint">
-            WASD/右键拖平移 · 滚轮缩放 · H 回正 · Esc 退出
+            拖拽铺路 · Tab 翻折弯 · 右键拖平移 · H 回正 · Esc 取消
           </span>
         </nav>
       </main>

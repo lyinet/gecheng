@@ -11,8 +11,16 @@ export interface CameraControllerOptions {
   instantTransitions?: boolean;
   /** 获取当前交互模式 */
   getMode: () => ViewportInteractionMode;
-  /** 鼠标点击地块（非拖拽）回调 */
+  /** 鼠标点击地块（非拖拽，向后兼容）回调 */
   onPrimaryClick?: (clientX: number, clientY: number) => void;
+  /** 建造模式下左键按下开始拖拽 */
+  onBuildDragStart?: (clientX: number, clientY: number) => void;
+  /** 建造模式下左键拖拽移动 */
+  onBuildDragMove?: (clientX: number, clientY: number) => void;
+  /** 建造模式下左键松开结束拖拽（含单格点击） */
+  onBuildDragEnd?: (clientX: number, clientY: number) => void;
+  /** 建造模式下拖拽被右键或外部中断作废 */
+  onBuildDragCancel?: () => void;
   /** 右键单击取消施工（未拖拽移动）回调（tech-architecture §8.4） */
   onSecondaryCancel?: () => void;
   /** 相机发生变化时回调（便于实时同步悬停格） */
@@ -37,6 +45,10 @@ export class IsometricCameraController {
   private readonly domElement: HTMLElement;
   private readonly getMode: () => ViewportInteractionMode;
   private readonly onPrimaryClick?: (clientX: number, clientY: number) => void;
+  private readonly onBuildDragStart?: (clientX: number, clientY: number) => void;
+  private readonly onBuildDragMove?: (clientX: number, clientY: number) => void;
+  private readonly onBuildDragEnd?: (clientX: number, clientY: number) => void;
+  private readonly onBuildDragCancel?: () => void;
   private readonly onSecondaryCancel?: () => void;
   private readonly onCameraChange?: () => void;
   private instantTransitions: boolean;
@@ -56,7 +68,7 @@ export class IsometricCameraController {
   // 按键状态（支持 WASD 与方向键）
   private readonly pressedKeys = new Set<string>();
 
-  // 指针拖拽状态
+  // 指针拖拽状态（相机平移）
   private pointerState: {
     active: boolean;
     pointerId: number;
@@ -79,12 +91,25 @@ export class IsometricCameraController {
     canPan: false,
   };
 
+  // 建造/推土机左键拖拽会话状态（独立于相机平移，支持拖拽中按右键立即作废）
+  private buildDragState: {
+    active: boolean;
+    pointerId: number;
+  } = {
+    active: false,
+    pointerId: -1,
+  };
+
   constructor(options: CameraControllerOptions) {
     this.camera = options.camera;
     this.domElement = options.domElement;
     this.instantTransitions = Boolean(options.instantTransitions);
     this.getMode = options.getMode;
     this.onPrimaryClick = options.onPrimaryClick;
+    this.onBuildDragStart = options.onBuildDragStart;
+    this.onBuildDragMove = options.onBuildDragMove;
+    this.onBuildDragEnd = options.onBuildDragEnd;
+    this.onBuildDragCancel = options.onBuildDragCancel;
     this.onSecondaryCancel = options.onSecondaryCancel;
     this.onCameraChange = options.onCameraChange;
 
@@ -93,6 +118,7 @@ export class IsometricCameraController {
     this.applyCameraTransform();
 
     this.domElement.addEventListener("pointerdown", this.handlePointerDown);
+    this.domElement.addEventListener("mousedown", this.handleMouseDown);
     window.addEventListener("pointermove", this.handlePointerMove);
     window.addEventListener("pointerup", this.handlePointerUp);
     window.addEventListener("pointercancel", this.handlePointerUp);
@@ -186,11 +212,28 @@ export class IsometricCameraController {
   }
 
   public isDragging(): boolean {
-    return this.pointerState.active && this.pointerState.dragged;
+    return (this.pointerState.active && this.pointerState.dragged) || this.buildDragState.active;
+  }
+
+  public isBuildDragging(): boolean {
+    return this.buildDragState.active;
+  }
+
+  /** 取消正在进行的左键建造拖拽（供 Esc 等外部快捷键调用），随后松开左键不再派发指令 */
+  public cancelActiveBuildDrag(): boolean {
+    if (!this.buildDragState.active) {
+      return false;
+    }
+    const pointerId = this.buildDragState.pointerId;
+    this.buildDragState.active = false;
+    this.buildDragState.pointerId = -1;
+    this.releaseCaptureSafe(pointerId);
+    return true;
   }
 
   public dispose(): void {
     this.domElement.removeEventListener("pointerdown", this.handlePointerDown);
+    this.domElement.removeEventListener("mousedown", this.handleMouseDown);
     window.removeEventListener("pointermove", this.handlePointerMove);
     window.removeEventListener("pointerup", this.handlePointerUp);
     window.removeEventListener("pointercancel", this.handlePointerUp);
@@ -262,6 +305,19 @@ export class IsometricCameraController {
     return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
   }
 
+  private releaseCaptureSafe(pointerId: number): void {
+    if (pointerId < 0 || typeof this.domElement.releasePointerCapture !== "function") {
+      return;
+    }
+    try {
+      if (this.domElement.hasPointerCapture(pointerId)) {
+        this.domElement.releasePointerCapture(pointerId);
+      }
+    } catch {
+      // 忽略释放异常
+    }
+  }
+
   private readonly handlePointerDown = (event: PointerEvent): void => {
     const mode = this.getMode();
     const isLeft = event.button === 0;
@@ -272,7 +328,25 @@ export class IsometricCameraController {
       return;
     }
 
-    // 检查模式允许左/中/右键平移；建造模式允许中/右键平移，左键用于点击施工
+    // 建造拖拽进行中按下右键：立即作废本次拖拽并退回检查模式，不触发平移
+    if (this.buildDragState.active && isRight) {
+      event.preventDefault();
+      this.cancelActiveBuildDrag();
+      this.onBuildDragCancel?.();
+      return;
+    }
+
+    // 建造模式左键：进入建造/推土机拖拽会话（单格点击也由 Start -> End 统一承载）
+    if (mode === "build" && isLeft) {
+      this.buildDragState = {
+        active: true,
+        pointerId: event.pointerId,
+      };
+      this.onBuildDragStart?.(event.clientX, event.clientY);
+      return;
+    }
+
+    // 检查模式允许左/中/右键平移；建造模式允许中/右键平移
     const canPan = mode === "inspect" ? isLeft || isMiddle || isRight : isMiddle || isRight;
 
     this.pointerState = {
@@ -296,7 +370,30 @@ export class IsometricCameraController {
     }
   };
 
+  /**
+   * 处理和弦按键（左键建造拖拽过程中按下右键）：
+   * 按 W3C Pointer Events 规范，已有按键按住时按第二键不触发 pointerdown，而是触发 mousedown + pointermove。
+   */
+  private readonly handleMouseDown = (event: MouseEvent): void => {
+    if (this.buildDragState.active && event.button === 2) {
+      event.preventDefault();
+      this.cancelActiveBuildDrag();
+      this.onBuildDragCancel?.();
+    }
+  };
+
   private readonly handlePointerMove = (event: PointerEvent): void => {
+    if (this.buildDragState.active) {
+      // 兼容指针事件流中的右键和弦取消（button === 2 或 buttons 包含右键位 2）
+      if (event.button === 2 || (event.buttons & 2) !== 0) {
+        this.cancelActiveBuildDrag();
+        this.onBuildDragCancel?.();
+        return;
+      }
+      this.onBuildDragMove?.(event.clientX, event.clientY);
+      return;
+    }
+
     if (!this.pointerState.active) return;
 
     const totalDx = event.clientX - this.pointerState.startX;
@@ -316,21 +413,31 @@ export class IsometricCameraController {
   };
 
   private readonly handlePointerUp = (event: PointerEvent): void => {
+    if (this.buildDragState.active && (event.button === 0 || event.type === "pointercancel")) {
+      const pointerId = this.buildDragState.pointerId;
+      this.buildDragState.active = false;
+      this.buildDragState.pointerId = -1;
+      this.releaseCaptureSafe(pointerId);
+
+      if (event.type === "pointercancel") {
+        this.onBuildDragCancel?.();
+        return;
+      }
+
+      if (this.onBuildDragEnd) {
+        this.onBuildDragEnd(event.clientX, event.clientY);
+      } else {
+        this.onPrimaryClick?.(event.clientX, event.clientY);
+      }
+      return;
+    }
+
     if (!this.pointerState.active) return;
 
     const { button, dragged, pointerId } = this.pointerState;
     this.pointerState.active = false;
     this.pointerState.dragged = false;
-
-    if (typeof this.domElement.releasePointerCapture === "function") {
-      try {
-        if (this.domElement.hasPointerCapture(pointerId)) {
-          this.domElement.releasePointerCapture(pointerId);
-        }
-      } catch {
-        // 忽略释放异常
-      }
-    }
+    this.releaseCaptureSafe(pointerId);
 
     if (event.type === "pointercancel") {
       return;
@@ -398,5 +505,8 @@ export class IsometricCameraController {
 
   private readonly handleWindowBlur = (): void => {
     this.pressedKeys.clear();
+    if (this.cancelActiveBuildDrag()) {
+      this.onBuildDragCancel?.();
+    }
   };
 }
