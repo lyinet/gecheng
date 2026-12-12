@@ -1,13 +1,17 @@
 #!/usr/bin/env node
-// 格城迭代记录生成脚本（tech-architecture §3.4，格式照 docs/iterations/TEMPLATE.md）。
+// 格城迭代记录生成脚本（tech-architecture §3.4、D-V-21，格式照 docs/iterations/TEMPLATE.md）。
 // 用法（门禁通过后、打 tag 前运行）：
 //   node scripts/release-note.mjs --tier <首版|小|稍大|大|热修|回滚> --summary "<一句话>" [--root <dir>]
 // 自动部分：版本号/档位/日期/上一版本/commit、git log 与 diff --stat 原文、报告路径与 SHA-256。
-// 其余部分（做了哪些事、测试结果细节、遗留问题、签收）由各角色人工补写；缺「测试与门禁结果」不放行。
+// D-V-21：目标 docs/iterations/v<VERSION>.md 已存在时，以它为底稿，仅填写仍保持模板原样的
+// 自动占位符，不动其余内容；若这些自动占位符已全部填过则报错退出，不改文件。
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+
+// Git 标准空树对象哈希，用于首版（无上一个 tag 时）完整统计从首次提交到 HEAD 的文件改动。
+const EMPTY_TREE_HASH = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 
 const args = process.argv.slice(2);
 const getArg = (name) => {
@@ -52,56 +56,95 @@ function previousTag() {
   return null;
 }
 const prev = previousTag();
-const rootCommit = gitOut(['rev-list', '--max-parents=0', 'HEAD']);
-const range = prev ? `${prev}..HEAD` : rootCommit ? `${rootCommit}^..HEAD` : 'HEAD';
-const logText = prev || rootCommit
-  ? gitOut(['log', '--oneline', range])
-  : gitOut(['log', '--oneline']);
-const diffText = prev || rootCommit
-  ? gitOut(['diff', '--stat', range])
-  : gitOut(['diff', '--stat', rootCommit, 'HEAD']);
+const logText = prev
+  ? gitOut(['log', '--oneline', `${prev}..HEAD`])
+  : gitOut(['log', '--oneline', 'HEAD']);
+const diffText = prev
+  ? gitOut(['diff', '--stat', `${prev}..HEAD`])
+  : gitOut(['diff', '--stat', EMPTY_TREE_HASH, 'HEAD']);
 const head = gitOut(['rev-parse', 'HEAD']) || '(未知)';
-
-const templatePath = join(ROOT, 'docs/iterations/TEMPLATE.md');
-if (!existsSync(templatePath)) fail(`找不到模板：${templatePath}`);
-let text = readFileSync(templatePath, 'utf8');
-
-// 删掉模板头部的「使用说明」注释段（生成后删除本段）。
-text = text.replace(/<!--[\s\S]*?使用说明[\s\S]*?-->\s*/, '');
-
-text = text.replace(/^# v<A\.B\.C\.D> 迭代记录/m, `# ${tag} 迭代记录`);
-text = text.replace('| 版本号 | v<A.B.C.D>（工程三段号 <A.B.(C×1000+D)>） |',
-  `| 版本号 | ${tag}（工程三段号 ${semver}） |`);
-text = text.replace('| 日期 | YYYY-MM-DD |', `| 日期 | ${today} |`);
-text = text.replace('| 档位 | 首版 / 小（D+1）/ 稍大（C+1）/ 大（B+1）/ 热修 / 回滚 |',
-  `| 档位 | ${TIER} |`);
-text = text.replace('| 上一版本 | v<…> |', `| 上一版本 | ${prev ?? '无（首版）'} |`);
-text = text.replace('| Tag / commit | `v<A.B.C.D>` / `<commit hash>`（自动） |',
-  `| Tag / commit | \`${tag}\` / \`${head}\`（自动） |`);
-text = text.replace(/^一句话：玩家在这一版能看到、能玩到什么。/m, `一句话：${SUMMARY}`);
-text = text.replace('<粘贴 git diff --stat <上一 tag>..HEAD 的原始输出（打 tag 前采集）>',
-  diffText || '(无输出：区间内无文件改动或 git 不可用)');
-text = text.replace('<粘贴输出>', logText || '(无提交记录)');
 
 const reportRel = `artifacts/check/${versionText}/report.md`;
 const reportPath = join(ROOT, reportRel);
 const reportSha = existsSync(reportPath)
   ? createHash('sha256').update(readFileSync(reportPath)).digest('hex')
   : null;
-if (reportSha) {
-  text = text.replace('报告：`artifacts/check/<版本号>/report.md`。',
-    `报告：\`${reportRel}\`（SHA-256：${reportSha}）。`);
-} else {
-  text = text.replace('报告：`artifacts/check/<版本号>/report.md`。',
-    `报告：\`${reportRel}\`（⚠️ 未生成：先跑 pnpm check，缺测试与门禁结果不放行）。`);
+const reportReplacement = reportSha
+  ? `报告：\`${reportRel}\`（SHA-256：${reportSha}）。`
+  : `报告：\`${reportRel}\`（⚠️ 未生成：先跑 pnpm check，缺测试与门禁结果不放行）。`;
+
+// 按模板定义的自动占位符清单逐项替换，返回替换后的文本与实际命中的占位符数量。
+function fillAutoPlaceholders(source) {
+  const replacements = [
+    { pattern: /^# v<A\.B\.C\.D> 迭代记录/m, value: `# ${tag} 迭代记录` },
+    {
+      pattern: '| 版本号 | v<A.B.C.D>（工程三段号 <A.B.(C×1000+D)>） |',
+      value: `| 版本号 | ${tag}（工程三段号 ${semver}） |`,
+    },
+    { pattern: '| 日期 | YYYY-MM-DD |', value: `| 日期 | ${today} |` },
+    {
+      pattern: '| 档位 | 首版 / 小（D+1）/ 稍大（C+1）/ 大（B+1）/ 热修 / 回滚 |',
+      value: `| 档位 | ${TIER} |`,
+    },
+    { pattern: '| 上一版本 | v<…> |', value: `| 上一版本 | ${prev ?? '无（首版）'} |` },
+    {
+      pattern: '| Tag / commit | `v<A.B.C.D>` / `<commit hash>`（自动） |',
+      value: `| Tag / commit | \`${tag}\` / \`${head}\`（自动） |`,
+    },
+    {
+      pattern: /^一句话：玩家在这一版能看到、能玩到什么。/m,
+      value: `一句话：${SUMMARY}`,
+    },
+    {
+      pattern: '<粘贴 git diff --stat <上一 tag>..HEAD 的原始输出（打 tag 前采集）>',
+      value: diffText || '(无输出：区间内无文件改动或 git 不可用)',
+    },
+    {
+      pattern: '<粘贴输出>',
+      value: logText || '(无提交记录)',
+    },
+    {
+      pattern: '报告：`artifacts/check/<版本号>/report.md`。',
+      value: reportReplacement,
+    },
+  ];
+
+  let text = source;
+  let filledCount = 0;
+  for (const { pattern, value } of replacements) {
+    const matched = typeof pattern === 'string' ? text.includes(pattern) : pattern.test(text);
+    if (matched) {
+      text = text.replace(pattern, () => value);
+      filledCount += 1;
+    }
+  }
+  return { text, filledCount };
 }
 
 const outRel = `docs/iterations/${tag}.md`;
 const outPath = join(ROOT, outRel);
-if (existsSync(outPath)) fail(`${outRel} 已存在，不覆盖。人工部分未补完时请直接编辑，不要重跑生成。`);
+const existed = existsSync(outPath);
+
+let baseText;
+if (existed) {
+  baseText = readFileSync(outPath, 'utf8');
+} else {
+  const templatePath = join(ROOT, 'docs/iterations/TEMPLATE.md');
+  if (!existsSync(templatePath)) fail(`找不到模板：${templatePath}`);
+  baseText = readFileSync(templatePath, 'utf8');
+}
+
+const { text: filledText, filledCount } = fillAutoPlaceholders(baseText);
+if (existed && filledCount === 0) {
+  fail(`${outRel} 的自动占位符已全部填写，拒绝覆盖。请直接人工编辑该文件，不要重跑生成。`);
+}
+
+// 仅在首次生成或本次确实回填了占位符时，清理模板头部的「使用说明」注释段。
+const finalText = filledText.replace(/<!--[\s\S]*?使用说明[\s\S]*?-->\s*/, '');
+
 mkdirSync(join(ROOT, 'docs/iterations'), { recursive: true });
-writeFileSync(outPath, text.endsWith('\n') ? text : text + '\n');
-console.log(`已生成 ${outRel}`);
+writeFileSync(outPath, finalText.endsWith('\n') ? finalText : finalText + '\n');
+console.log(existed ? `已以 ${outRel} 为底稿回填 ${filledCount} 处自动占位符` : `已生成 ${outRel}`);
 
 // CHANGELOG：插入标记下方加一条摘要。
 const changelogPath = join(ROOT, 'docs/CHANGELOG.md');

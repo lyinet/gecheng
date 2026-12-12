@@ -5,24 +5,13 @@ import type {
   SimCommand,
   SimSpeed,
   StateFrame,
-  TileCoord,
   TileSnapshot,
 } from "./generated";
-import {
-  MAP_HEIGHT,
-  MAP_WIDTH,
-  ROAD_MASK_E,
-  ROAD_MASK_N,
-  ROAD_MASK_S,
-  ROAD_MASK_W,
-  TILE_COUNT,
-} from "./generated";
+import { MAP_HEIGHT, MAP_WIDTH, TILE_COUNT } from "./generated";
 import type { MockSimBridgeController, SimBridge, Unsubscribe } from "./bridge";
 
-/** 默认开局国库：¥50,000（单位：分） */
+/** 默认开局国库：¥50,000（单位：分，仅用于场景初始快照注入） */
 const DEFAULT_TREASURY_CENTS = 5_000_000;
-/** road_basic 造价：¥100（单位：分） */
-const ROAD_BASIC_COST_CENTS = 10_000;
 
 export interface MockSimBridgeOptions {
   /** 预设场景名（可通过 URL 参数 ?e2e=1&scenario=low_funds 传入） */
@@ -55,32 +44,6 @@ function createInitialTiles(): TileSnapshot[] {
   return tiles;
 }
 
-function coordToIndex(coord: TileCoord): number | null {
-  if (coord.x < 0 || coord.y < 0 || coord.x >= MAP_WIDTH || coord.y >= MAP_HEIGHT) {
-    return null;
-  }
-  return coord.y * MAP_WIDTH + coord.x;
-}
-
-function computeRoadMask(tiles: TileSnapshot[], index: number): number {
-  const x = index % MAP_WIDTH;
-  const y = Math.floor(index / MAP_WIDTH);
-  let mask = 0;
-  const neighbors: Array<[number, number, number]> = [
-    [x, y - 1, ROAD_MASK_N],
-    [x + 1, y, ROAD_MASK_E],
-    [x, y + 1, ROAD_MASK_S],
-    [x - 1, y, ROAD_MASK_W],
-  ];
-  for (const [nx, ny, bit] of neighbors) {
-    const idx = coordToIndex({ x: nx, y: ny });
-    if (idx !== null && tiles[idx]?.occupancy === "road") {
-      mask |= bit;
-    }
-  }
-  return mask;
-}
-
 function resolveScenarioTreasury(options: MockSimBridgeOptions): number {
   if (typeof options.initialTreasuryCents === "number") {
     return options.initialTreasuryCents;
@@ -89,13 +52,15 @@ function resolveScenarioTreasury(options: MockSimBridgeOptions): number {
     return 0;
   }
   if (options.scenario === "low_funds") {
-    return 5_000; // ¥50，不足以铺 1 格 ¥100 道路
+    return 5_000;
   }
   return DEFAULT_TREASURY_CENTS;
 }
 
 /**
- * 内存模拟桥接实现：用于 Playwright（?e2e=1）与 Vitest 单元测试，无需拉起 Tauri 进程。
+ * 薄桩内存模拟桥接（D-T-16、tech-architecture §10.2）：
+ * 仅负责注入初始场景、透传测试预置的 CommandResult 与手动推送的 StateFrame；
+ * 严禁在 TypeScript 侧复写任何模拟规则（不扣款、不校验占用/余额、不计算道路掩码）。
  */
 export class MockSimBridge implements SimBridge {
   private cityId: string;
@@ -220,145 +185,16 @@ export class MockSimBridge implements SimBridge {
         : override;
     }
 
+    // 薄桩默认返回空预置结果，不计算扣款、不改地块、不推进状态帧
     this.commandSeq += 1;
-    const commandId = this.commandSeq;
-
-    if (command.type !== "PlaceRoadPath") {
-      return {
-        ok: false,
-        command_id: commandId,
-        city_epoch: this.cityEpoch,
-        state_seq: this.stateSeq,
-        accepted_tiles: [],
-        rejected_tiles: [],
-        total_cost_cents: 0,
-        error: {
-          type: "UnsupportedInVersion",
-          feature: command.type,
-        },
-      };
-    }
-
-    if (command.start.x !== command.end.x || command.start.y !== command.end.y) {
-      return {
-        ok: false,
-        command_id: commandId,
-        city_epoch: this.cityEpoch,
-        state_seq: this.stateSeq,
-        accepted_tiles: [],
-        rejected_tiles: [],
-        total_cost_cents: 0,
-        error: {
-          type: "UnsupportedInVersion",
-          feature: "drag_road_path",
-        },
-      };
-    }
-
-    const index = coordToIndex(command.start);
-    if (index === null) {
-      return {
-        ok: true,
-        command_id: commandId,
-        city_epoch: this.cityEpoch,
-        state_seq: this.stateSeq,
-        accepted_tiles: [],
-        rejected_tiles: [{ index: null, coord: command.start, reason: "out_of_bounds" }],
-        total_cost_cents: 0,
-        error: null,
-      };
-    }
-
-    const target = this.tiles[index];
-    if (!target || target.terrain !== "plain") {
-      return {
-        ok: true,
-        command_id: commandId,
-        city_epoch: this.cityEpoch,
-        state_seq: this.stateSeq,
-        accepted_tiles: [],
-        rejected_tiles: [{ index, coord: command.start, reason: "invalid_terrain" }],
-        total_cost_cents: 0,
-        error: null,
-      };
-    }
-
-    if (target.occupancy !== "empty") {
-      return {
-        ok: true,
-        command_id: commandId,
-        city_epoch: this.cityEpoch,
-        state_seq: this.stateSeq,
-        accepted_tiles: [],
-        rejected_tiles: [{ index, coord: command.start, reason: "occupied" }],
-        total_cost_cents: 0,
-        error: null,
-      };
-    }
-
-    if (this.treasuryCents < ROAD_BASIC_COST_CENTS) {
-      return {
-        ok: false,
-        command_id: commandId,
-        city_epoch: this.cityEpoch,
-        state_seq: this.stateSeq,
-        accepted_tiles: [],
-        rejected_tiles: [],
-        total_cost_cents: 0,
-        error: {
-          type: "InsufficientFunds",
-          needed_cents: ROAD_BASIC_COST_CENTS,
-          available_cents: this.treasuryCents,
-        },
-      };
-    }
-
-    this.treasuryCents -= ROAD_BASIC_COST_CENTS;
-    target.occupancy = "road";
-    target.def_id = "road_basic";
-    target.level = 1;
-    target.is_anchor = true;
-
-    const affected = new Set<number>([index]);
-    const dirs: Array<[number, number]> = [
-      [0, -1],
-      [1, 0],
-      [0, 1],
-      [-1, 0],
-    ];
-    for (const [dx, dy] of dirs) {
-      const nIdx = coordToIndex({ x: command.start.x + dx, y: command.start.y + dy });
-      if (nIdx !== null && this.tiles[nIdx]?.occupancy === "road") {
-        affected.add(nIdx);
-      }
-    }
-
-    const sortedAffected = Array.from(affected).sort((a, b) => a - b);
-    const dirtyTiles: TileSnapshot[] = [];
-    for (const idx of sortedAffected) {
-      const tile = this.tiles[idx];
-      if (!tile) continue;
-      tile.road_mask = computeRoadMask(this.tiles, idx);
-      dirtyTiles.push({ ...tile });
-    }
-
-    this.stateSeq += 1;
-    this.emitFrame({
-      city_epoch: this.cityEpoch,
-      state_seq: this.stateSeq,
-      hud: this.buildHud(),
-      dirty_tiles: dirtyTiles,
-      overlay_rev: this.overlayRev,
-    });
-
     return {
       ok: true,
-      command_id: commandId,
+      command_id: this.commandSeq,
       city_epoch: this.cityEpoch,
       state_seq: this.stateSeq,
-      accepted_tiles: [index],
+      accepted_tiles: [],
       rejected_tiles: [],
-      total_cost_cents: ROAD_BASIC_COST_CENTS,
+      total_cost_cents: 0,
       error: null,
     };
   }

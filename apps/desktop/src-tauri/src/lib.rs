@@ -11,9 +11,8 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
-use serde::Deserialize;
 use sim_protocol::types::{
-    CommandResult, FullSnapshot, IpcError, IpcErrorCode, SimSpeed, StateFrame,
+    CommandResult, FullSnapshot, IpcError, IpcErrorCode, SimCommand, SimSpeed, StateFrame,
 };
 use tauri::ipc::Channel;
 use tauri::State;
@@ -69,21 +68,16 @@ fn sim_get_full_snapshot(state: State<'_, ManagedSim>) -> Result<FullSnapshot, I
     service.full_snapshot(DISPLAY_VERSION)
 }
 
-/// `sim_dispatch` 的 Tauri 入参：前端传 `{ command: SimCommand }`（`docs/ipc-v0.0.0.1.md` §2.1）。
-#[derive(Debug, Deserialize)]
-struct DispatchArgs {
-    command: sim_protocol::types::SimCommand,
-}
-
 /// 提交玩家指令，状态变更时向已订阅通道推送一帧。
+/// 前端传 `{ command: SimCommand }`（`docs/ipc-v0.0.0.1.md` §2.1）。
 #[tauri::command]
 fn sim_dispatch(
-    args: DispatchArgs,
+    command: SimCommand,
     state: State<'_, ManagedSim>,
 ) -> Result<CommandResult, IpcError> {
     let (result, maybe_frame) = {
         let mut service = state.service.lock().map_err(|_| lock_err("模拟核心状态"))?;
-        let outcome = service.dispatch(args.command)?;
+        let outcome = service.dispatch(command)?;
         (outcome.result, outcome.frame)
     };
 
@@ -93,18 +87,13 @@ fn sim_dispatch(
     Ok(result)
 }
 
-/// `sim_set_speed` 的 Tauri 入参：前端传 `{ speed: SimSpeed }`（`docs/ipc-v0.0.0.1.md` §2.1）。
-#[derive(Debug, Deserialize)]
-struct SetSpeedArgs {
-    speed: SimSpeed,
-}
-
 /// 切换倍速（0.0.0.1 保留入口并推帧，暂不推进游戏日期），同时向订阅者广播。
+/// 前端传 `{ speed: SimSpeed }`（`docs/ipc-v0.0.0.1.md` §2.1）。
 #[tauri::command]
-fn sim_set_speed(args: SetSpeedArgs, state: State<'_, ManagedSim>) -> Result<StateFrame, IpcError> {
+fn sim_set_speed(speed: SimSpeed, state: State<'_, ManagedSim>) -> Result<StateFrame, IpcError> {
     let frame = {
         let mut service = state.service.lock().map_err(|_| lock_err("模拟核心状态"))?;
-        service.set_speed(args.speed)?
+        service.set_speed(speed)?
     };
     state.broadcast_frame(&frame);
     Ok(frame)
@@ -125,25 +114,19 @@ fn sim_subscribe_state(
     Ok(sub_id)
 }
 
-/// `sim_unsubscribe_state` 的 Tauri 入参：前端传 `{ subscriptionId: u64 }`。
-#[derive(Debug, Deserialize)]
-struct UnsubscribeArgs {
-    #[serde(rename = "subscriptionId")]
-    subscription_id: u64,
-}
-
 /// 取消增量状态帧订阅（订阅 ID 先过安全整数边界，D-T-02）。
+/// 前端传 `{ subscriptionId: number }`（Tauri 2 自动将 camelCase 映射到 `subscription_id`）。
 #[tauri::command]
 fn sim_unsubscribe_state(
-    args: UnsubscribeArgs,
+    subscription_id: u64,
     state: State<'_, ManagedSim>,
 ) -> Result<(), IpcError> {
-    service::validate_subscription_id(args.subscription_id)?;
+    service::validate_subscription_id(subscription_id)?;
     let mut subs = state
         .subscribers
         .lock()
         .map_err(|_| lock_err("状态订阅表"))?;
-    subs.remove(&args.subscription_id);
+    subs.remove(&subscription_id);
     Ok(())
 }
 
