@@ -1,0 +1,5 @@
+# 模拟内核禁止无序哈希集合，统一使用 BTreeMap / BTreeSet / 固定数组保证确定性（D-T-04）
+disallowed-types = [
+    { path = "std::collections::HashMap", reason = "sim-core 内必须使用 BTreeMap 或固定数组以保证确定性遍历" },
+    { path = "std::collections::HashSet", reason = "sim-core 内必须使用 BTreeSet 或位图以保证确定性遍历" },
+]

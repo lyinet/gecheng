@@ -1,0 +1,86 @@
+import { Channel, invoke } from "@tauri-apps/api/core";
+import {
+  type CommandResult,
+  type FullSnapshot,
+  type IpcStats,
+  type SimBridge,
+  type SimCommand,
+  type SimSpeed,
+  type StateFrame,
+  type Unsubscribe,
+  validateCommandResultSafeIntegers,
+  validateFullSnapshotSafeIntegers,
+  validateStateFrameSafeIntegers,
+} from "@gecheng/shared-protocol";
+
+/**
+ * Tauri 桌面端真实桥接（全前端唯一允许导入 @tauri-apps/api/core 的模块，D-T-01）
+ */
+export class TauriSimBridge implements SimBridge {
+  private readonly stats: IpcStats = {
+    mode: "tauri",
+    invokeCount: 0,
+    dispatchCount: 0,
+    fullSnapshotCount: 0,
+    stateFrameCount: 0,
+    resyncCount: 0,
+    lastStateSeq: 0,
+    lastCityEpoch: 0,
+  };
+
+  public getStats(): IpcStats {
+    return { ...this.stats };
+  }
+
+  public recordResync(): void {
+    this.stats.resyncCount += 1;
+  }
+
+  public async getFullSnapshot(): Promise<FullSnapshot> {
+    this.stats.invokeCount += 1;
+    this.stats.fullSnapshotCount += 1;
+    const snapshot = await invoke<FullSnapshot>("sim_get_full_snapshot");
+    validateFullSnapshotSafeIntegers(snapshot);
+    this.stats.lastCityEpoch = snapshot.city_epoch;
+    this.stats.lastStateSeq = snapshot.state_seq;
+    return snapshot;
+  }
+
+  public async dispatch(command: SimCommand): Promise<CommandResult> {
+    this.stats.invokeCount += 1;
+    this.stats.dispatchCount += 1;
+    const result = await invoke<CommandResult>("sim_dispatch", { command });
+    validateCommandResultSafeIntegers(result);
+    return result;
+  }
+
+  public async setSpeed(speed: SimSpeed): Promise<StateFrame> {
+    this.stats.invokeCount += 1;
+    const frame = await invoke<StateFrame>("sim_set_speed", { speed });
+    validateStateFrameSafeIntegers(frame);
+    this.stats.lastCityEpoch = frame.city_epoch;
+    this.stats.lastStateSeq = frame.state_seq;
+    return frame;
+  }
+
+  public async subscribeState(onFrame: (frame: StateFrame) => void): Promise<Unsubscribe> {
+    this.stats.invokeCount += 1;
+    let active = true;
+    const channel = new Channel<StateFrame>();
+    channel.onmessage = (frame) => {
+      if (!active) return;
+      validateStateFrameSafeIntegers(frame);
+      this.stats.stateFrameCount += 1;
+      this.stats.lastCityEpoch = frame.city_epoch;
+      this.stats.lastStateSeq = frame.state_seq;
+      onFrame(frame);
+    };
+    const subscriptionId = await invoke<number>("sim_subscribe_state", { onFrame: channel });
+    return () => {
+      active = false;
+      void invoke("sim_unsubscribe_state", { subscriptionId }).catch(() => {
+        // 窗口销毁时忽略取消订阅异常
+      });
+    };
+  }
+}

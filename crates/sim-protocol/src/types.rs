@@ -1,0 +1,398 @@
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+/// 地图宽度（格）
+pub const MAP_WIDTH: u16 = 64;
+/// 地图高度（格）
+pub const MAP_HEIGHT: u16 = 64;
+/// 地图总格数（64 × 64）
+pub const TILE_COUNT: usize = (MAP_WIDTH as usize) * (MAP_HEIGHT as usize);
+
+/// JS 安全整数上界：2^53 - 1（D-T-02）
+pub const MAX_SAFE_INT: i64 = 9_007_199_254_740_991;
+/// JS 安全整数下界：-(2^53 - 1)（D-T-02）
+pub const MIN_SAFE_INT: i64 = -MAX_SAFE_INT;
+
+/// 道路 4-bit 邻接掩码位定义（tech-architecture §8.3，D-T-15）
+pub const ROAD_MASK_N: u8 = 1;
+pub const ROAD_MASK_E: u8 = 2;
+pub const ROAD_MASK_S: u8 = 4;
+pub const ROAD_MASK_W: u8 = 8;
+
+/// 地块状态位掩码（tech-architecture §5.2）
+pub const TILE_FLAG_CONSTRUCTING: u8 = 1 << 0;
+pub const TILE_FLAG_NO_POWER: u8 = 1 << 1;
+pub const TILE_FLAG_NO_WATER: u8 = 1 << 2;
+pub const TILE_FLAG_STALLED: u8 = 1 << 3;
+pub const TILE_FLAG_ABANDONED: u8 = 1 << 4;
+
+/// 校验有符号 64 位整数在 JS 安全整数范围内（±(2^53 - 1)）
+pub fn check_safe_i64(value: i64) -> Result<i64, IpcError> {
+    if !(MIN_SAFE_INT..=MAX_SAFE_INT).contains(&value) {
+        return Err(IpcError {
+            code: IpcErrorCode::UnsafeIntegerRange,
+            message: format!("整数 {value} 超出跨 IPC 安全范围"),
+        });
+    }
+    Ok(value)
+}
+
+/// 校验无符号 64 位整数在 JS 安全整数范围内（0..=2^53 - 1）
+pub fn check_safe_u64(value: u64) -> Result<u64, IpcError> {
+    if value > MAX_SAFE_INT as u64 {
+        return Err(IpcError {
+            code: IpcErrorCode::UnsafeIntegerRange,
+            message: format!("无符号整数 {value} 超出跨 IPC 安全范围"),
+        });
+    }
+    Ok(value)
+}
+
+/// 模拟倍速（tech-architecture §5.4，sim-rules §2）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum SimSpeed {
+    Paused,
+    X1,
+    X2,
+    X4,
+}
+
+/// AI 运行模式（tech-architecture §5.2）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum AiMode {
+    LocalRule,
+    RemoteLlm,
+}
+
+/// 地形类型（sim-rules §4 补充规则 6）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[repr(u8)]
+pub enum TerrainKind {
+    Plain = 0,
+    Water = 1,
+    Mountain = 2,
+}
+
+/// 区划类型（tech-architecture §5.3）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[repr(u8)]
+pub enum ZoneKind {
+    Residential = 0,
+    Commercial = 1,
+    Industrial = 2,
+}
+
+/// 地块占用类型（tech-architecture §5.2）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[repr(u8)]
+pub enum TileOccupancy {
+    Empty = 0,
+    Road = 1,
+    PowerLine = 2,
+    Zone = 3,
+    Building = 4,
+}
+
+/// 格网坐标（使用有符号整数以便指令层显式校验越界）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct TileCoord {
+    pub x: i32,
+    pub y: i32,
+}
+
+/// L 型铺路折弯方向（tech-architecture §5.3，§8.4 Tab 翻转）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum BendDirection {
+    HorizontalFirst,
+    VerticalFirst,
+}
+
+/// 地块快照（tech-architecture §5.2）
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct TileSnapshot {
+    /// 行主序下标：y * 64 + x（0..4096）
+    pub index: u16,
+    pub terrain: TerrainKind,
+    pub occupancy: TileOccupancy,
+    pub zone: Option<ZoneKind>,
+    pub def_id: Option<String>,
+    pub level: u8,
+    #[ts(type = "number | null")]
+    pub building_id: Option<u64>,
+    pub is_anchor: bool,
+    /// 道路 4-bit 掩码（N=1, E=2, S=4, W=8）
+    pub road_mask: u8,
+    /// 状态位掩码（TILE_FLAG_*）
+    pub flags: u8,
+    /// 朝向（0..=3）
+    pub rotation: u8,
+}
+
+/// 顶栏与全局 HUD 快照（tech-architecture §5.2）
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct HudSnapshot {
+    #[ts(type = "number")]
+    pub tick: u64,
+    pub year: u32,
+    pub month: u8,
+    pub day: u8,
+    pub speed: SimSpeed,
+    /// 国库余额（单位：分，¥1 = 100 分）
+    #[ts(type = "number")]
+    pub treasury_cents: i64,
+    /// 上月净收支（单位：分）
+    #[ts(type = "number")]
+    pub last_month_net_cents: i64,
+    pub population: u32,
+    /// 综合满意度（0..=100；人口为 0 时为 None，前端显示“暂无居民”）
+    pub happiness_avg: Option<u8>,
+    pub demand_r: i8,
+    pub demand_c: i8,
+    pub demand_i: i8,
+    pub power_supply: u32,
+    pub power_demand: u32,
+    pub water_supply: u32,
+    pub water_demand: u32,
+    pub alerts_count: u16,
+    pub milestone_mask: u8,
+    pub pending_proposals: u8,
+    pub ai_mode: AiMode,
+}
+
+impl HudSnapshot {
+    /// 校验跨 IPC 的 64 位整数字段都在 JS 安全整数范围内
+    pub fn validate_safe_integers(&self) -> Result<(), IpcError> {
+        check_safe_u64(self.tick)?;
+        check_safe_i64(self.treasury_cents)?;
+        check_safe_i64(self.last_month_net_cents)?;
+        Ok(())
+    }
+}
+
+/// 100 ms 合批推送的状态帧（tech-architecture §5.2，经 sim_state Channel 下发）
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct StateFrame {
+    pub city_epoch: u32,
+    #[ts(type = "number")]
+    pub state_seq: u64,
+    pub hud: HudSnapshot,
+    pub dirty_tiles: Vec<TileSnapshot>,
+    pub overlay_rev: u32,
+}
+
+impl StateFrame {
+    /// 校验状态帧中的 64 位整数边界
+    pub fn validate_safe_integers(&self) -> Result<(), IpcError> {
+        check_safe_u64(self.state_seq)?;
+        self.hud.validate_safe_integers()?;
+        for tile in &self.dirty_tiles {
+            if let Some(id) = tile.building_id {
+                check_safe_u64(id)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// 全量快照（tech-architecture §5.2，由 sim_get_full_snapshot 返回）
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct FullSnapshot {
+    pub city_id: String,
+    pub city_epoch: u32,
+    #[ts(type = "number")]
+    pub state_seq: u64,
+    pub overlay_rev: u32,
+    /// 四段展示版本号（来自构建期注入的 VERSION，如 0.0.0.1）
+    pub display_version: String,
+    pub map_width: u16,
+    pub map_height: u16,
+    pub hud: HudSnapshot,
+    /// 全部 4096 格地块快照（按行主序排列）
+    pub tiles: Vec<TileSnapshot>,
+}
+
+impl FullSnapshot {
+    /// 校验全量快照中的 64 位整数边界
+    pub fn validate_safe_integers(&self) -> Result<(), IpcError> {
+        check_safe_u64(self.state_seq)?;
+        self.hud.validate_safe_integers()?;
+        for tile in &self.tiles {
+            if let Some(id) = tile.building_id {
+                check_safe_u64(id)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// 玩家可提交的模拟指令（tech-architecture §5.3）
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "type")]
+pub enum SimCommand {
+    /// L 型铺路（0.0.0.1 单格铺路传 start == end）
+    PlaceRoadPath {
+        start: TileCoord,
+        end: TileCoord,
+        bend: BendDirection,
+    },
+    /// L 型高压线（0.0.2.0 起生效）
+    PlacePowerLinePath {
+        start: TileCoord,
+        end: TileCoord,
+        bend: BendDirection,
+    },
+    /// 矩形涂刷区划（0.0.0.3 起生效）
+    PlaceZoneRect {
+        zone: ZoneKind,
+        start: TileCoord,
+        end: TileCoord,
+    },
+    /// 框选拆除（0.0.0.2 起生效）
+    BulldozeRect { start: TileCoord, end: TileCoord },
+    /// 放置单体建筑（0.0.2.0 起生效）
+    PlaceBuilding {
+        def_id: String,
+        anchor: TileCoord,
+        rotation: u8,
+    },
+    /// 调整分类税率（0.0.4.0 起生效）
+    SetTaxRates {
+        r: Option<u8>,
+        c: Option<u8>,
+        i: Option<u8>,
+    },
+    /// 调整水电拨款（0.0.4.0 起生效）
+    SetBudget {
+        power: Option<u8>,
+        water: Option<u8>,
+    },
+    /// 接受紧急援助（0.0.4.0 起生效）
+    AcceptEmergencyAid,
+}
+
+/// 单格跳过/拒绝原因（tech-architecture §5.3）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum TileRejectReason {
+    OutOfBounds,
+    InvalidTerrain,
+    Occupied,
+    Locked,
+    UnknownDef,
+    NothingToBulldoze,
+    NotSupportedInVersion,
+}
+
+/// 批量指令中被跳过的单格记录
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct RejectedTile {
+    pub index: Option<u16>,
+    pub coord: TileCoord,
+    pub reason: TileRejectReason,
+}
+
+/// 指令级拒绝错误码（整条指令未生效时附带）
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "type")]
+pub enum CommandErrorCode {
+    InsufficientFunds {
+        #[ts(type = "number")]
+        needed_cents: i64,
+        #[ts(type = "number")]
+        available_cents: i64,
+    },
+    Bankrupt,
+    TooManyTiles {
+        count: u32,
+        max: u32,
+    },
+    InvalidArgument {
+        message: String,
+    },
+    IntegerOverflow,
+    UnsafeIntegerRange,
+    UnsupportedInVersion {
+        feature: String,
+    },
+    InternalError {
+        message: String,
+    },
+}
+
+/// sim_dispatch 执行结果（tech-architecture §5.3）
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct CommandResult {
+    pub ok: bool,
+    #[ts(type = "number")]
+    pub command_id: u64,
+    pub city_epoch: u32,
+    #[ts(type = "number")]
+    pub state_seq: u64,
+    pub accepted_tiles: Vec<u16>,
+    pub rejected_tiles: Vec<RejectedTile>,
+    /// 本次指令净费用（单位：分；拆除返还为负数）
+    #[ts(type = "number")]
+    pub total_cost_cents: i64,
+    pub error: Option<CommandErrorCode>,
+}
+
+impl CommandResult {
+    /// 校验结果中的 64 位整数边界
+    pub fn validate_safe_integers(&self) -> Result<(), IpcError> {
+        check_safe_u64(self.command_id)?;
+        check_safe_u64(self.state_seq)?;
+        check_safe_i64(self.total_cost_cents)?;
+        if let Some(CommandErrorCode::InsufficientFunds {
+            needed_cents,
+            available_cents,
+        }) = self.error
+        {
+            check_safe_i64(needed_cents)?;
+            check_safe_i64(available_cents)?;
+        }
+        Ok(())
+    }
+}
+
+/// IPC 传输与壳层统一错误码
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum IpcErrorCode {
+    InvalidArgument,
+    UnsafeIntegerRange,
+    SimThreadUnavailable,
+    ChannelDisconnected,
+    UnsupportedInVersion,
+    InternalError,
+}
+
+/// IPC 结构化错误响应
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct IpcError {
+    pub code: IpcErrorCode,
+    pub message: String,
+}
+
+impl std::fmt::Display for IpcError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:?}: {}", self.code, self.message)
+    }
+}
+
+impl std::error::Error for IpcError {}
+
+/// 回放流记录条目（tech-architecture §5.3，§6.2，D-T-27）
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ReplayEntry {
+    #[ts(type = "number")]
+    pub tick: u64,
+    #[ts(type = "number")]
+    pub command_seq: u64,
+    pub command: SimCommand,
+}

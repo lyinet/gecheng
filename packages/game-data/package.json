@@ -1,0 +1,10 @@
+{
+  "name": "@gecheng/game-data",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./buildings.json": "./buildings.json",
+    "./rules_profile.json": "./rules_profile.json"
+  }
+}

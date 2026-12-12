@@ -26,3 +26,6 @@ ai-quota.json
 .worktrees/
 .omc/
 .claude/settings.local.json
+
+# Tauri 自动生成的权限 schema
+apps/desktop/src-tauri/gen/schemas/

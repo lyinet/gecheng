@@ -1,0 +1,29 @@
+{
+  "name": "gecheng",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.10.0",
+  "scripts": {
+    "dev": "pnpm --filter @gecheng/desktop tauri dev",
+    "dev:web": "pnpm --filter @gecheng/desktop dev",
+    "build": "pnpm --filter @gecheng/desktop build",
+    "typecheck": "pnpm -r --if-present typecheck",
+    "export-types": "cargo run -p sim-protocol --bin export_ts",
+    "check": "node scripts/check.mjs",
+    "check:full": "node scripts/check.mjs --tier full",
+    "check:release": "node scripts/check.mjs --tier release",
+    "check:release-note": "node scripts/check.mjs --release-note",
+    "version:show": "node scripts/version.mjs show",
+    "version:check": "node scripts/version.mjs --check",
+    "version:bump": "node scripts/version.mjs bump",
+    "version:set": "node scripts/version.mjs set",
+    "release-note": "node scripts/release-note.mjs",
+    "package:build": "node scripts/package.mjs build",
+    "package:verify": "node scripts/package.mjs verify"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.5.0",
+    "typescript": "^5.8.3"
+  }
+}

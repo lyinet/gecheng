@@ -1,0 +1,18 @@
+[package]
+name = "sim-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# 仓内依赖只允许 path，禁止用 caret 版本号匹配（D-T-17）
+sim-protocol = { path = "../sim-protocol" }
+rand_chacha.workspace = true
+rand_core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true

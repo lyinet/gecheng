@@ -1,0 +1,30 @@
+[
+  {
+    "id": "E1",
+    "description": "住宅需求固定为 D_R = +50",
+    "effectiveAt": "0.0.0.3",
+    "removedAt": "0.0.1.0",
+    "enabled": false
+  },
+  {
+    "id": "E2",
+    "description": "电力条件视为满足",
+    "effectiveAt": "0.0.0.3",
+    "removedAt": "0.0.2.0",
+    "enabled": false
+  },
+  {
+    "id": "E3",
+    "description": "供水条件视为满足",
+    "effectiveAt": "0.0.0.3",
+    "removedAt": "0.0.3.0",
+    "enabled": false
+  },
+  {
+    "id": "E4",
+    "description": "不判升级与荒废，区划只长到 Lv1",
+    "effectiveAt": "0.0.0.3",
+    "removedAt": "0.0.5.0",
+    "enabled": false
+  }
+]
