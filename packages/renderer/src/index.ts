@@ -5,6 +5,7 @@ import {
   DoubleSide,
   EdgesGeometry,
   HemisphereLight,
+  InstancedBufferAttribute,
   InstancedMesh,
   LineBasicMaterial,
   LineSegments,
@@ -30,18 +31,22 @@ import {
   TILE_COUNT,
   type BuildingGameDataEntry,
   type FpsStats,
-  type ProceduralVisualSpec,
   type TileCoord,
   type TileSnapshot,
 } from "@gecheng/shared-protocol";
+import {
+  getRoadSliceUvOffset,
+  selectRoadSliceIndex,
+} from "./build-math";
 import {
   IsometricCameraController,
   type ViewportInteractionMode,
 } from "./camera-controller";
 import {
-  buildMergedVisualSpecGeometry,
   createGroundGridTexture,
-  FALLBACK_ROAD_VISUAL_SPEC,
+  createRoadAtlasMaterial,
+  createRoadAtlasTexture,
+  createRoadSliceGeometry,
 } from "./geometry-builder";
 import { SCENE_COLORS } from "./palette";
 
@@ -49,18 +54,48 @@ export type { ViewportInteractionMode } from "./camera-controller";
 export { VISUAL_COLOR_PALETTE, SCENE_COLORS, resolvePaletteColor } from "./palette";
 export {
   buildMergedVisualSpecGeometry,
+  createRoadAtlasMaterial,
+  createRoadAtlasTexture,
+  createRoadSliceGeometry,
   FALLBACK_ROAD_VISUAL_SPEC,
 } from "./geometry-builder";
+export {
+  BANKRUPT_MESSAGE,
+  BULLDOZE_CONFIRM_THRESHOLD,
+  CORE_2X2_BUILDING_IDS,
+  ROAD_REFUND_RATE_PERCENT,
+  ROAD_UNIT_COST_CENTS,
+  coordToTileIndex,
+  expandRectTiles,
+  expandRoadPath,
+  formatShortfall,
+  formatYuan,
+  getRoadSliceUvOffset,
+  isCore2x2BuildingId,
+  isInMapBounds,
+  needsBulldozeConfirm,
+  previewRoadCost,
+  selectRoadSliceIndex,
+  type BulldozeConfirmOptions,
+  type BulldozeConfirmResult,
+  type Core2x2BuildingId,
+  type RoadCostPreview,
+  type TileSnapshotLookup,
+} from "./build-math";
 
 /** 悬停地块反馈状态（用于本地红绿预览，零 IPC） */
 export type HoverPreviewStatus = "inspect" | "valid" | "invalid";
 
-/** 扩展帧率与渲染统计（完全兼容 shared-protocol 的 FpsStats） */
-export interface RendererFpsStats extends FpsStats {
-  p95FrameMs: number;
-  drawCalls: number;
-  instanceCount: number;
+/** 多格拖拽/框选预览单项状态 */
+export type PreviewTileStatus = "valid" | "invalid" | "bulldoze";
+
+export interface PreviewTileItem {
+  coord: TileCoord;
+  status: PreviewTileStatus;
 }
+
+/** 与 shared-protocol 的 FpsStats 完全对齐 */
+export type RendererFpsStats = FpsStats;
 
 export interface CityViewportOptions {
   container: HTMLElement;
@@ -70,21 +105,39 @@ export interface CityViewportOptions {
   initialMode?: ViewportInteractionMode;
   /** ?e2e=1 时关闭相机缓动改为瞬时响应（D-T-44） */
   instantTransitions?: boolean;
-  /** 地块点击回调 */
+  /** 地块单击回调（若未提供 onBuildDragEnd 时回退调用） */
   onTileClick?: (coord: TileCoord) => void;
+  /** 建造模式下左键按下开始拖拽 */
+  onBuildDragStart?: (coord: TileCoord) => void;
+  /** 建造模式下左键拖拽移至新地块 */
+  onBuildDragMove?: (coord: TileCoord) => void;
+  /** 建造模式下左键松开完成拖拽（含单格点击；落点在地图外时传 null） */
+  onBuildDragEnd?: (coord: TileCoord | null) => void;
+  /** 建造模式下拖拽被右键或失焦中断作废 */
+  onBuildDragCancel?: () => void;
   /** 悬停地块变化回调（由前端本地判断可建性，严禁发 IPC） */
   onTileHover?: (coord: TileCoord | null) => void;
   /** 建造模式下右键单击取消施工回调 */
   onSecondaryCancel?: () => void;
 }
 
-const FRAME_SAMPLE_WINDOW = 3600; // 约 60s @ 60fps
+interface FrameSample {
+  timeMs: number;
+  dtMs: number;
+}
+
+const MAX_FRAME_SAMPLES = 7200; // 约 120s @ 60fps
+const DEFAULT_STATS_WINDOW_SEC = 60;
+
+const PREVIEW_COLOR_VALID = new Color(SCENE_COLORS.hoverValid);
+const PREVIEW_COLOR_INVALID = new Color(SCENE_COLORS.hoverInvalid);
+const PREVIEW_COLOR_BULLDOZE = new Color(0xf97316);
 
 /**
  * 64×64 城市地图 Three.js 正交渲染视口（tech-architecture §8、T4）
- * - 几何按 ProceduralVisualSpec 预合并并按材质桶合批至 InstancedMesh（DrawCall ≤ 25）
+ * - 16 张道路切片合入单张 4×4 图集 + 单 InstancedMesh（1 格与 100 格 DrawCall 恒定不变）
  * - Lambert 材质 + 固定主光 / 半球光，关闭全城实时阴影
- * - 悬停拾取仅对 y = 0 平面解析求交，严禁调用 IPC
+ * - 悬停拾取与拖拽预览仅对 y = 0 平面解析求交，严禁调用 IPC
  */
 export class CityViewport {
   private readonly container: HTMLElement;
@@ -100,15 +153,19 @@ export class CityViewport {
   private readonly groundGeometry: BoxGeometry;
   private readonly groundMaterials: MeshLambertMaterial[];
 
-  // 道路实例化桶（单 InstancedMesh，1 DrawCall）
+  // 道路 16 切片实例化桶（单 InstancedMesh，1 DrawCall）
+  private readonly roadAtlasTexture: CanvasTexture | null;
   private readonly roadGeometry: BufferGeometry;
+  private readonly roadSliceUvArray: Float32Array;
+  private readonly roadSliceUvAttr: InstancedBufferAttribute;
   private readonly roadMaterial: MeshLambertMaterial;
   private readonly roadInstancedMesh: InstancedMesh;
-  private readonly roadTiles = new Set<number>();
+  /** tileIndex -> 规范化后的 road_mask (0..15) */
+  private readonly roadTiles = new Map<number, number>();
   private readonly dummyObject = new Object3D();
   private readonly identityMatrix = new Matrix4();
 
-  // 悬停高亮框与建造虚影（最多 2 DrawCall）
+  // 悬停高亮框与单格建造虚影
   private readonly hoverFillGeo: PlaneGeometry;
   private readonly hoverFillMat: MeshBasicMaterial;
   private readonly hoverFillMesh: Mesh;
@@ -118,7 +175,17 @@ export class CityViewport {
   private readonly ghostMaterial: MeshBasicMaterial;
   private readonly ghostMesh: Mesh;
 
+  // 多格拖拽 / 推土机框选预览桶（单 InstancedMesh，仅在预览非空时显示）
+  private readonly previewGeo: PlaneGeometry;
+  private readonly previewMat: MeshBasicMaterial;
+  private readonly previewInstancedMesh: InstancedMesh;
+  private hasActiveMultiPreview = false;
+
   private readonly onTileClick?: (coord: TileCoord) => void;
+  private readonly onBuildDragStart?: (coord: TileCoord) => void;
+  private readonly onBuildDragMove?: (coord: TileCoord) => void;
+  private readonly onBuildDragEnd?: (coord: TileCoord | null) => void;
+  private readonly onBuildDragCancel?: () => void;
   private readonly onTileHover?: (coord: TileCoord | null) => void;
   private readonly onSecondaryCancel?: () => void;
 
@@ -133,13 +200,17 @@ export class CityViewport {
   private frameCount = 0;
   private totalFrameMs = 0;
   private lastFrameMs = 16.67;
-  private readonly frameSamples: number[] = [];
+  private readonly frameSamples: FrameSample[] = [];
   private lastDrawCalls = 0;
 
   constructor(options: CityViewportOptions) {
     this.container = options.container;
     this.mode = options.initialMode ?? "build";
     this.onTileClick = options.onTileClick;
+    this.onBuildDragStart = options.onBuildDragStart;
+    this.onBuildDragMove = options.onBuildDragMove;
+    this.onBuildDragEnd = options.onBuildDragEnd;
+    this.onBuildDragCancel = options.onBuildDragCancel;
     this.onTileHover = options.onTileHover;
     this.onSecondaryCancel = options.onSecondaryCancel;
 
@@ -199,16 +270,13 @@ export class CityViewport {
     groundMesh.position.set(MAP_WIDTH / 2, -0.4, MAP_HEIGHT / 2);
     this.scene.add(groundMesh);
 
-    // 按 buildings.json 中的 road_basic.visualSpec 预合并道路几何并创建 InstancedMesh（1 DrawCall）
-    const roadVisualSpec = this.resolveRoadVisualSpec(options.buildings);
-    const mergedRoad = buildMergedVisualSpecGeometry(roadVisualSpec, "road_basic");
-    this.roadGeometry = mergedRoad.body ?? new BoxGeometry(1, 0.06, 1);
-    if (mergedRoad.accent) {
-      mergedRoad.accent.dispose();
-    }
-    this.roadMaterial = new MeshLambertMaterial({
-      vertexColors: true,
-    });
+    // 16 切片道路单 InstancedMesh 桶（每实例通过 aSliceUv 偏移到 4×4 图集对应切片）
+    this.roadAtlasTexture = createRoadAtlasTexture();
+    this.roadGeometry = createRoadSliceGeometry();
+    this.roadSliceUvArray = new Float32Array(TILE_COUNT * 2);
+    this.roadSliceUvAttr = new InstancedBufferAttribute(this.roadSliceUvArray, 2);
+    this.roadGeometry.setAttribute("aSliceUv", this.roadSliceUvAttr);
+    this.roadMaterial = createRoadAtlasMaterial(this.roadAtlasTexture);
     this.roadInstancedMesh = new InstancedMesh(
       this.roadGeometry,
       this.roadMaterial,
@@ -242,11 +310,11 @@ export class CityViewport {
     this.hoverBorderLines.visible = false;
     this.scene.add(this.hoverBorderLines);
 
-    // 建造模式道路半透明虚影（复用预合并几何体）
+    // 建造模式单格半透明虚影
     this.ghostMaterial = new MeshBasicMaterial({
       color: SCENE_COLORS.ghostValid,
       transparent: true,
-      opacity: 0.48,
+      opacity: 0.45,
       depthWrite: false,
     });
     this.ghostMesh = new Mesh(this.roadGeometry, this.ghostMaterial);
@@ -254,7 +322,27 @@ export class CityViewport {
     this.ghostMesh.visible = false;
     this.scene.add(this.ghostMesh);
 
-    // 正交等距相机控制器（WASD/方向键、滚轮、拖拽、H/Home 回正）
+    // 多格拖拽 / 推土机框选预览桶（单 InstancedMesh，未拖拽时隐藏，0 额外常驻 DrawCall）
+    this.previewGeo = new PlaneGeometry(0.94, 0.94);
+    this.previewGeo.rotateX(-Math.PI / 2);
+    this.previewMat = new MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.5,
+      side: DoubleSide,
+      depthWrite: false,
+    });
+    this.previewInstancedMesh = new InstancedMesh(
+      this.previewGeo,
+      this.previewMat,
+      TILE_COUNT,
+    );
+    this.previewInstancedMesh.count = 0;
+    this.previewInstancedMesh.visible = false;
+    this.previewInstancedMesh.frustumCulled = false;
+    this.scene.add(this.previewInstancedMesh);
+
+    // 正交等距相机与拖拽控制器
     this.cameraController = new IsometricCameraController({
       camera: this.camera,
       domElement: this.renderer.domElement,
@@ -265,6 +353,29 @@ export class CityViewport {
         if (coord) {
           this.onTileClick?.(coord);
         }
+      },
+      onBuildDragStart: (clientX, clientY) => {
+        const coord = this.screenToTile(clientX, clientY);
+        if (coord) {
+          this.onBuildDragStart?.(coord);
+        }
+      },
+      onBuildDragMove: (clientX, clientY) => {
+        const coord = this.screenToTile(clientX, clientY);
+        if (coord) {
+          this.onBuildDragMove?.(coord);
+        }
+      },
+      onBuildDragEnd: (clientX, clientY) => {
+        const coord = this.screenToTile(clientX, clientY);
+        if (this.onBuildDragEnd) {
+          this.onBuildDragEnd(coord);
+        } else if (coord) {
+          this.onTileClick?.(coord);
+        }
+      },
+      onBuildDragCancel: () => {
+        this.onBuildDragCancel?.();
       },
       onSecondaryCancel: () => {
         this.onSecondaryCancel?.();
@@ -288,11 +399,17 @@ export class CityViewport {
   public setInteractionMode(mode: ViewportInteractionMode): void {
     this.mode = mode;
     if (mode === "inspect") {
+      this.cameraController.cancelActiveBuildDrag();
       this.setHoverPreviewStatus("inspect");
     } else if (this.hoverStatus === "inspect") {
       this.setHoverPreviewStatus("valid");
     }
     this.syncHoverVisuals();
+  }
+
+  /** 中断正在进行的左键建造拖拽（供按 Esc 取消时调用） */
+  public cancelActiveBuildDrag(): void {
+    this.cameraController.cancelActiveBuildDrag();
   }
 
   /** 由上层业务按本地快照同步悬停格可建状态（零 IPC） */
@@ -313,18 +430,57 @@ export class CityViewport {
     this.syncHoverVisuals();
   }
 
+  /** 设置多格拖拽 / 推土机框选预览虚影（空数组表示清空） */
+  public setPreviewTiles(items: ReadonlyArray<PreviewTileItem>): void {
+    const clampedCount = Math.min(items.length, TILE_COUNT);
+    if (clampedCount === 0) {
+      this.hasActiveMultiPreview = false;
+      this.previewInstancedMesh.count = 0;
+      this.previewInstancedMesh.visible = false;
+      this.syncHoverVisuals();
+      return;
+    }
+
+    this.hasActiveMultiPreview = true;
+    for (let i = 0; i < clampedCount; i += 1) {
+      const item = items[i]!;
+      this.dummyObject.position.set(item.coord.x + 0.5, 0.09, item.coord.y + 0.5);
+      this.dummyObject.rotation.set(0, 0, 0);
+      this.dummyObject.scale.set(1, 1, 1);
+      this.dummyObject.updateMatrix();
+      this.previewInstancedMesh.setMatrixAt(i, this.dummyObject.matrix);
+
+      const color =
+        item.status === "valid"
+          ? PREVIEW_COLOR_VALID
+          : item.status === "bulldoze"
+            ? PREVIEW_COLOR_BULLDOZE
+            : PREVIEW_COLOR_INVALID;
+      this.previewInstancedMesh.setColorAt(i, color);
+    }
+
+    this.previewInstancedMesh.count = clampedCount;
+    this.previewInstancedMesh.instanceMatrix.needsUpdate = true;
+    if (this.previewInstancedMesh.instanceColor) {
+      this.previewInstancedMesh.instanceColor.needsUpdate = true;
+    }
+    this.previewInstancedMesh.visible = true;
+    this.syncHoverVisuals();
+  }
+
   /** 主动重置相机视角至地图中心 */
   public resetCamera(): void {
     this.cameraController.resetView();
   }
 
-  /** 应用全量或增量地块快照并刷新道路 InstancedMesh 缓冲 */
+  /** 应用全量或增量地块快照并刷新道路 InstancedMesh 缓冲（严格按快照 road_mask 选切片） */
   public applyTiles(tiles: TileSnapshot[]): void {
     let changed = false;
     for (const tile of tiles) {
       if (tile.occupancy === "road") {
-        if (!this.roadTiles.has(tile.index)) {
-          this.roadTiles.add(tile.index);
+        const nextMask = selectRoadSliceIndex(tile.road_mask);
+        if (this.roadTiles.get(tile.index) !== nextMask) {
+          this.roadTiles.set(tile.index, nextMask);
           changed = true;
         }
       } else if (this.roadTiles.delete(tile.index)) {
@@ -360,10 +516,27 @@ export class CityViewport {
     return { x, y };
   }
 
-  /** 暴露给 window.__SIMCITY_DEBUG__.getFpsStats() 的实时帧率与 DrawCall 统计 */
-  public getFpsStats(): RendererFpsStats {
+  /** 将地块中心世界坐标投影为画布容器内相对像素坐标（用于框旁轻确认定位） */
+  public tileToScreen(coord: TileCoord): { x: number; y: number } | null {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) {
+      return null;
+    }
+    const worldPos = new Vector3(coord.x + 0.5, 0.08, coord.y + 0.5);
+    worldPos.project(this.camera);
+    const x = ((worldPos.x + 1) * 0.5) * rect.width;
+    const y = ((-worldPos.y + 1) * 0.5) * rect.height;
+    return { x, y };
+  }
+
+  /** 暴露给 window.__SIMCITY_DEBUG__.getFpsStats() 的实时帧率、p95、DrawCall 与实例数统计 */
+  public getFpsStats(options?: { windowSec?: number }): FpsStats {
+    const windowSec =
+      options?.windowSec && Number.isFinite(options.windowSec) && options.windowSec > 0
+        ? options.windowSec
+        : DEFAULT_STATS_WINDOW_SEC;
     const avgMs = this.frameCount > 0 ? this.totalFrameMs / this.frameCount : 16.67;
-    const p95Ms = this.computeP95FrameMs();
+    const p95Ms = this.computeP95FrameMs(windowSec);
     return {
       currentFps: this.lastFrameMs > 0 ? Math.round((1000 / this.lastFrameMs) * 10) / 10 : 60,
       avgFps: avgMs > 0 ? Math.round((1000 / avgMs) * 10) / 10 : 60,
@@ -397,6 +570,7 @@ export class CityViewport {
       }
     }
 
+    this.roadAtlasTexture?.dispose();
     this.roadGeometry.dispose();
     this.roadMaterial.dispose();
     this.roadInstancedMesh.dispose();
@@ -407,22 +581,19 @@ export class CityViewport {
     this.hoverBorderMat.dispose();
     this.ghostMaterial.dispose();
 
+    this.previewGeo.dispose();
+    this.previewMat.dispose();
+    this.previewInstancedMesh.dispose();
+
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.container) {
       this.container.removeChild(this.renderer.domElement);
     }
   }
 
-  private resolveRoadVisualSpec(
-    buildings?: ReadonlyArray<BuildingGameDataEntry>,
-  ): ProceduralVisualSpec {
-    const entry = buildings?.find((item) => item.def_id === "road_basic");
-    return entry?.visualSpec ?? FALLBACK_ROAD_VISUAL_SPEC;
-  }
-
   private rebuildRoadInstances(): void {
     let instanceIndex = 0;
-    for (const tileIndex of this.roadTiles) {
+    for (const [tileIndex, roadMask] of this.roadTiles.entries()) {
       const x = tileIndex % MAP_WIDTH;
       const y = Math.floor(tileIndex / MAP_WIDTH);
       this.dummyObject.position.set(x + 0.5, 0, y + 0.5);
@@ -430,28 +601,48 @@ export class CityViewport {
       this.dummyObject.scale.set(1, 1, 1);
       this.dummyObject.updateMatrix();
       this.roadInstancedMesh.setMatrixAt(instanceIndex, this.dummyObject.matrix);
+
+      const uv = getRoadSliceUvOffset(roadMask);
+      this.roadSliceUvArray[instanceIndex * 2] = uv.u;
+      this.roadSliceUvArray[instanceIndex * 2 + 1] = uv.v;
+
       instanceIndex += 1;
     }
     this.roadInstancedMesh.count = instanceIndex;
     if (instanceIndex === 0) {
       // 确保空集合时矩阵缓冲仍处于有效状态
       this.roadInstancedMesh.setMatrixAt(0, this.identityMatrix);
+      this.roadSliceUvArray[0] = 0;
+      this.roadSliceUvArray[1] = 0.75;
     }
     this.roadInstancedMesh.instanceMatrix.needsUpdate = true;
+    this.roadSliceUvAttr.needsUpdate = true;
   }
 
-  private computeP95FrameMs(): number {
+  private computeP95FrameMs(windowSec: number): number {
     if (this.frameSamples.length === 0) {
       return this.lastFrameMs;
     }
-    const sorted = [...this.frameSamples].sort((a, b) => a - b);
-    const idx = Math.min(Math.floor(sorted.length * 0.95), sorted.length - 1);
-    return sorted[idx] ?? this.lastFrameMs;
+    const cutoffMs = this.lastTimeMs - windowSec * 1000;
+    const values: number[] = [];
+    for (let i = this.frameSamples.length - 1; i >= 0; i -= 1) {
+      const sample = this.frameSamples[i]!;
+      if (sample.timeMs < cutoffMs) {
+        break;
+      }
+      values.push(sample.dtMs);
+    }
+    if (values.length === 0) {
+      return this.lastFrameMs;
+    }
+    values.sort((a, b) => a - b);
+    const idx = Math.min(Math.floor(values.length * 0.95), values.length - 1);
+    return values[idx] ?? this.lastFrameMs;
   }
 
   private syncHoverVisuals(): void {
     const coord = this.lastHoveredCoord;
-    if (!coord || this.cameraController.isDragging()) {
+    if (!coord || this.cameraController.isDragging() || this.hasActiveMultiPreview) {
       this.hoverFillMesh.visible = false;
       this.hoverBorderLines.visible = false;
       this.ghostMesh.visible = false;
@@ -517,10 +708,10 @@ export class CityViewport {
     this.lastFrameMs = dtMs;
     this.frameCount += 1;
     this.totalFrameMs += dtMs;
-    if (this.frameSamples.length >= FRAME_SAMPLE_WINDOW) {
+    if (this.frameSamples.length >= MAX_FRAME_SAMPLES) {
       this.frameSamples.shift();
     }
-    this.frameSamples.push(dtMs);
+    this.frameSamples.push({ timeMs: nowMs, dtMs });
 
     this.cameraController.update(dtMs / 1000);
 
