@@ -7,6 +7,7 @@ use sim_protocol::types::{
     check_safe_u64, CommandResult, FullSnapshot, IpcError, IpcErrorCode, SimCommand, SimSpeed,
     StateFrame,
 };
+use std::time::Instant;
 
 /// 固定默认种子（0.0.0.1 最小垂直穿透用；后续版本支持新城市随机种子与读档）。
 pub const DEFAULT_CITY_SEED: [u8; 32] = [0x47; 32];
@@ -15,6 +16,7 @@ const _: () = assert!(DEFAULT_CITY_SEED[0] == 0x47);
 /// 模拟服务：持有引擎，负责入参校验、执行、状态帧产出。
 pub struct SimService {
     engine: SimEngine,
+    scheduler: TickScheduler,
 }
 
 /// 执行指令的结果 + 可能推送的状态帧。
@@ -25,11 +27,23 @@ pub struct DispatchOutcome {
 
 impl SimService {
     pub fn new(seed: [u8; 32], city_id: impl Into<String>) -> Result<Self, IpcError> {
+        Self::new_with_clock(seed, city_id, SystemSimClock::new())
+    }
+
+    /// 同 `new`，但注入自定义单调时钟（倍速节拍测试用；见 `TickScheduler`）。
+    pub fn new_with_clock<C: SimClock + 'static>(
+        seed: [u8; 32],
+        city_id: impl Into<String>,
+        clock: C,
+    ) -> Result<Self, IpcError> {
         let engine = SimEngine::new_with_seed(seed, city_id).map_err(|e| IpcError {
             code: IpcErrorCode::InternalError,
             message: e,
         })?;
-        Ok(Self { engine })
+        Ok(Self {
+            engine,
+            scheduler: TickScheduler::new(clock),
+        })
     }
 
     #[cfg(test)]
@@ -66,11 +80,109 @@ impl SimService {
         Ok(DispatchOutcome { result, frame })
     }
 
-    /// 切换倍速；0.0.0.1 只递增 `state_seq`，不推进日期。
+    /// 切换倍速：内核侧递增 `state_seq` 并出帧（不写回放流），节拍器同步重置基线。
     pub fn set_speed(&mut self, speed: SimSpeed) -> Result<StateFrame, IpcError> {
         let frame = self.engine.set_speed(speed);
+        self.scheduler.set_speed(speed);
         frame.validate_safe_integers()?;
         Ok(frame)
+    }
+
+    /// 取自上次轮询以来按当前倍速到期的 Tick 数（0.0.0.3 接口确认定点，后端壳层循环调用）。
+    ///
+    /// 只计算、不执行：执行（引擎步进、成长、递增 `state_seq` 出帧）由后端本版的壳层
+    /// 节拍循环负责；测试可用假时钟注入后直接断言这里的节拍计数。
+    pub fn poll_ticks_due(&mut self) -> u64 {
+        self.scheduler.ticks_due()
+    }
+}
+
+/// 壳层节拍的单调时钟（毫秒）：唯一时间来源，可注入假时钟供测试（v0.0.0.3 接口确认）。
+pub trait SimClock: Send {
+    fn now_ms(&self) -> u64;
+}
+
+/// 系统单调时钟：进程启动为原点。
+pub struct SystemSimClock {
+    epoch: Instant,
+}
+
+impl SystemSimClock {
+    pub fn new() -> Self {
+        Self {
+            epoch: Instant::now(),
+        }
+    }
+}
+
+impl Default for SystemSimClock {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SimClock for SystemSimClock {
+    fn now_ms(&self) -> u64 {
+        self.epoch.elapsed().as_millis() as u64
+    }
+}
+
+/// 倍速节拍器：把流逝时间按倍速换算为到期 Tick 数（sim-rules §2：1x 每秒 10 Tick）。
+///
+/// - X1/X2/X4 每 Tick 间隔 100/50/25 ms；Paused 恒为 0 且基线随轮询前移（恢复不补算）。
+/// - 不满一个间隔的余量保留到下次轮询；切换倍速时基线重置、余量清零，不产生跳变补算。
+/// - 只算数不执行引擎；初始倍速 Paused（与内核开局一致）。
+pub struct TickScheduler {
+    clock: Box<dyn SimClock>,
+    speed: SimSpeed,
+    last_ms: u64,
+    remainder_ms: u64,
+}
+
+impl TickScheduler {
+    pub fn new<C: SimClock + 'static>(clock: C) -> Self {
+        let last_ms = clock.now_ms();
+        Self {
+            clock: Box::new(clock),
+            speed: SimSpeed::Paused,
+            last_ms,
+            remainder_ms: 0,
+        }
+    }
+
+    pub fn speed(&self) -> SimSpeed {
+        self.speed
+    }
+
+    /// 切换倍速并重置基线（余量清零）。
+    pub fn set_speed(&mut self, speed: SimSpeed) {
+        self.speed = speed;
+        self.last_ms = self.clock.now_ms();
+        self.remainder_ms = 0;
+    }
+
+    /// 每 Tick 间隔（毫秒）；Paused 为 None。
+    fn tick_interval_ms(speed: SimSpeed) -> Option<u64> {
+        match speed {
+            SimSpeed::Paused => None,
+            SimSpeed::X1 => Some(100),
+            SimSpeed::X2 => Some(50),
+            SimSpeed::X4 => Some(25),
+        }
+    }
+
+    /// 消费自上次轮询以来的流逝时间，返回到期 Tick 数（余量结转）。
+    pub fn ticks_due(&mut self) -> u64 {
+        let now = self.clock.now_ms();
+        let elapsed = now.saturating_sub(self.last_ms);
+        self.last_ms = now;
+        let Some(interval) = Self::tick_interval_ms(self.speed) else {
+            self.remainder_ms = 0;
+            return 0;
+        };
+        let budget = self.remainder_ms.saturating_add(elapsed);
+        self.remainder_ms = budget % interval;
+        budget / interval
     }
 }
 
@@ -94,6 +206,26 @@ pub fn validate_subscription_id(subscription_id: u64) -> Result<u64, IpcError> {
 mod tests {
     use super::*;
     use sim_protocol::types::{BendDirection, CommandErrorCode, TileCoord};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::Arc;
+
+    /// 假单调时钟：手动推进毫秒数（节拍计数测试用，克隆共享同一计数）。
+    #[derive(Clone, Default)]
+    struct FakeClock {
+        now_ms: Arc<AtomicU64>,
+    }
+
+    impl FakeClock {
+        fn advance_ms(&self, ms: u64) {
+            self.now_ms.fetch_add(ms, Ordering::SeqCst);
+        }
+    }
+
+    impl SimClock for FakeClock {
+        fn now_ms(&self) -> u64 {
+            self.now_ms.load(Ordering::SeqCst)
+        }
+    }
 
     fn road(x: i32, y: i32) -> SimCommand {
         SimCommand::PlaceRoadPath {
@@ -180,5 +312,77 @@ mod tests {
             })
         );
         assert!(outcome.frame.is_none());
+    }
+
+    #[test]
+    fn scheduler_counts_ticks_by_speed() {
+        let clock = FakeClock::default();
+        let handle = clock.clone();
+        let mut scheduler = TickScheduler::new(clock);
+        assert_eq!(scheduler.speed(), SimSpeed::Paused);
+
+        handle.advance_ms(10_000);
+        assert_eq!(scheduler.ticks_due(), 0, "暂停不产生 Tick");
+
+        scheduler.set_speed(SimSpeed::X1);
+        handle.advance_ms(10_000);
+        assert_eq!(
+            scheduler.ticks_due(),
+            100,
+            "1x 每秒 10 Tick，10 秒 100 Tick"
+        );
+
+        scheduler.set_speed(SimSpeed::X2);
+        handle.advance_ms(10_000);
+        assert_eq!(
+            scheduler.ticks_due(),
+            200,
+            "2x 每秒 20 Tick，10 秒 200 Tick"
+        );
+
+        scheduler.set_speed(SimSpeed::X4);
+        handle.advance_ms(10_000);
+        assert_eq!(
+            scheduler.ticks_due(),
+            400,
+            "4x 每秒 40 Tick，10 秒 400 Tick"
+        );
+    }
+
+    #[test]
+    fn scheduler_carries_remainder_without_catchup_on_speed_change() {
+        let clock = FakeClock::default();
+        let handle = clock.clone();
+        let mut scheduler = TickScheduler::new(clock);
+        scheduler.set_speed(SimSpeed::X1);
+
+        handle.advance_ms(150);
+        assert_eq!(scheduler.ticks_due(), 1);
+        handle.advance_ms(150);
+        assert_eq!(scheduler.ticks_due(), 2, "不满间隔的余量结转，不丢时间");
+
+        handle.advance_ms(5_000);
+        assert_eq!(scheduler.ticks_due(), 50);
+        scheduler.set_speed(SimSpeed::X4);
+        assert_eq!(scheduler.ticks_due(), 0, "切速不把切换前的时间补算回来");
+        handle.advance_ms(1_000);
+        assert_eq!(scheduler.ticks_due(), 40);
+    }
+
+    #[test]
+    fn service_injected_fake_clock_drives_poll_ticks_due() {
+        let clock = FakeClock::default();
+        let handle = clock.clone();
+        let mut service = SimService::new_with_clock([4u8; 32], "svc-clock", clock).unwrap();
+
+        let frame = service.set_speed(SimSpeed::X1).unwrap();
+        assert_eq!(frame.hud.speed, SimSpeed::X1);
+        handle.advance_ms(10_000);
+        assert_eq!(service.poll_ticks_due(), 100);
+
+        let frame = service.set_speed(SimSpeed::Paused).unwrap();
+        assert_eq!(frame.hud.speed, SimSpeed::Paused);
+        handle.advance_ms(10_000);
+        assert_eq!(service.poll_ticks_due(), 0);
     }
 }
