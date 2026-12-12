@@ -211,22 +211,22 @@ fn exact_treasury_boundary_succeeds() {
 }
 
 #[test]
-fn drag_road_path_is_rejected_by_version_gate() {
+fn drag_road_path_builds_l_path_in_v0_0_0_2() {
     let mut engine = fresh();
     let (result, dirty) = engine.apply_command(SimCommand::PlaceRoadPath {
-        start: TileCoord { x: 1, y: 1 },
-        end: TileCoord { x: 3, y: 1 },
+        start: TileCoord { x: 10, y: 10 },
+        end: TileCoord { x: 20, y: 19 },
         bend: BendDirection::HorizontalFirst,
     });
-    assert!(!result.ok);
+    assert!(result.ok);
+    assert_eq!(result.accepted_tiles.len(), 20);
+    assert_eq!(result.total_cost_cents, 20 * ROAD_COST_CENTS);
     assert_eq!(
-        result.error,
-        Some(CommandErrorCode::UnsupportedInVersion {
-            feature: "drag_road_path".to_string()
-        })
+        engine.state().treasury_cents,
+        INITIAL_TREASURY_CENTS - 20 * ROAD_COST_CENTS
     );
-    assert!(dirty.is_empty());
-    assert_eq!(engine.state().treasury_cents, INITIAL_TREASURY_CENTS);
+    assert!(engine.state().tiles[(10 * 64 + 20) as usize].road_mask > 0);
+    assert!(!dirty.is_empty());
 }
 
 #[test]
@@ -248,13 +248,6 @@ fn unopened_commands_are_unsupported_in_version() {
                 end: TileCoord { x: 0, y: 0 },
             },
             "place_zone_rect",
-        ),
-        (
-            SimCommand::BulldozeRect {
-                start: TileCoord { x: 0, y: 0 },
-                end: TileCoord { x: 0, y: 0 },
-            },
-            "bulldoze_rect",
         ),
         (
             SimCommand::PlaceBuilding {
