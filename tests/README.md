@@ -1,8 +1,25 @@
-# v0.0.0.1 测试用例说明（测试工程师）
+# 格城测试用例说明（测试工程师）
 
-本目录是 0.0.0.1 的自动化测试，按 `tech-architecture.md` §10 分层，接进 `pnpm check` 第 5 / 9 / 10 步。
+本目录是各版本的自动化测试，按 `tech-architecture.md` §10 分层，接进 `pnpm check` 第 5 / 9 / 10 步。
 
-## 目录与分层
+## v0.0.0.2（当前版本：拖拽铺路与推土机）
+
+| 路径 | 层 | 覆盖 |
+| :--- | :--- | :--- |
+| `crates/sim-core/tests/v0002_acceptance.rs` | Rust 集成 | L 型拖拽扣款与掩码 2/10/12/5/1、方向无关、冲突格跳过与十字 15、4,096 格上限、资金不足/破产、拆 10 格返 ¥300、拆 4 格返 ¥120、掩码更新、国库 ¥0 可拆、回放确定性 |
+| `tests/unit/v0002-contracts.test.ts` | 前端单测 | `getFpsStats` 的 p95FrameMs/drawCalls/instanceCount；负费用（返还）安全整数复核；薄桩对拖拽与 BulldozeRect 的透传 |
+| `tests/unit/v0002-build-math.test.ts` | 前端单测 | `expandRoadPath`（单格/直线/L 两种 bend/反向）、`previewRoadCost`（边界、冲突、非平原、越界、余额与差额）、`needsBulldozeConfirm`（≥5 格、2×2 核心设施、普通建筑）、`formatShortfall`、`selectRoadSliceIndex` 0–15；经 `@gecheng/renderer` 具名导出引入 |
+| `tests/e2e/specs/v0002-drag.spec.ts` | 薄桩浏览器 | 一次拖拽只发 1 条 PlaceRoadPath、起终点与预览价、冲突格不计价、Tab 翻转/默认重置、拖拽中零 IPC、Esc/右键取消、资金不足预览、DrawCall 不随格数增长 |
+| `tests/e2e/specs/v0002-bulldoze.spec.ts` | 薄桩浏览器 | ≥5 格轻确认/取消/确认、<5 格直接拆、2×2 设施 1 格也确认 |
+| `tests/e2e/specs/v0002-toasts.spec.ts` | 薄桩浏览器 | 「资金不足（还差 ¥X）」「国库已用完，无法建造」文案与 role=status |
+| `tests/smoke/v0.0.0.2.md` | 真包冒烟清单 | 运维按清单执行，测试核对结果 |
+
+浏览器层只验「前端发了什么指令、是否照 CommandResult/状态帧原样显示」，所有数值规则在 `v0002_acceptance.rs`（D-T-16）。
+前端纯函数统一在 `packages/renderer/src/build-math.ts`，经 `@gecheng/renderer` 具名导出，不依赖 DOM/Three.js；vitest 直接引包名。
+
+## v0.0.0.1（历史）
+
+### 目录与分层
 
 | 路径 | 层 | 覆盖 | 门禁步骤 |
 | :--- | :--- | :--- | :--- |
@@ -26,7 +43,7 @@ pnpm check                             # 基础档门禁（第 5/9/10 步自动�
 
 `scripts/check.mjs` 第 10 步已由运维写成 `pnpm exec playwright test`，根目录的 `playwright.config.ts` 会被自动发现，无需改 check.mjs。
 
-## 与验收单的对应
+### 与验收单的对应
 
 | 验收条目 | 用例 |
 | :--- | :--- |
@@ -40,7 +57,7 @@ pnpm check                             # 基础档门禁（第 5/9/10 步自动�
 | 7. tag 与记录 | 运维；测试核对 `pnpm check --release-note` 结果 |
 | 8. 安装包与真包冒烟 | 运维；测试在迭代记录核对结果 |
 
-## 联调后已收敛的口径（v0.0.0.1）
+### 联调后已收敛的口径（v0.0.0.1）
 
 1. **回放流记录全部指令**：后端已按 tech-architecture §5.3、§6.2 在分配 `command_seq` 后不论接受还是拒绝都写回放流；`replay_stream_records_rejected_commands_too` 用例保留，作为该口径的回归保护。
 2. **状态哈希只覆盖模拟状态**：`city_epoch` / `state_seq` / `overlay_rev` 已移出 `SimState`，与 D-T-13 / §6.3 的排除清单一致。

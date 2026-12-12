@@ -1,0 +1,278 @@
+import { expect, type Page } from "@playwright/test";
+
+/**
+ * v0.0.0.2 浏览器用例共用工具。
+ * 全部走 ?e2e=1 薄桩（D-T-16）：用例通过 setNextCommandResult 截获前端发出的指令，
+ * 通过 emitStateFrame 注入快照；不在浏览器里验任何游戏规则。
+ */
+
+export interface CapturedCoord {
+  x: number;
+  y: number;
+}
+
+export interface IpcStats {
+  mode: string;
+  invokeCount: number;
+  dispatchCount: number;
+  fullSnapshotCount: number;
+  stateFrameCount: number;
+  resyncCount: number;
+  lastStateSeq: number;
+  lastCityEpoch: number;
+}
+
+export interface TileLike {
+  index: number;
+  terrain: "plain" | "water" | "mountain";
+  occupancy: "empty" | "road" | "power_line" | "zone" | "building";
+  zone: null;
+  def_id: string | null;
+  level: number;
+  building_id: number | null;
+  is_anchor: boolean;
+  road_mask: number;
+  flags: number;
+  rotation: number;
+}
+
+export function plainTile(index: number): TileLike {
+  return {
+    index,
+    terrain: "plain",
+    occupancy: "empty",
+    zone: null,
+    def_id: null,
+    level: 0,
+    building_id: null,
+    is_anchor: false,
+    road_mask: 0,
+    flags: 0,
+    rotation: 0,
+  };
+}
+
+export function roadTile(index: number): TileLike {
+  return {
+    ...plainTile(index),
+    occupancy: "road",
+    def_id: "road_basic",
+    level: 1,
+    is_anchor: true,
+  };
+}
+
+export function buildingTile(index: number, defId: string): TileLike {
+  return {
+    ...plainTile(index),
+    occupancy: "building",
+    def_id: defId,
+    level: 1,
+    is_anchor: true,
+  };
+}
+
+export function tileIndex(coord: CapturedCoord): number {
+  return coord.y * 64 + coord.x;
+}
+
+export async function openApp(page: Page, query = "", expectedTreasury = "¥50,000"): Promise<void> {
+  await page.goto(`index.html?e2e=1${query}`);
+  await expect(page.getByTestId("game-canvas")).toBeVisible();
+  await expect(page.getByTestId("hud-treasury")).toHaveText(expectedTreasury);
+  await page.waitForFunction(() =>
+    Boolean((window as unknown as Record<string, unknown>).__SIMCITY_DEBUG__),
+  );
+}
+
+export async function getIpcStats(page: Page): Promise<IpcStats> {
+  return page.evaluate(() => {
+    const debug = (window as Record<string, any>).__SIMCITY_DEBUG__;
+    return debug.getIpcStats();
+  });
+}
+
+export async function canvasCenter(page: Page): Promise<CapturedCoord> {
+  const box = await page.getByTestId("game-canvas").boundingBox();
+  if (!box) throw new Error("画布不可见");
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+}
+
+/** 点击一次并截获前端发出的指令（预置空结果，不改状态）。 */
+export async function captureClickCommand(page: Page, x: number, y: number): Promise<any> {
+  await page.evaluate(() => {
+    const w = window as Record<string, any>;
+    w.__capturedCommand = null;
+    w.__SIMCITY_DEBUG__.mock.setNextCommandResult((cmd: any) => {
+      w.__capturedCommand = cmd;
+      return {
+        ok: true,
+        command_id: 1,
+        city_epoch: 1,
+        state_seq: 0,
+        accepted_tiles: [],
+        rejected_tiles: [],
+        total_cost_cents: 0,
+        error: null,
+      };
+    });
+  });
+  await page.mouse.click(x, y);
+  await page.waitForFunction(() => Boolean((window as Record<string, any>).__capturedCommand));
+  return page.evaluate(() => (window as Record<string, any>).__capturedCommand);
+}
+
+export async function captureTileAt(page: Page, x: number, y: number): Promise<CapturedCoord> {
+  const cmd = await captureClickCommand(page, x, y);
+  return { x: cmd.start.x, y: cmd.start.y };
+}
+
+/**
+ * 按住左键从 from 拖到 to 再松手，截获前端发出的 1 条指令。
+ * `during` 在松手前执行，用于断言预览与零 IPC。
+ */
+export async function dragAndCapture(
+  page: Page,
+  from: CapturedCoord,
+  to: CapturedCoord,
+  options: { pressTab?: boolean; during?: () => Promise<void> } = {},
+): Promise<any> {
+  await page.evaluate(() => {
+    const w = window as Record<string, any>;
+    w.__capturedCommand = null;
+    w.__SIMCITY_DEBUG__.mock.setNextCommandResult((cmd: any) => {
+      w.__capturedCommand = cmd;
+      return {
+        ok: true,
+        command_id: 1,
+        city_epoch: 1,
+        state_seq: 0,
+        accepted_tiles: [],
+        rejected_tiles: [],
+        total_cost_cents: 0,
+        error: null,
+      };
+    });
+  });
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 8 });
+  if (options.pressTab) await page.keyboard.press("Tab");
+  if (options.during) await options.during();
+  await page.mouse.up();
+  await page.waitForFunction(() => Boolean((window as Record<string, any>).__capturedCommand));
+  return page.evaluate(() => (window as Record<string, any>).__capturedCommand);
+}
+
+/** 拖拽后不松手就取消，断言没有发出指令。 */
+export async function dragAndCancel(
+  page: Page,
+  from: CapturedCoord,
+  to: CapturedCoord,
+  cancel: "escape" | "right-click",
+): Promise<void> {
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 8 });
+  if (cancel === "escape") {
+    await page.keyboard.press("Escape");
+  } else {
+    await page.mouse.down({ button: "right" });
+    await page.mouse.up({ button: "right" });
+  }
+  await page.mouse.up();
+}
+
+/** 注入一帧：设置国库并写入给定的地块快照（dirty_tiles）。 */
+export async function emitFrame(
+  page: Page,
+  options: { treasuryCents: number; tiles: TileLike[] },
+): Promise<void> {
+  await page.evaluate((opts) => {
+    const w = window as Record<string, any>;
+    const debug = w.__SIMCITY_DEBUG__;
+    const stats = debug.getIpcStats();
+    debug.mock.emitStateFrame({
+      city_epoch: stats.lastCityEpoch || 1,
+      state_seq: stats.lastStateSeq + 1,
+      hud: {
+        tick: 0,
+        year: 1,
+        month: 1,
+        day: 1,
+        speed: "paused",
+        treasury_cents: opts.treasuryCents,
+        last_month_net_cents: 0,
+        population: 0,
+        happiness_avg: null,
+        demand_r: 0,
+        demand_c: 0,
+        demand_i: 0,
+        power_supply: 0,
+        power_demand: 0,
+        water_supply: 0,
+        water_demand: 0,
+        alerts_count: 0,
+        milestone_mask: 0,
+        pending_proposals: 0,
+        ai_mode: "local_rule",
+      },
+      dirty_tiles: opts.tiles,
+      overlay_rev: 0,
+    });
+  }, options);
+}
+
+/** 注入一帧拆除结果：国库、清空的地块、并让下一次 dispatch 返回预置返还结果。 */
+export async function presetRefundOnNextDispatch(
+  page: Page,
+  options: { treasuryCents: number; refundCents: number; clearedTiles: TileLike[] },
+): Promise<void> {
+  await page.evaluate((opts) => {
+    const w = window as Record<string, any>;
+    const debug = w.__SIMCITY_DEBUG__;
+    debug.mock.setNextCommandResult((cmd: any) => {
+      w.__capturedCommand = cmd;
+      const stats = debug.getIpcStats();
+      debug.mock.emitStateFrame({
+        city_epoch: stats.lastCityEpoch || 1,
+        state_seq: stats.lastStateSeq + 1,
+        hud: {
+          tick: 0,
+          year: 1,
+          month: 1,
+          day: 1,
+          speed: "paused",
+          treasury_cents: opts.treasuryCents,
+          last_month_net_cents: 0,
+          population: 0,
+          happiness_avg: null,
+          demand_r: 0,
+          demand_c: 0,
+          demand_i: 0,
+          power_supply: 0,
+          power_demand: 0,
+          water_supply: 0,
+          water_demand: 0,
+          alerts_count: 0,
+          milestone_mask: 0,
+          pending_proposals: 0,
+          ai_mode: "local_rule",
+        },
+        dirty_tiles: opts.clearedTiles,
+        overlay_rev: 0,
+      });
+      return {
+        ok: true,
+        command_id: 1,
+        city_epoch: stats.lastCityEpoch || 1,
+        state_seq: stats.lastStateSeq + 1,
+        accepted_tiles: opts.clearedTiles.map((tile) => tile.index),
+        rejected_tiles: [],
+        total_cost_cents: -opts.refundCents,
+        error: null,
+      };
+    });
+  }, options);
+}
+

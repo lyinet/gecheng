@@ -1,4 +1,8 @@
+import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
+
+/** 当前版本的展示号，随 VERSION 自动更新，避免每版手改用例。 */
+const DISPLAY_VERSION = readFileSync(new URL("../../../VERSION", import.meta.url), "utf8").trim();
 
 /**
  * 格城 v0.0.0.1 浏览器 E2E（产品验收单 §2.3 第 1–4、6 条）。
@@ -85,7 +89,7 @@ test.describe("首屏与 HUD（验收 1）", () => {
     await expect(page.getByTestId("app-root")).toBeVisible();
     await expect(page.getByTestId(TREASURY_HUD)).toHaveText("¥50,000");
     await expect(page.getByTestId("hud-date")).toHaveText("第 1 年 1 月 1 日");
-    await expect(page.getByTestId("hud-version")).toHaveText("v0.0.0.1");
+    await expect(page.getByTestId("hud-version")).toHaveText(`v${DISPLAY_VERSION}`);
     await expect(page.getByTestId("tool-road")).toHaveAttribute("data-active", "true");
 
     const canvas = await page.getByTestId("game-canvas").boundingBox();
