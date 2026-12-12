@@ -72,6 +72,9 @@ export {
   BANKRUPT_MESSAGE,
   BULLDOZE_CONFIRM_THRESHOLD,
   CORE_2X2_BUILDING_IDS,
+  FINANCE_DRAWER_WIDTH_PX,
+  FINANCE_EMPTY_MESSAGE,
+  MAX_MONTHLY_RECORD_ROWS,
   ROAD_REFUND_RATE_PERCENT,
   ROAD_UNIT_COST_CENTS,
   ZONE_UNIT_COST_CENTS,
@@ -79,8 +82,11 @@ export {
   expandRectTiles,
   expandRoadPath,
   formatGameDate,
+  formatMonthLabel,
   formatPopulation,
   formatShortfall,
+  formatSignedCurrencyYuan,
+  formatSignedYuan,
   formatYuan,
   getRoadSliceUvOffset,
   isCore2x2BuildingId,
@@ -91,6 +97,7 @@ export {
   resolveSpaceToggleSpeed,
   resolveTileVisualKind,
   selectRoadSliceIndex,
+  sortMonthlyRecordsDesc,
   type BulldozeConfirmOptions,
   type BulldozeConfirmResult,
   type Core2x2BuildingId,
@@ -237,6 +244,7 @@ export class CityViewport {
   private readonly onBuildDragCancel?: () => void;
   private readonly onTileHover?: (coord: TileCoord | null) => void;
   private readonly onSecondaryCancel?: () => void;
+  private readonly resizeObserver: ResizeObserver | null;
 
   private mode: ViewportInteractionMode;
   private hoverStatus: HoverPreviewStatus = "valid";
@@ -475,6 +483,15 @@ export class CityViewport {
     this.renderer.domElement.addEventListener("pointermove", this.handlePointerMove);
     this.renderer.domElement.addEventListener("pointerleave", this.handlePointerLeave);
     window.addEventListener("resize", this.handleResize);
+    // 监听容器尺寸变化（如右侧抽屉展开/收起时画布实时跟随缩放，保持投影比例与拾取精准）
+    if (typeof ResizeObserver !== "undefined") {
+      this.resizeObserver = new ResizeObserver(() => {
+        this.handleResize();
+      });
+      this.resizeObserver.observe(this.container);
+    } else {
+      this.resizeObserver = null;
+    }
 
     this.lastTimeMs = performance.now();
     this.loop(this.lastTimeMs);
@@ -732,6 +749,7 @@ export class CityViewport {
     this.renderer.domElement.removeEventListener("pointermove", this.handlePointerMove);
     this.renderer.domElement.removeEventListener("pointerleave", this.handlePointerLeave);
     window.removeEventListener("resize", this.handleResize);
+    this.resizeObserver?.disconnect();
 
     this.groundTexture?.dispose();
     this.groundGeometry.dispose();
@@ -988,6 +1006,11 @@ export class CityViewport {
     if (changed) {
       this.onTileHover?.(coord);
     }
+  }
+
+  /** 主动同步渲染器画布与正交相机纵横比（供外层布局变更后立即对齐） */
+  public resize(): void {
+    this.handleResize();
   }
 
   private readonly handleResize = (): void => {
