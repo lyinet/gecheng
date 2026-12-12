@@ -11,6 +11,7 @@ pub mod clock;
 pub mod command;
 pub mod finance;
 pub mod game_data;
+pub mod growth;
 pub mod hash;
 pub mod map;
 pub mod rng;

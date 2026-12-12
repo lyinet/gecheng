@@ -53,6 +53,10 @@ pub struct SimState {
     pub pending_proposals: u8,
     pub ai_mode: AiMode,
     pub tiles: Vec<TileSnapshot>,
+    /// 住宅成长计时器（按地块下标，全部入档并纳入状态哈希，sim-rules §5.2）
+    pub res_timers: std::collections::BTreeMap<u16, crate::growth::ResTimer>,
+    /// 当前人口（住宅入住合计，顶栏 `HudSnapshot.population`）
+    pub population: i32,
     /// 回放流：按 `command_seq` 顺序记录指令所在 Tick 与全文（§5.3）
     pub replay_log: Vec<ReplayEntry>,
 }
@@ -105,6 +109,8 @@ impl SimEngine {
             pending_proposals: 0,
             ai_mode: AiMode::LocalRule,
             tiles: map::empty_map(),
+            res_timers: std::collections::BTreeMap::new(),
+            population: 0,
             replay_log: Vec::new(),
         };
 
@@ -189,16 +195,76 @@ impl SimEngine {
         Ok(engine)
     }
 
-    /// 无界面推进 N 个 Tick（测试钩子 / 跑批；0.0.0.1 游戏时间不自动走，日期保持开局值）。
-    pub fn step_ticks(&mut self, ticks: u64) {
-        if ticks == 0 {
-            return;
+    /// 无界面推进 N 个 Tick（测试钩子 / 跑批 / 壳层节拍循环）。
+    ///
+    /// 逐 Tick 推进：`tick += 1`，日历随 `clock::tick_to_date`；在 `tick % 10 == 9`
+    /// 的 Tick 末尾按 K1 执行日结（住宅成长与入住，sim-rules §2 / §5）。月结留到 0.0.0.4。
+    /// 返回全部 Tick 累计的脏地块（日结改变的地块）。
+    pub fn step_ticks(&mut self, ticks: u64) -> Vec<TileSnapshot> {
+        let mut dirty: Vec<TileSnapshot> = Vec::new();
+        for _ in 0..ticks {
+            self.step_one_tick(&mut dirty);
         }
-        self.state.tick = self.state.tick.saturating_add(ticks);
+        dirty
+    }
+
+    /// 推进 1 个 Tick；在 K1 日结 Tick 末尾触发住宅日结。
+    fn step_one_tick(&mut self, dirty: &mut Vec<TileSnapshot>) {
+        self.state.tick = self.state.tick.saturating_add(1);
         let date = clock::tick_to_date(self.state.tick);
         self.state.year = date.year;
         self.state.month = date.month;
         self.state.day = date.day;
+
+        if clock::is_day_boundary(self.state.tick) {
+            self.run_day_step(dirty);
+        }
+    }
+
+    /// K1 日结：E1–E4 下住宅成长与入住（sim-rules §5、§13）。
+    ///
+    /// 读日初快照 → 按行主序为每个空住宅区划抽 1 个 `u32`（rng 唯一抽取点）→ 统一提交。
+    pub(crate) fn run_day_step(&mut self, dirty: &mut Vec<TileSnapshot>) {
+        let quota = crate::growth::daily_quota(if self.e1_enabled() {
+            crate::growth::E1_DEMAND_R
+        } else {
+            0
+        });
+
+        // 日初快照：只对本 Tick 开始时仍是空地住宅区划的格抽 rng
+        let mut rng_u32: Vec<u32> = vec![0u32; self.state.tiles.len()];
+        let mut rng = DeterministicRng::from_state(self.state.rng);
+        for (index, tile) in self.state.tiles.iter().enumerate() {
+            if tile.zone == Some(sim_protocol::types::ZoneKind::Residential)
+                && tile.building_id.is_none()
+            {
+                rng_u32[index] = rng.next_u32();
+            }
+        }
+        self.state.rng = rng.snapshot();
+
+        let outcome = crate::growth::residential_day_step(
+            &mut self.state.tiles,
+            &mut self.state.res_timers,
+            &rng_u32,
+            quota,
+        );
+        self.state.population = self
+            .state
+            .population
+            .saturating_add(i32::try_from(outcome.population_delta).unwrap_or(0));
+        if !outcome.dirty_tiles.is_empty() {
+            self.state_seq = self.state_seq.saturating_add(1);
+        }
+        dirty.extend(outcome.dirty_tiles);
+    }
+
+    /// E1 临时规则是否开启（按 `rules_profile.json` 开关，不写死）。
+    fn e1_enabled(&self) -> bool {
+        self.game_data
+            .rules_profile
+            .iter()
+            .any(|r| r.id == "E1" && r.enabled)
     }
 
     /// 切换模拟倍速（0.0.0.1 保留入口，递增 `state_seq`，暂不推进日期）。
@@ -218,7 +284,7 @@ impl SimEngine {
             speed: self.state.speed,
             treasury_cents: self.state.treasury_cents,
             last_month_net_cents: self.state.last_month_net_cents,
-            population: 0,
+            population: u32::try_from(self.state.population.max(0)).unwrap_or(0),
             happiness_avg: None,
             demand_r: 0,
             demand_c: 0,
@@ -285,10 +351,9 @@ impl SimEngine {
                 command::unsupported_result(command_id, epoch, seq, "place_power_line_path"),
                 Vec::new(),
             ),
-            SimCommand::PlaceZoneRect { .. } => (
-                command::unsupported_result(command_id, epoch, seq, "place_zone_rect"),
-                Vec::new(),
-            ),
+            SimCommand::PlaceZoneRect { zone, start, end } => {
+                self.place_zone_rect(command_id, zone, start, end)
+            }
             SimCommand::BulldozeRect { start, end } => self.bulldoze_rect(command_id, start, end),
             SimCommand::PlaceBuilding { .. } => (
                 command::unsupported_result(command_id, epoch, seq, "place_building"),

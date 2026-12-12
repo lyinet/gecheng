@@ -243,11 +243,11 @@ fn unopened_commands_are_unsupported_in_version() {
         ),
         (
             SimCommand::PlaceZoneRect {
-                zone: sim_protocol::types::ZoneKind::Residential,
+                zone: sim_protocol::types::ZoneKind::Commercial,
                 start: TileCoord { x: 0, y: 0 },
                 end: TileCoord { x: 0, y: 0 },
             },
-            "place_zone_rect",
+            "place_zone_commercial",
         ),
         (
             SimCommand::PlaceBuilding {

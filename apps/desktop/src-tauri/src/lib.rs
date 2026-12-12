@@ -39,6 +39,17 @@ impl ManagedSim {
         })
     }
 
+    /// 壳层节拍推进：按 `poll_ticks_due` 拿到期 Tick 数，交引擎推进（日结、成长），
+    /// 有变化就递增 `state_seq` 出帧。切倍速与节拍都不写回放流（tech §5.3）。
+    fn pump(&self) -> Option<StateFrame> {
+        let mut service = self.service.lock().ok()?;
+        let due = service.poll_ticks_due();
+        if due == 0 {
+            return None;
+        }
+        service.advance_ticks(due).ok()?
+    }
+
     fn broadcast_frame(&self, frame: &StateFrame) {
         let mut stale_ids = Vec::new();
         if let Ok(mut subs) = self.subscribers.lock() {
@@ -137,14 +148,30 @@ fn install_panic_hook() {
     }));
 }
 
+/// 壳层节拍循环：每 50 ms 轮询一次，`TickScheduler` 决定到期 Tick 数（暂停时恒为 0），
+/// 到期就交引擎推进（日结、成长）并广播状态帧。倍速与节拍不写回放流（tech §5.3）。
+fn spawn_tick_loop(managed: std::sync::Arc<ManagedSim>) {
+    std::thread::spawn(move || loop {
+        if let Some(frame) = managed.pump() {
+            managed.broadcast_frame(&frame);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    });
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     install_panic_hook();
 
-    let managed_sim = ManagedSim::new().expect("初始化格城模拟内核失败");
+    let managed_sim = std::sync::Arc::new(ManagedSim::new().expect("初始化格城模拟内核失败"));
+    let loop_sim = std::sync::Arc::clone(&managed_sim);
 
     tauri::Builder::default()
         .manage(managed_sim)
+        .setup(move |_app| {
+            spawn_tick_loop(loop_sim);
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             sim_get_full_snapshot,
             sim_dispatch,

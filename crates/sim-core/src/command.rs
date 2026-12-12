@@ -12,10 +12,11 @@ use std::collections::BTreeSet;
 
 use sim_protocol::types::{
     BendDirection, CommandErrorCode, CommandResult, RejectedTile, SimCommand, TileCoord,
-    TileOccupancy, TileRejectReason, TileSnapshot,
+    TileOccupancy, TileRejectReason, TileSnapshot, ZoneKind,
 };
 
 use crate::finance;
+use crate::growth;
 use crate::map::{cardinal, coord_to_index, CARDINAL_ROAD_BITS};
 use crate::SimEngine;
 
@@ -23,6 +24,8 @@ use crate::SimEngine;
 pub const MAX_BATCH_TILES: u32 = 4_096;
 /// 本版道路定义 ID（`packages/game-data/buildings.json`）。
 pub const ROAD_BASIC_DEF_ID: &str = "road_basic";
+/// 本版开放的区划类型：只放开住宅（0.0.0.3），商业/工业留到 0.0.1.0。
+pub const OPEN_ZONE: ZoneKind = ZoneKind::Residential;
 
 /// 一条批量指令的中间展开结果。
 struct Expansion {
@@ -173,15 +176,31 @@ impl SimEngine {
         )
     }
 
-    /// 执行 `BulldozeRect`：矩形两角顺序任意，拆道路并按实付造价 30% 返还。
-    pub(crate) fn bulldoze_rect(
+    /// 执行 `PlaceZoneRect`：只放开住宅（`OPEN_ZONE`），批量规则同道路。
+    ///
+    /// 商业/工业 → `UnsupportedInVersion { feature: place_zone_commercial / place_zone_industrial }`。
+    /// 合法格按 `zone_cost_cents`（5000 分/格）一次校验、一次扣款，冲突格进 `rejected_tiles`。
+    pub(crate) fn place_zone_rect(
         &mut self,
         command_id: u64,
+        zone: ZoneKind,
         start: TileCoord,
         end: TileCoord,
     ) -> (CommandResult, Vec<TileSnapshot>) {
         let seq = self.state_seq();
         let epoch = self.city_epoch();
+
+        if zone != OPEN_ZONE {
+            let feature = match zone {
+                ZoneKind::Residential => "place_zone_residential",
+                ZoneKind::Commercial => "place_zone_commercial",
+                ZoneKind::Industrial => "place_zone_industrial",
+            };
+            return (
+                unsupported_result(command_id, epoch, seq, feature),
+                Vec::new(),
+            );
+        }
 
         let expansion = match expand_rect(start, end) {
             Ok(exp) if exp.raw_count > MAX_BATCH_TILES => {
@@ -196,20 +215,7 @@ impl SimEngine {
             }
         };
 
-        let Some(road_def) = self.game_data().find_building(ROAD_BASIC_DEF_ID) else {
-            return (
-                error_result(
-                    command_id,
-                    epoch,
-                    seq,
-                    CommandErrorCode::InternalError {
-                        message: format!("缺少建筑定义 {ROAD_BASIC_DEF_ID}"),
-                    },
-                ),
-                Vec::new(),
-            );
-        };
-        let unit_cents = road_def.cost_cents;
+        let unit_cents = self.game_data().catalog.zone_cost_cents;
 
         let mut accepted: Vec<u16> = Vec::new();
         let mut rejected: Vec<RejectedTile> = Vec::new();
@@ -218,14 +224,22 @@ impl SimEngine {
                 rejected.push(rejected_tile(None, *coord, TileRejectReason::OutOfBounds));
                 continue;
             };
-            if self.state().tiles[index as usize].occupancy == TileOccupancy::Road {
-                accepted.push(index);
-            } else {
+            let tile = &self.state().tiles[index as usize];
+            if tile.occupancy != TileOccupancy::Empty {
+                // 已有道路 / 已有区划 / 建筑 → 已占用，跳过不收费
                 rejected.push(rejected_tile(
                     Some(index),
                     *coord,
-                    TileRejectReason::NothingToBulldoze,
+                    TileRejectReason::Occupied,
                 ));
+            } else if !matches!(tile.terrain, sim_protocol::types::TerrainKind::Plain) {
+                rejected.push(rejected_tile(
+                    Some(index),
+                    *coord,
+                    TileRejectReason::InvalidTerrain,
+                ));
+            } else {
+                accepted.push(index);
             }
         }
         rejected.sort_by_key(|r| (r.coord.y, r.coord.x, r.index));
@@ -248,9 +262,137 @@ impl SimEngine {
             );
         }
 
-        // 按实付造价 30% 返还（向下取整）；国库 ¥0 或负数时照常可拆
         let count = u32::try_from(accepted.len()).unwrap_or(u32::MAX);
-        let paid_total = match finance::multiply_cents(unit_cents, count) {
+        let total_cost = match finance::multiply_cents(unit_cents, count) {
+            Ok(v) => v,
+            Err(err) => return (error_result(command_id, epoch, seq, err), Vec::new()),
+        };
+
+        let treasury = self.state().treasury_cents;
+        if treasury <= 0 {
+            return (
+                error_result(command_id, epoch, seq, CommandErrorCode::Bankrupt),
+                Vec::new(),
+            );
+        }
+        let next_treasury = match finance::debit(treasury, total_cost) {
+            Ok(v) => v,
+            Err(err) => return (error_result(command_id, epoch, seq, err), Vec::new()),
+        };
+
+        let state = self.state_mut();
+        state.treasury_cents = next_treasury;
+        for &idx in &accepted {
+            let target = &mut state.tiles[idx as usize];
+            target.occupancy = TileOccupancy::Zone;
+            target.zone = Some(zone);
+            target.def_id = None;
+            target.level = 0;
+            target.flags = 0;
+            target.building_id = None;
+            target.is_anchor = false;
+        }
+
+        let dirty: Vec<TileSnapshot> = accepted
+            .iter()
+            .map(|&idx| state.tiles[idx as usize].clone())
+            .collect();
+        let new_seq = self.state_seq.saturating_add(1);
+        self.state_seq = new_seq;
+
+        (
+            CommandResult {
+                ok: true,
+                command_id,
+                city_epoch: epoch,
+                state_seq: new_seq,
+                accepted_tiles: accepted,
+                rejected_tiles: rejected,
+                total_cost_cents: total_cost,
+                error: None,
+            },
+            dirty,
+        )
+    }
+
+    /// 执行 `BulldozeRect`：拆道路、区划、区划建筑。
+    ///
+    /// - 道路：按实付造价 30% 返还，计入负的 `total_cost_cents`；
+    /// - 区划（空区划 / 施工中 / 已落成住宅）：一律清成空地，不退区划费；已落成住宅人口 −10。
+    pub(crate) fn bulldoze_rect(
+        &mut self,
+        command_id: u64,
+        start: TileCoord,
+        end: TileCoord,
+    ) -> (CommandResult, Vec<TileSnapshot>) {
+        let seq = self.state_seq();
+        let epoch = self.city_epoch();
+
+        let expansion = match expand_rect(start, end) {
+            Ok(exp) if exp.raw_count > MAX_BATCH_TILES => {
+                return (too_many(command_id, epoch, seq, exp.raw_count), Vec::new())
+            }
+            Ok(exp) => exp,
+            Err(()) => {
+                return (
+                    too_many(command_id, epoch, seq, MAX_BATCH_TILES + 1),
+                    Vec::new(),
+                )
+            }
+        };
+
+        let unit_cents = self
+            .game_data()
+            .find_building(ROAD_BASIC_DEF_ID)
+            .map(|d| d.cost_cents)
+            .unwrap_or(0);
+
+        let mut roads: Vec<u16> = Vec::new();
+        let mut zones: Vec<u16> = Vec::new();
+        let mut rejected: Vec<RejectedTile> = Vec::new();
+        for coord in &expansion.coords {
+            let Some(index) = coord_to_index(*coord) else {
+                rejected.push(rejected_tile(None, *coord, TileRejectReason::OutOfBounds));
+                continue;
+            };
+            let tile = &self.state().tiles[index as usize];
+            if tile.occupancy == TileOccupancy::Road {
+                roads.push(index);
+            } else if growth::is_bulldozable(tile) {
+                zones.push(index);
+            } else {
+                rejected.push(rejected_tile(
+                    Some(index),
+                    *coord,
+                    TileRejectReason::NothingToBulldoze,
+                ));
+            }
+        }
+        rejected.sort_by_key(|r| (r.coord.y, r.coord.x, r.index));
+        roads.sort_unstable();
+        roads.dedup();
+        zones.sort_unstable();
+        zones.dedup();
+
+        if roads.is_empty() && zones.is_empty() {
+            return (
+                CommandResult {
+                    ok: true,
+                    command_id,
+                    city_epoch: epoch,
+                    state_seq: seq,
+                    accepted_tiles: Vec::new(),
+                    rejected_tiles: rejected,
+                    total_cost_cents: 0,
+                    error: None,
+                },
+                Vec::new(),
+            );
+        }
+
+        // 只有道路返还实付造价 30%；区划/建筑不返还
+        let road_count = u32::try_from(roads.len()).unwrap_or(u32::MAX);
+        let paid_total = match finance::multiply_cents(unit_cents, road_count) {
             Ok(v) => v,
             Err(err) => return (error_result(command_id, epoch, seq, err), Vec::new()),
         };
@@ -270,7 +412,9 @@ impl SimEngine {
             Ok(v) => v,
             Err(err) => return (error_result(command_id, epoch, seq, err), Vec::new()),
         };
-        for &idx in &accepted {
+
+        let mut population_delta: i64 = 0;
+        for &idx in &roads {
             let target = &mut state.tiles[idx as usize];
             target.occupancy = TileOccupancy::Empty;
             target.def_id = None;
@@ -280,8 +424,19 @@ impl SimEngine {
             target.zone = None;
             target.flags = 0;
         }
+        for &idx in &zones {
+            let target = &mut state.tiles[idx as usize];
+            let result = growth::clear_zone_tile(target);
+            population_delta += result.population_delta;
+            state.res_timers.remove(&idx);
+            let delta = i32::try_from(result.population_delta).unwrap_or(0);
+            state.population = state.population.saturating_add(delta);
+        }
+        let _ = population_delta;
 
-        let affected = affected_with_neighbors(&state.tiles, &accepted);
+        let mut changed: Vec<u16> = roads.iter().copied().chain(zones.iter().copied()).collect();
+        changed.sort_unstable();
+        let affected = affected_with_neighbors(&state.tiles, &changed);
         for &idx in &affected {
             state.tiles[idx as usize].road_mask = compute_road_mask(&state.tiles, idx);
         }
@@ -298,7 +453,7 @@ impl SimEngine {
                 command_id,
                 city_epoch: epoch,
                 state_seq: new_seq,
-                accepted_tiles: accepted,
+                accepted_tiles: changed,
                 rejected_tiles: rejected,
                 total_cost_cents: total_cost,
                 error: None,
