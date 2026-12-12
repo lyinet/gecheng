@@ -18,7 +18,10 @@ interface ViewportStatsInternals {
   frameCount: number;
   totalFrameMs: number;
   lastFrameMs: number;
-  frameSamples: number[];
+  // 前端为支持 windowSec 采样窗口已把帧样本改为 {timeMs, dtMs} 对象（v0.0.0.2-frontend），
+  // 桩按新形状注入；被测口径不变：样本 1..20 的 p95 为 20。
+  frameSamples: { timeMs: number; dtMs: number }[];
+  lastTimeMs: number;
   lastDrawCalls: number;
   roadInstancedMesh: { count: number };
 }
@@ -29,7 +32,8 @@ function makeStatsViewport() {
     frameCount: 20,
     totalFrameMs: 400,
     lastFrameMs: 10,
-    frameSamples: Array.from({ length: 20 }, (_, i) => i + 1),
+    frameSamples: Array.from({ length: 20 }, (_, i) => ({ timeMs: 1000 + i, dtMs: i + 1 })),
+    lastTimeMs: 2000,
     lastDrawCalls: 7,
     roadInstancedMesh: { count: 42 },
   });
