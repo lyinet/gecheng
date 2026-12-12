@@ -13,8 +13,8 @@ use crate::hash;
 use crate::map;
 use crate::rng::{DeterministicRng, RngState};
 use sim_protocol::types::{
-    AiMode, CommandResult, FullSnapshot, HudSnapshot, ReplayEntry, SimCommand, SimSpeed,
-    StateFrame, TileSnapshot,
+    AiMode, CommandResult, FullSnapshot, HudSnapshot, MonthRecord, ReplayEntry, SimCommand,
+    SimSpeed, StateFrame, TileSnapshot,
 };
 
 /// 开局初始国库余额：¥50,000（5,000,000 分，sim-rules §1）
@@ -36,6 +36,12 @@ pub struct SimState {
     pub rng: RngState,
     pub treasury_cents: i64,
     pub last_month_net_cents: i64,
+    /// 住宅税累加器分子（v0.0.0.4；每 Tick 累加，月结除 3,000,000，余数留存）
+    pub acc_tax_r: i64,
+    /// 维护费累加器（v0.0.0.4；每 Tick 累加，月结除 30,000，余数留存）
+    pub acc_upkeep: i64,
+    /// 最近 12 个月月度收支记录（时间升序；v0.0.0.4，月结逻辑由后端实现）
+    pub monthly_records: Vec<MonthRecord>,
     pub tax_r: u8,
     pub tax_c: u8,
     pub tax_i: u8,
@@ -95,6 +101,9 @@ impl SimEngine {
             rng: rng.snapshot(),
             treasury_cents: INITIAL_TREASURY_CENTS,
             last_month_net_cents: 0,
+            acc_tax_r: 0,
+            acc_upkeep: 0,
+            monthly_records: Vec::new(),
             tax_r: DEFAULT_TAX_RATE,
             tax_c: DEFAULT_TAX_RATE,
             tax_i: DEFAULT_TAX_RATE,
@@ -284,9 +293,14 @@ impl SimEngine {
             speed: self.state.speed,
             treasury_cents: self.state.treasury_cents,
             last_month_net_cents: self.state.last_month_net_cents,
+            monthly_records: self.state.monthly_records.clone(),
             population: u32::try_from(self.state.population.max(0)).unwrap_or(0),
             happiness_avg: None,
-            demand_r: 0,
+            demand_r: if self.e1_enabled() {
+                crate::growth::E1_DEMAND_R as i8
+            } else {
+                0
+            },
             demand_c: 0,
             demand_i: 0,
             power_supply: 0,

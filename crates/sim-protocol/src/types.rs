@@ -134,6 +134,23 @@ pub struct TileSnapshot {
     pub rotation: u8,
 }
 
+/// 单个月的月结收支记录（sim-rules §7.3；v0.0.0.4 起随 HudSnapshot 下发）
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct MonthRecord {
+    pub year: u32,
+    /// 月份 1..=12
+    pub month: u8,
+    /// 住宅税（单位：分）
+    #[ts(type = "number")]
+    pub residential_tax_cents: i64,
+    /// 道路维护（单位：分）
+    #[ts(type = "number")]
+    pub road_upkeep_cents: i64,
+    /// 净收支 = 住宅税 − 道路维护（单位：分，可为负）
+    #[ts(type = "number")]
+    pub net_cents: i64,
+}
+
 /// 顶栏与全局 HUD 快照（tech-architecture §5.2）
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct HudSnapshot {
@@ -149,6 +166,8 @@ pub struct HudSnapshot {
     /// 上月净收支（单位：分）
     #[ts(type = "number")]
     pub last_month_net_cents: i64,
+    /// 最近 12 个月的月度收支记录，内核维护为时间升序（最早在前）；前端展示倒序
+    pub monthly_records: Vec<MonthRecord>,
     pub population: u32,
     /// 综合满意度（0..=100；人口为 0 时为 None，前端显示“暂无居民”）
     pub happiness_avg: Option<u8>,
@@ -171,6 +190,11 @@ impl HudSnapshot {
         check_safe_u64(self.tick)?;
         check_safe_i64(self.treasury_cents)?;
         check_safe_i64(self.last_month_net_cents)?;
+        for record in &self.monthly_records {
+            check_safe_i64(record.residential_tax_cents)?;
+            check_safe_i64(record.road_upkeep_cents)?;
+            check_safe_i64(record.net_cents)?;
+        }
         Ok(())
     }
 }
