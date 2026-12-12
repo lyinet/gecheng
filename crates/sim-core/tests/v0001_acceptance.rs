@@ -169,25 +169,7 @@ fn occupied_and_out_of_bounds_are_rejected_without_deduction() {
     );
 }
 
-/// 接口定论：0.0.0.1 只收单格（start == end），拖拽批量返回 UnsupportedInVersion。
-#[test]
-fn drag_road_path_is_unsupported_in_v0_0_0_1() {
-    let mut engine = SimEngine::new_with_seed(test_seed(), CITY_ID).expect("应能创建新城");
-    let (result, dirty) = engine.apply_command(SimCommand::PlaceRoadPath {
-        start: TileCoord { x: 1, y: 1 },
-        end: TileCoord { x: 4, y: 1 },
-        bend: BendDirection::HorizontalFirst,
-    });
-    assert!(!result.ok);
-    assert!(dirty.is_empty());
-    assert_eq!(
-        result.error,
-        Some(CommandErrorCode::UnsupportedInVersion {
-            feature: "drag_road_path".to_string(),
-        })
-    );
-    assert_eq!(engine.state().treasury_cents, 5_000_000);
-}
+// 0.0.0.2 起支持拖拽，见 v0002_acceptance.rs
 
 /// tech §8.3：4-bit 掩码 N=1 / E=2 / S=4 / W=8，由内核计算并随脏地块下发。
 #[test]
