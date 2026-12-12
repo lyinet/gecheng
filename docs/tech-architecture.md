@@ -304,7 +304,7 @@ A 位没有 `bump` 子命令，只能在老板拍板后用 `set` 改。
 用法：`node scripts/release-note.mjs --tier <首版|小|稍大|大|热修|回滚> --summary "<一句话>"`，在门禁通过后、打 tag 前运行。
 
 1. 找到上一个 `v*` 四段号 tag（首版没有上一个 tag 时从首个提交算起），采集 `git log --oneline <上一 tag>..HEAD` 与 `git diff --stat <上一 tag>..HEAD` 的原始输出。
-2. 按 `docs/iterations/TEMPLATE.md` 生成 `docs/iterations/v<VERSION>.md`，填好标「自动」的部分：版本号与三段号、日期、档位、上一版本、commit、改动文件统计原文、提交记录原文；在「测试与门禁结果」里写入 `artifacts/check/<VERSION>/report.md` 的路径与 SHA-256。文件已存在时报错退出，不覆盖。
+2. 按 `docs/iterations/TEMPLATE.md` 生成 `docs/iterations/v<VERSION>.md`，填好标「自动」的部分：版本号与三段号、日期、档位、上一版本、commit、改动文件统计原文、提交记录原文；在「测试与门禁结果」里写入 `artifacts/check/<VERSION>/report.md` 的路径与 SHA-256。文件已存在时（产品已先写好本版范围与验收），以它为底稿，只填其中仍保持模板原样的上述自动占位符，不动其余内容；这些占位符都已填过时才报错退出，不改文件（D-V-21）。
 3. 在 `docs/CHANGELOG.md` 的插入标记下方加一条摘要，格式按该文件头部的说明（版本、日期、档位、一句话、迭代记录链接）。
 4. 人工补写其余部分：做了哪些事、测试与门禁结果、遗留问题、各角色签收。缺「测试与门禁结果」不放行（D-V-04）。
 
