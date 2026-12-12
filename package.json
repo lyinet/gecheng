@@ -9,6 +9,8 @@
     "dev:web": "pnpm --filter @gecheng/desktop dev",
     "build": "pnpm --filter @gecheng/desktop build",
     "typecheck": "pnpm -r --if-present typecheck",
+    "test:unit": "vitest run",
+    "test:e2e": "playwright test",
     "export-types": "cargo run -p sim-protocol --bin export_ts",
     "check": "node scripts/check.mjs",
     "check:full": "node scripts/check.mjs --tier full",
@@ -23,7 +25,12 @@
     "package:verify": "node scripts/package.mjs verify"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.0",
     "@tauri-apps/cli": "^2.5.0",
-    "typescript": "^5.8.3"
+    "@types/node": "^22.20.8",
+    "@types/three": "^0.175.0",
+    "three": "^0.175.0",
+    "typescript": "^5.8.3",
+    "vitest": "^5.1.2"
   }
 }

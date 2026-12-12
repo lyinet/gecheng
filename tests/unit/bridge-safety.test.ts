@@ -1,0 +1,148 @@
+import { describe, expect, it } from "vitest";
+import {
+  MAX_SAFE_INT,
+  assertSafeInteger,
+  validateCommandResultSafeIntegers,
+  validateFullSnapshotSafeIntegers,
+  validateStateFrameSafeIntegers,
+  type CommandResult,
+  type FullSnapshot,
+  type HudSnapshot,
+  type StateFrame,
+} from "@gecheng/shared-protocol";
+
+function makeHud(overrides: Partial<HudSnapshot> = {}): HudSnapshot {
+  return {
+    tick: 0,
+    year: 1,
+    month: 1,
+    day: 1,
+    speed: "paused",
+    treasury_cents: 5_000_000,
+    last_month_net_cents: 0,
+    population: 0,
+    happiness_avg: null,
+    demand_r: 0,
+    demand_c: 0,
+    demand_i: 0,
+    power_supply: 0,
+    power_demand: 0,
+    water_supply: 0,
+    water_demand: 0,
+    alerts_count: 0,
+    milestone_mask: 0,
+    pending_proposals: 0,
+    ai_mode: "local_rule",
+    ...overrides,
+  };
+}
+
+function makeSnapshot(overrides: Partial<FullSnapshot> = {}): FullSnapshot {
+  return {
+    city_id: "city-unit",
+    city_epoch: 1,
+    state_seq: 0,
+    overlay_rev: 0,
+    display_version: "0.0.0.1",
+    map_width: 64,
+    map_height: 64,
+    hud: makeHud(),
+    tiles: [],
+    ...overrides,
+  };
+}
+
+function makeCommandResult(overrides: Partial<CommandResult> = {}): CommandResult {
+  return {
+    ok: true,
+    command_id: 1,
+    city_epoch: 1,
+    state_seq: 1,
+    accepted_tiles: [0],
+    rejected_tiles: [],
+    total_cost_cents: 10_000,
+    error: null,
+    ...overrides,
+  };
+}
+
+describe("Bridge 安全整数边界（D-T-02）", () => {
+  it("接受 ±(2^53−1) 边界值", () => {
+    expect(assertSafeInteger(MAX_SAFE_INT, "v")).toBe(MAX_SAFE_INT);
+    expect(assertSafeInteger(-MAX_SAFE_INT, "v")).toBe(-MAX_SAFE_INT);
+    expect(assertSafeInteger(0, "v")).toBe(0);
+  });
+
+  it("拒绝越界与非整数", () => {
+    expect(() => assertSafeInteger(MAX_SAFE_INT + 1, "v")).toThrow(RangeError);
+    expect(() => assertSafeInteger(-MAX_SAFE_INT - 1, "v")).toThrow(RangeError);
+    expect(() => assertSafeInteger(Number.NaN, "v")).toThrow(RangeError);
+    expect(() => assertSafeInteger(Number.POSITIVE_INFINITY, "v")).toThrow(RangeError);
+    expect(() => assertSafeInteger(1.5, "v")).toThrow(RangeError);
+  });
+
+  it("全量快照中的国库 / 时间戳越界时被拒绝", () => {
+    expect(validateFullSnapshotSafeIntegers(makeSnapshot())).toBeTruthy();
+    expect(() =>
+      validateFullSnapshotSafeIntegers(
+        makeSnapshot({ hud: makeHud({ treasury_cents: MAX_SAFE_INT + 1 }) }),
+      ),
+    ).toThrow(RangeError);
+    expect(() =>
+      validateFullSnapshotSafeIntegers(makeSnapshot({ hud: makeHud({ tick: MAX_SAFE_INT + 1 }) })),
+    ).toThrow(RangeError);
+  });
+
+  it("状态帧中的 state_seq 与脏地块 ID 越界时被拒绝", () => {
+    const frame: StateFrame = {
+      city_epoch: 1,
+      state_seq: 1,
+      hud: makeHud(),
+      dirty_tiles: [],
+      overlay_rev: 0,
+    };
+    expect(validateStateFrameSafeIntegers(frame)).toBeTruthy();
+    expect(() =>
+      validateStateFrameSafeIntegers({ ...frame, state_seq: MAX_SAFE_INT + 1 }),
+    ).toThrow(RangeError);
+    expect(() =>
+      validateStateFrameSafeIntegers({
+        ...frame,
+        dirty_tiles: [
+          {
+            index: 0,
+            terrain: "plain",
+            occupancy: "road",
+            zone: null,
+            def_id: "road_basic",
+            level: 1,
+            building_id: MAX_SAFE_INT + 1,
+            is_anchor: true,
+            road_mask: 0,
+            flags: 0,
+            rotation: 0,
+          },
+        ],
+      }),
+    ).toThrow(RangeError);
+  });
+
+  it("CommandResult 的费用与 InsufficientFunds 明细越界时被拒绝", () => {
+    expect(validateCommandResultSafeIntegers(makeCommandResult())).toBeTruthy();
+    expect(() =>
+      validateCommandResultSafeIntegers(makeCommandResult({ total_cost_cents: MAX_SAFE_INT + 1 })),
+    ).toThrow(RangeError);
+    expect(() =>
+      validateCommandResultSafeIntegers(
+        makeCommandResult({
+          ok: false,
+          error: {
+            type: "InsufficientFunds",
+            needed_cents: MAX_SAFE_INT + 1,
+            available_cents: 0,
+          },
+        }),
+      ),
+    ).toThrow(RangeError);
+  });
+});
