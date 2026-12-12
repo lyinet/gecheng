@@ -167,7 +167,8 @@ mod tests {
     fn unopened_command_returns_unsupported_error_code() {
         let mut service = SimService::new([3u8; 32], "svc-open").unwrap();
         let outcome = service
-            .dispatch(SimCommand::BulldozeRect {
+            .dispatch(SimCommand::PlaceZoneRect {
+                zone: sim_protocol::types::ZoneKind::Residential,
                 start: TileCoord { x: 0, y: 0 },
                 end: TileCoord { x: 0, y: 0 },
             })
@@ -175,7 +176,7 @@ mod tests {
         assert_eq!(
             outcome.result.error,
             Some(CommandErrorCode::UnsupportedInVersion {
-                feature: "bulldoze_rect".to_string()
+                feature: "place_zone_rect".to_string()
             })
         );
         assert!(outcome.frame.is_none());

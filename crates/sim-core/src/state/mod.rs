@@ -277,15 +277,9 @@ impl SimEngine {
         });
 
         match cmd.clone() {
-            SimCommand::PlaceRoadPath { start, end, .. } => {
-                // 0.0.0.1：只收单格（start == end）；拖拽批量留到 0.0.0.2
-                if start != end {
-                    return (
-                        command::unsupported_result(command_id, epoch, seq, "drag_road_path"),
-                        Vec::new(),
-                    );
-                }
-                self.place_road_single(command_id, start)
+            SimCommand::PlaceRoadPath { start, end, bend } => {
+                // 0.0.0.2 起放开拖拽：按 bend 展开直线或 L 型路，一次校验、一次扣款
+                self.place_road_path(command_id, start, end, bend)
             }
             SimCommand::PlacePowerLinePath { .. } => (
                 command::unsupported_result(command_id, epoch, seq, "place_power_line_path"),
@@ -295,10 +289,7 @@ impl SimEngine {
                 command::unsupported_result(command_id, epoch, seq, "place_zone_rect"),
                 Vec::new(),
             ),
-            SimCommand::BulldozeRect { .. } => (
-                command::unsupported_result(command_id, epoch, seq, "bulldoze_rect"),
-                Vec::new(),
-            ),
+            SimCommand::BulldozeRect { start, end } => self.bulldoze_rect(command_id, start, end),
             SimCommand::PlaceBuilding { .. } => (
                 command::unsupported_result(command_id, epoch, seq, "place_building"),
                 Vec::new(),
