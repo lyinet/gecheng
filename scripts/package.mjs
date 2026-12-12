@@ -30,7 +30,14 @@ const dmgName = `格城-v${versionText}-macos-arm64.dmg`;
 const dmgPath = join(OUT_DIR, dmgName);
 
 function findBuiltDmg() {
-  const base = join(ROOT, 'apps/desktop/src-tauri/target');
+  // 本仓库是 Cargo workspace，tauri build 的产物落在「仓库根 target/」下
+  // （<target>/<triple>/release/bundle/dmg/*.dmg），不是 apps/desktop/src-tauri/target。
+  // 同时兼容旧的 src-tauri/target 与自定义 CARGO_TARGET_DIR；找不到时报错会列出搜过的目录。
+  const searchDirs = [];
+  const push = (d) => { if (d && !searchDirs.includes(d)) searchDirs.push(d); };
+  if (process.env.CARGO_TARGET_DIR) push(resolve(ROOT, process.env.CARGO_TARGET_DIR));
+  push(join(ROOT, 'target'));
+  push(join(ROOT, 'apps/desktop/src-tauri/target'));
   const found = [];
   const walk = (dir) => {
     if (!existsSync(dir)) return;
@@ -40,9 +47,9 @@ function findBuiltDmg() {
       else if (name.endsWith('.dmg')) found.push(p);
     }
   };
-  walk(base);
+  for (const d of searchDirs) walk(d);
   found.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs);
-  return found[0] ?? null;
+  return { dmg: found[0] ?? null, searchDirs };
 }
 
 function verify() {
@@ -77,13 +84,19 @@ function build() {
   const vc = sh('node', ['scripts/version.mjs', '--check']);
   process.stdout.write(vc.stdout);
   if (vc.status !== 0) fail('版本一致性校验失败，先修复再打包');
+  // 先确认 apps/desktop 下能解析到根工作区安装的 @tauri-apps/cli（pnpm exec 会向上找到 workspace 根 .bin）。
+  const tv = sh('pnpm', ['exec', 'tauri', '--version'], desktopDir);
+  if (tv.status !== 0) {
+    fail(`apps/desktop 下无法解析 @tauri-apps/cli（pnpm exec tauri 失败）：${(tv.stderr || tv.stdout).trim().slice(0, 200)}；请先在仓库根 pnpm install`);
+  }
+  console.log(`tauri-cli：${tv.stdout.trim()}`);
   console.log('开始构建 macOS arm64 安装包（pnpm tauri build --target aarch64-apple-darwin）…');
   const r = sh('pnpm', ['exec', 'tauri', 'build', '--target', 'aarch64-apple-darwin'], desktopDir);
   process.stdout.write(r.stdout);
   process.stderr.write(r.stderr);
   if (r.status !== 0) fail(`tauri build 失败（exit ${r.status}）`);
-  const built = findBuiltDmg();
-  if (!built) fail('构建结束但在 src-tauri/target 下没找到 .dmg');
+  const { dmg: built, searchDirs } = findBuiltDmg();
+  if (!built) fail(`构建结束但没找到 .dmg，已搜索：${searchDirs.join('、')}`);
   mkdirSync(OUT_DIR, { recursive: true });
   copyFileSync(built, dmgPath);
   console.log(`已收集产物：${dmgPath}`);
