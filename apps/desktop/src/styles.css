@@ -13,34 +13,37 @@ body,
   font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
   background: #dbeafe;
   color: #0f172a;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* ?e2e=1 时彻底关闭全部 CSS 过渡与动画（tech-architecture D-T-44） */
+html[data-e2e="1"] *,
+html[data-e2e="1"] *::before,
+html[data-e2e="1"] *::after {
+  transition: none !important;
+  animation: none !important;
 }
 
 .app-root {
-  position: relative;
+  display: flex;
+  flex-direction: column;
   width: 100%;
   height: 100%;
+  overflow: hidden;
 }
 
-.canvas-host {
-  position: absolute;
-  inset: 0;
-}
-
+/* 顶部资源与状态栏：严格 ≤ 48px，占用独立高度（tech-architecture §8.4） */
 .hud-bar {
-  position: absolute;
-  top: 12px;
-  left: 16px;
-  right: 16px;
+  flex: 0 0 48px;
   height: 48px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   padding: 0 16px;
-  background: rgba(255, 255, 255, 0.92);
-  border: 1px solid rgba(15, 23, 42, 0.12);
-  border-radius: 12px;
-  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.08);
-  backdrop-filter: blur(8px);
+  background: #ffffff;
+  border-bottom: 1px solid #e2e8f0;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.06);
   z-index: 10;
 }
 
@@ -50,10 +53,45 @@ body,
   gap: 20px;
 }
 
+.hud-group-right {
+  gap: 12px;
+}
+
+.hud-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.hud-brand-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  background: linear-gradient(135deg, #2563eb, #10b981);
+}
+
+.hud-brand-name {
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #0f172a;
+}
+
+.hud-divider {
+  width: 1px;
+  height: 22px;
+  background: #e2e8f0;
+}
+
 .hud-item {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
+  line-height: 1.2;
+}
+
+.hud-item-version {
+  align-items: flex-end;
 }
 
 .hud-label {
@@ -64,34 +102,134 @@ body,
 .hud-value {
   font-size: 14px;
   font-weight: 600;
+  color: #0f172a;
   font-variant-numeric: tabular-nums;
 }
 
+.hud-mode-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.hud-mode-badge[data-mode="build"] {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+
+.hud-mode-badge[data-mode="inspect"] {
+  background: #f1f5f9;
+  color: #475569;
+}
+
+.hud-action-button {
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #f8fafc;
+  color: #334155;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.hud-action-button:hover {
+  background: #eff6ff;
+  border-color: #93c5fd;
+  color: #1d4ed8;
+}
+
+/* 主画布区域：顶栏之外占满全部视口（1440×760 下画布占比约 93.7%） */
+.viewport-stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  overflow: hidden;
+}
+
+.canvas-host {
+  position: absolute;
+  inset: 0;
+}
+
+.app-root[data-mode="build"] .canvas-host {
+  cursor: crosshair;
+}
+
+.app-root[data-mode="inspect"] .canvas-host {
+  cursor: grab;
+}
+
+.hover-pill {
+  position: absolute;
+  left: 16px;
+  bottom: 18px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  color: #334155;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+  pointer-events: none;
+  z-index: 10;
+}
+
+.hover-pill[data-status="valid"] {
+  border-color: rgba(22, 163, 74, 0.45);
+  color: #15803d;
+}
+
+.hover-pill[data-status="invalid"] {
+  border-color: rgba(220, 38, 38, 0.45);
+  color: #b91c1c;
+}
+
+/* 底部悬浮建造岛：严格 ≤ 72px，不遮挡主要视口 */
 .build-island {
   position: absolute;
   left: 50%;
-  bottom: 20px;
+  bottom: 16px;
   transform: translateX(-50%);
+  max-height: 64px;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   padding: 8px 14px;
   background: rgba(255, 255, 255, 0.94);
   border: 1px solid rgba(15, 23, 42, 0.12);
   border-radius: 14px;
   box-shadow: 0 6px 20px rgba(15, 23, 42, 0.12);
+  backdrop-filter: blur(8px);
   z-index: 10;
 }
 
 .tool-button {
+  height: 36px;
   border: 1px solid #cbd5e1;
   background: #f8fafc;
   color: #0f172a;
-  padding: 8px 14px;
+  padding: 0 14px;
   border-radius: 10px;
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.tool-button:hover {
+  border-color: #93c5fd;
+  background: #eff6ff;
 }
 
 .tool-button[data-active="true"] {
@@ -100,15 +238,32 @@ body,
   color: #ffffff;
 }
 
+.island-hint {
+  font-size: 12px;
+  color: #64748b;
+  white-space: nowrap;
+}
+
 .status-toast {
   position: absolute;
   left: 50%;
   bottom: 84px;
   transform: translateX(-50%);
-  padding: 6px 14px;
+  padding: 7px 14px;
   border-radius: 999px;
-  background: rgba(15, 23, 42, 0.85);
+  background: rgba(15, 23, 42, 0.88);
   color: #f8fafc;
   font-size: 12px;
+  font-weight: 500;
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.18);
+  pointer-events: none;
   z-index: 10;
+}
+
+.status-toast[data-tone="success"] {
+  background: rgba(21, 128, 61, 0.92);
+}
+
+.status-toast[data-tone="error"] {
+  background: rgba(185, 28, 28, 0.92);
 }
