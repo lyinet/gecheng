@@ -150,7 +150,7 @@ console.log(existed ? `已以 ${outRel} 为底稿回填 ${filledCount} 处自动
 const changelogPath = join(ROOT, 'docs/CHANGELOG.md');
 if (!existsSync(changelogPath)) fail(`找不到 ${changelogPath}，迭代记录已生成但 CHANGELOG 未更新`);
 let changelog = readFileSync(changelogPath, 'utf8');
-const entry = `## ${tag} · ${today} · ${TIER}\n- ${SUMMARY}（[迭代记录](${outRel.replace('docs/', '')}））\n\n`;
+const entry = `## ${tag} · ${today} · ${TIER}\n- ${SUMMARY}（[迭代记录](${outRel.replace('docs/', '')})）\n\n`;
 const marker = '<!-- 新版本插在这一行下面 -->';
 if (changelog.includes(`## ${tag} ·`)) {
   console.log('CHANGELOG 已有本版摘要，不重复插入');
