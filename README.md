@@ -88,17 +88,16 @@ flowchart LR
 
 ## 从源码构建
 
-> ⏳ 工程骨架合入后补全精确命令。当前已冻结的构建与门禁口径如下，骨架合入时会替换为可直接复制的命令：
-
 ```bash
 git clone https://github.com/lyinet/gecheng.git
 cd gecheng
-pnpm install          # 骨架合入后可用
+pnpm install          # 安装全部工作区依赖（含 Rust/Cargo 工作区）
+pnpm dev              # 本地开发：起 Vite + Tauri 桌面窗口
 pnpm check            # 一键本地门禁（按本版档位自动选档，失败即停）
-pnpm tauri build      # 打 macOS arm64 安装包（待骨架合入后确认）
+pnpm package:build    # 打 macOS arm64 安装包（内部执行 tauri build --target aarch64-apple-darwin）
 ```
 
-本机需要与 `rust-toolchain.toml` 一致的 Rust 工具链、`pnpm` 与 Node.js；门禁第一步会校验版本号一致性与工具链版本，不一致直接失败。测试版安装包只做免费 ad-hoc 签名、无公证，打开方式见首包随附的试玩须知。
+本机需要与 `rust-toolchain.toml` 一致的 Rust 工具链（当前 `1.100.1`）、`pnpm` 10 与 Node.js；门禁第一步会校验版本号一致性与工具链版本，不一致直接失败。测试版安装包只做免费 ad-hoc 签名、无公证，打开方式见首包随附的试玩须知。
 
 ## 参与贡献
 

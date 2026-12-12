@@ -14,6 +14,8 @@ src-tauri/target/
 *.app/
 # 本地检查与打包产物（tech-architecture §2.1：不入库）
 /artifacts/
+test-results/
+playwright-report/
 # 本地密钥与环境（绝不入库）
 .env
 .env.*

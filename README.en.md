@@ -88,17 +88,16 @@ Details: [`docs/tech-architecture.md`](docs/tech-architecture.md) · rules: [`do
 
 ## Build from source
 
-> ⏳ Exact commands land once the project skeleton merges. The frozen build/gate contract today:
-
 ```bash
 git clone https://github.com/lyinet/gecheng.git
 cd gecheng
-pnpm install          # available after the skeleton merges
+pnpm install          # install all workspace dependencies
+pnpm dev              # local dev: Vite + Tauri desktop window
 pnpm check            # one-command local gate, tier auto-selected, fail-fast
-pnpm tauri build      # macOS arm64 installer (to confirm after skeleton merge)
+pnpm package:build    # build the macOS arm64 installer (runs tauri build --target aarch64-apple-darwin)
 ```
 
-You need the Rust toolchain pinned in `rust-toolchain.toml`, `pnpm` and Node.js; the gate verifies version consistency and toolchain first and fails fast otherwise. Test installers use free ad-hoc signing without notarization — see the playtest notes bundled with the first build.
+You need the Rust toolchain pinned in `rust-toolchain.toml` (currently `1.100.1`), `pnpm` 10 and Node.js; the gate verifies version consistency and toolchain first and fails fast otherwise. Test installers use free ad-hoc signing without notarization — see the playtest notes bundled with the first build.
 
 ## Contributing
 
