@@ -33,9 +33,11 @@ import {
   type FpsStats,
   type TileCoord,
   type TileSnapshot,
+  type ZoneKind,
 } from "@gecheng/shared-protocol";
 import {
   getRoadSliceUvOffset,
+  resolveTileVisualKind,
   selectRoadSliceIndex,
 } from "./build-math";
 import {
@@ -43,21 +45,28 @@ import {
   type ViewportInteractionMode,
 } from "./camera-controller";
 import {
+  FALLBACK_RES_LV1_VISUAL_SPEC,
+  buildMergedVisualSpecGeometry,
+  createConstructionScaffoldGeometry,
   createGroundGridTexture,
   createRoadAtlasMaterial,
   createRoadAtlasTexture,
   createRoadSliceGeometry,
+  createZoneTileGeometry,
 } from "./geometry-builder";
 import { SCENE_COLORS } from "./palette";
 
 export type { ViewportInteractionMode } from "./camera-controller";
 export { VISUAL_COLOR_PALETTE, SCENE_COLORS, resolvePaletteColor } from "./palette";
 export {
+  FALLBACK_RES_LV1_VISUAL_SPEC,
+  FALLBACK_ROAD_VISUAL_SPEC,
   buildMergedVisualSpecGeometry,
+  createConstructionScaffoldGeometry,
   createRoadAtlasMaterial,
   createRoadAtlasTexture,
   createRoadSliceGeometry,
-  FALLBACK_ROAD_VISUAL_SPEC,
+  createZoneTileGeometry,
 } from "./geometry-builder";
 export {
   BANKRUPT_MESSAGE,
@@ -65,9 +74,12 @@ export {
   CORE_2X2_BUILDING_IDS,
   ROAD_REFUND_RATE_PERCENT,
   ROAD_UNIT_COST_CENTS,
+  ZONE_UNIT_COST_CENTS,
   coordToTileIndex,
   expandRectTiles,
   expandRoadPath,
+  formatGameDate,
+  formatPopulation,
   formatShortfall,
   formatYuan,
   getRoadSliceUvOffset,
@@ -75,12 +87,19 @@ export {
   isInMapBounds,
   needsBulldozeConfirm,
   previewRoadCost,
+  previewZoneCost,
+  resolveSpaceToggleSpeed,
+  resolveTileVisualKind,
   selectRoadSliceIndex,
   type BulldozeConfirmOptions,
   type BulldozeConfirmResult,
   type Core2x2BuildingId,
   type RoadCostPreview,
+  type RunningSimSpeed,
+  type SpaceToggleSpeedResult,
   type TileSnapshotLookup,
+  type TileVisualKind,
+  type TileVisualState,
 } from "./build-math";
 
 /** 悬停地块反馈状态（用于本地红绿预览，零 IPC） */
@@ -133,6 +152,18 @@ const PREVIEW_COLOR_VALID = new Color(SCENE_COLORS.hoverValid);
 const PREVIEW_COLOR_INVALID = new Color(SCENE_COLORS.hoverInvalid);
 const PREVIEW_COLOR_BULLDOZE = new Color(0xf97316);
 
+const ZONE_COLOR_RESIDENTIAL = new Color(SCENE_COLORS.zoneResidential);
+const ZONE_COLOR_COMMERCIAL = new Color(SCENE_COLORS.zoneCommercial);
+const ZONE_COLOR_INDUSTRIAL = new Color(SCENE_COLORS.zoneIndustrial);
+
+interface BuildingInstanceBucket {
+  readonly defId: string;
+  readonly geometry: BufferGeometry;
+  readonly material: MeshLambertMaterial;
+  readonly mesh: InstancedMesh;
+  readonly tileIndices: Set<number>;
+}
+
 /**
  * 64×64 城市地图 Three.js 正交渲染视口（tech-architecture §8、T4）
  * - 16 张道路切片合入单张 4×4 图集 + 单 InstancedMesh（1 格与 100 格 DrawCall 恒定不变）
@@ -164,6 +195,24 @@ export class CityViewport {
   private readonly roadTiles = new Map<number, number>();
   private readonly dummyObject = new Object3D();
   private readonly identityMatrix = new Matrix4();
+
+  // 空区划着色实例化桶（单 InstancedMesh，按区划类别写入实例色）
+  private readonly zoneGeometry: BufferGeometry;
+  private readonly zoneMaterial: MeshLambertMaterial;
+  private readonly zoneInstancedMesh: InstancedMesh;
+  /** tileIndex -> 区划类型 */
+  private readonly zoneTiles = new Map<number, ZoneKind>();
+
+  // 施工中脚手架实例化桶（单 InstancedMesh，1 DrawCall）
+  private readonly constructingGeometry: BufferGeometry;
+  private readonly constructingMaterial: MeshLambertMaterial;
+  private readonly constructingInstancedMesh: InstancedMesh;
+  private readonly constructingTiles = new Set<number>();
+
+  // 成品建筑实例化桶（按 def_id 分桶，每个型号 1 个 InstancedMesh）
+  private readonly buildingBuckets = new Map<string, BuildingInstanceBucket>();
+  /** tileIndex -> 当前所在建筑桶的 def_id */
+  private readonly buildingTileDefMap = new Map<number, string>();
 
   // 悬停高亮框与单格建造虚影
   private readonly hoverFillGeo: PlaneGeometry;
@@ -283,8 +332,44 @@ export class CityViewport {
       TILE_COUNT,
     );
     this.roadInstancedMesh.count = 0;
+    this.roadInstancedMesh.visible = false;
     this.roadInstancedMesh.frustumCulled = false;
     this.scene.add(this.roadInstancedMesh);
+
+    // 空区划着色单 InstancedMesh 桶（零实例时隐藏，避免多余 DrawCall）
+    this.zoneGeometry = createZoneTileGeometry();
+    this.zoneMaterial = new MeshLambertMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.72,
+    });
+    this.zoneInstancedMesh = new InstancedMesh(
+      this.zoneGeometry,
+      this.zoneMaterial,
+      TILE_COUNT,
+    );
+    this.zoneInstancedMesh.count = 0;
+    this.zoneInstancedMesh.visible = false;
+    this.zoneInstancedMesh.frustumCulled = false;
+    this.scene.add(this.zoneInstancedMesh);
+
+    // 统一施工脚手架单 InstancedMesh 桶
+    this.constructingGeometry = createConstructionScaffoldGeometry();
+    this.constructingMaterial = new MeshLambertMaterial({
+      vertexColors: true,
+    });
+    this.constructingInstancedMesh = new InstancedMesh(
+      this.constructingGeometry,
+      this.constructingMaterial,
+      TILE_COUNT,
+    );
+    this.constructingInstancedMesh.count = 0;
+    this.constructingInstancedMesh.visible = false;
+    this.constructingInstancedMesh.frustumCulled = false;
+    this.scene.add(this.constructingInstancedMesh);
+
+    // 按 buildings.json visualSpec 初始化成品建筑实例化桶（保证 res_lv1 始终可用）
+    this.initBuildingBuckets(options.buildings);
 
     // 悬停预览填充面与边框（本地实时红绿反馈）
     this.hoverFillGeo = new PlaneGeometry(0.96, 0.96);
@@ -473,23 +558,102 @@ export class CityViewport {
     this.cameraController.resetView();
   }
 
-  /** 应用全量或增量地块快照并刷新道路 InstancedMesh 缓冲（严格按快照 road_mask 选切片） */
+  /** 应用全量或增量地块快照并刷新道路 / 区划 / 施工脚手架 / 建筑 InstancedMesh 缓冲 */
   public applyTiles(tiles: TileSnapshot[]): void {
-    let changed = false;
-    for (const tile of tiles) {
-      if (tile.occupancy === "road") {
-        const nextMask = selectRoadSliceIndex(tile.road_mask);
-        if (this.roadTiles.get(tile.index) !== nextMask) {
-          this.roadTiles.set(tile.index, nextMask);
-          changed = true;
+    let roadDirty = false;
+    let zoneDirty = false;
+    let constructingDirty = false;
+    const dirtyBuildingDefs = new Set<string>();
+
+    const removeFromRoad = (tileIndex: number): void => {
+      if (this.roadTiles.delete(tileIndex)) {
+        roadDirty = true;
+      }
+    };
+    const removeFromZone = (tileIndex: number): void => {
+      if (this.zoneTiles.delete(tileIndex)) {
+        zoneDirty = true;
+      }
+    };
+    const removeFromConstructing = (tileIndex: number): void => {
+      if (this.constructingTiles.delete(tileIndex)) {
+        constructingDirty = true;
+      }
+    };
+    const removeFromBuilding = (tileIndex: number): void => {
+      const prevDef = this.buildingTileDefMap.get(tileIndex);
+      if (prevDef) {
+        this.buildingTileDefMap.delete(tileIndex);
+        const bucket = this.buildingBuckets.get(prevDef);
+        if (bucket && bucket.tileIndices.delete(tileIndex)) {
+          dirtyBuildingDefs.add(prevDef);
         }
-      } else if (this.roadTiles.delete(tile.index)) {
-        changed = true;
+      }
+    };
+
+    for (const tile of tiles) {
+      const visual = resolveTileVisualKind(tile);
+      const idx = tile.index;
+
+      if (visual.kind === "road") {
+        removeFromZone(idx);
+        removeFromConstructing(idx);
+        removeFromBuilding(idx);
+        const nextMask = selectRoadSliceIndex(tile.road_mask);
+        if (this.roadTiles.get(idx) !== nextMask) {
+          this.roadTiles.set(idx, nextMask);
+          roadDirty = true;
+        }
+      } else if (visual.kind === "constructing") {
+        removeFromRoad(idx);
+        removeFromZone(idx);
+        removeFromBuilding(idx);
+        if (!this.constructingTiles.has(idx)) {
+          this.constructingTiles.add(idx);
+          constructingDirty = true;
+        }
+      } else if (visual.kind === "building" && visual.defId && tile.is_anchor !== false) {
+        removeFromRoad(idx);
+        removeFromZone(idx);
+        removeFromConstructing(idx);
+        const bucketKey = this.buildingBuckets.has(visual.defId) ? visual.defId : "res_lv1";
+        const prevDef = this.buildingTileDefMap.get(idx);
+        if (prevDef !== bucketKey) {
+          removeFromBuilding(idx);
+          const bucket = this.buildingBuckets.get(bucketKey);
+          if (bucket) {
+            bucket.tileIndices.add(idx);
+            this.buildingTileDefMap.set(idx, bucketKey);
+            dirtyBuildingDefs.add(bucketKey);
+          }
+        }
+      } else if (visual.kind === "zone" && visual.zone) {
+        removeFromRoad(idx);
+        removeFromConstructing(idx);
+        removeFromBuilding(idx);
+        if (this.zoneTiles.get(idx) !== visual.zone) {
+          this.zoneTiles.set(idx, visual.zone);
+          zoneDirty = true;
+        }
+      } else {
+        removeFromRoad(idx);
+        removeFromZone(idx);
+        removeFromConstructing(idx);
+        removeFromBuilding(idx);
       }
     }
 
-    if (changed) {
+    if (roadDirty) {
       this.rebuildRoadInstances();
+    }
+    if (zoneDirty) {
+      this.rebuildZoneInstances();
+    }
+    if (constructingDirty) {
+      this.rebuildConstructingInstances();
+    }
+    for (const defId of dirtyBuildingDefs) {
+      this.rebuildBuildingBucket(defId);
     }
   }
 
@@ -537,6 +701,15 @@ export class CityViewport {
         : DEFAULT_STATS_WINDOW_SEC;
     const avgMs = this.frameCount > 0 ? this.totalFrameMs / this.frameCount : 16.67;
     const p95Ms = this.computeP95FrameMs(windowSec);
+    let totalInstances =
+      (this.roadInstancedMesh?.count ?? 0) +
+      (this.zoneInstancedMesh?.count ?? 0) +
+      (this.constructingInstancedMesh?.count ?? 0);
+    if (this.buildingBuckets) {
+      for (const bucket of this.buildingBuckets.values()) {
+        totalInstances += bucket.mesh.count;
+      }
+    }
     return {
       currentFps: this.lastFrameMs > 0 ? Math.round((1000 / this.lastFrameMs) * 10) / 10 : 60,
       avgFps: avgMs > 0 ? Math.round((1000 / avgMs) * 10) / 10 : 60,
@@ -544,7 +717,7 @@ export class CityViewport {
       lastFrameMs: Math.round(this.lastFrameMs * 100) / 100,
       p95FrameMs: Math.round(p95Ms * 100) / 100,
       drawCalls: this.lastDrawCalls,
-      instanceCount: this.roadInstancedMesh.count,
+      instanceCount: totalInstances,
     };
   }
 
@@ -574,6 +747,21 @@ export class CityViewport {
     this.roadGeometry.dispose();
     this.roadMaterial.dispose();
     this.roadInstancedMesh.dispose();
+
+    this.zoneGeometry.dispose();
+    this.zoneMaterial.dispose();
+    this.zoneInstancedMesh.dispose();
+
+    this.constructingGeometry.dispose();
+    this.constructingMaterial.dispose();
+    this.constructingInstancedMesh.dispose();
+
+    for (const bucket of this.buildingBuckets.values()) {
+      bucket.geometry.dispose();
+      bucket.material.dispose();
+      bucket.mesh.dispose();
+    }
+    this.buildingBuckets.clear();
 
     this.hoverFillGeo.dispose();
     this.hoverFillMat.dispose();
@@ -609,6 +797,7 @@ export class CityViewport {
       instanceIndex += 1;
     }
     this.roadInstancedMesh.count = instanceIndex;
+    this.roadInstancedMesh.visible = instanceIndex > 0;
     if (instanceIndex === 0) {
       // 确保空集合时矩阵缓冲仍处于有效状态
       this.roadInstancedMesh.setMatrixAt(0, this.identityMatrix);
@@ -617,6 +806,127 @@ export class CityViewport {
     }
     this.roadInstancedMesh.instanceMatrix.needsUpdate = true;
     this.roadSliceUvAttr.needsUpdate = true;
+  }
+
+  private initBuildingBuckets(buildings?: ReadonlyArray<BuildingGameDataEntry>): void {
+    const entries: Array<{ id: string; spec: NonNullable<BuildingGameDataEntry["visualSpec"]> }> =
+      [];
+
+    if (buildings) {
+      for (const entry of buildings) {
+        if (entry.def_id === "road_basic" || !entry.visualSpec) {
+          continue;
+        }
+        entries.push({ id: entry.def_id, spec: entry.visualSpec });
+      }
+    }
+
+    if (!entries.some((item) => item.id === "res_lv1")) {
+      entries.push({ id: "res_lv1", spec: FALLBACK_RES_LV1_VISUAL_SPEC });
+    }
+
+    for (const { id, spec } of entries) {
+      const merged = buildMergedVisualSpecGeometry(spec, id);
+      const geometry = merged.body ?? merged.accent;
+      if (!geometry) {
+        continue;
+      }
+      if (merged.body && merged.accent) {
+        merged.accent.dispose();
+      }
+      const material = new MeshLambertMaterial({ vertexColors: true });
+      const mesh = new InstancedMesh(geometry, material, TILE_COUNT);
+      mesh.count = 0;
+      mesh.visible = false;
+      mesh.frustumCulled = false;
+      this.scene.add(mesh);
+
+      this.buildingBuckets.set(id, {
+        defId: id,
+        geometry,
+        material,
+        mesh,
+        tileIndices: new Set<number>(),
+      });
+    }
+  }
+
+  private rebuildZoneInstances(): void {
+    let instanceIndex = 0;
+    for (const [tileIndex, zoneKind] of this.zoneTiles.entries()) {
+      const x = tileIndex % MAP_WIDTH;
+      const y = Math.floor(tileIndex / MAP_WIDTH);
+      this.dummyObject.position.set(x + 0.5, 0, y + 0.5);
+      this.dummyObject.rotation.set(0, 0, 0);
+      this.dummyObject.scale.set(1, 1, 1);
+      this.dummyObject.updateMatrix();
+      this.zoneInstancedMesh.setMatrixAt(instanceIndex, this.dummyObject.matrix);
+
+      const zoneColor =
+        zoneKind === "commercial"
+          ? ZONE_COLOR_COMMERCIAL
+          : zoneKind === "industrial"
+            ? ZONE_COLOR_INDUSTRIAL
+            : ZONE_COLOR_RESIDENTIAL;
+      this.zoneInstancedMesh.setColorAt(instanceIndex, zoneColor);
+      instanceIndex += 1;
+    }
+
+    this.zoneInstancedMesh.count = instanceIndex;
+    this.zoneInstancedMesh.visible = instanceIndex > 0;
+    if (instanceIndex === 0) {
+      this.zoneInstancedMesh.setMatrixAt(0, this.identityMatrix);
+      this.zoneInstancedMesh.setColorAt(0, ZONE_COLOR_RESIDENTIAL);
+    }
+    this.zoneInstancedMesh.instanceMatrix.needsUpdate = true;
+    if (this.zoneInstancedMesh.instanceColor) {
+      this.zoneInstancedMesh.instanceColor.needsUpdate = true;
+    }
+  }
+
+  private rebuildConstructingInstances(): void {
+    let instanceIndex = 0;
+    for (const tileIndex of this.constructingTiles) {
+      const x = tileIndex % MAP_WIDTH;
+      const y = Math.floor(tileIndex / MAP_WIDTH);
+      this.dummyObject.position.set(x + 0.5, 0, y + 0.5);
+      this.dummyObject.rotation.set(0, 0, 0);
+      this.dummyObject.scale.set(1, 1, 1);
+      this.dummyObject.updateMatrix();
+      this.constructingInstancedMesh.setMatrixAt(instanceIndex, this.dummyObject.matrix);
+      instanceIndex += 1;
+    }
+
+    this.constructingInstancedMesh.count = instanceIndex;
+    this.constructingInstancedMesh.visible = instanceIndex > 0;
+    if (instanceIndex === 0) {
+      this.constructingInstancedMesh.setMatrixAt(0, this.identityMatrix);
+    }
+    this.constructingInstancedMesh.instanceMatrix.needsUpdate = true;
+  }
+
+  private rebuildBuildingBucket(defId: string): void {
+    const bucket = this.buildingBuckets.get(defId);
+    if (!bucket) return;
+
+    let instanceIndex = 0;
+    for (const tileIndex of bucket.tileIndices) {
+      const x = tileIndex % MAP_WIDTH;
+      const y = Math.floor(tileIndex / MAP_WIDTH);
+      this.dummyObject.position.set(x + 0.5, 0, y + 0.5);
+      this.dummyObject.rotation.set(0, 0, 0);
+      this.dummyObject.scale.set(1, 1, 1);
+      this.dummyObject.updateMatrix();
+      bucket.mesh.setMatrixAt(instanceIndex, this.dummyObject.matrix);
+      instanceIndex += 1;
+    }
+
+    bucket.mesh.count = instanceIndex;
+    bucket.mesh.visible = instanceIndex > 0;
+    if (instanceIndex === 0) {
+      bucket.mesh.setMatrixAt(0, this.identityMatrix);
+    }
+    bucket.mesh.instanceMatrix.needsUpdate = true;
   }
 
   private computeP95FrameMs(windowSec: number): number {

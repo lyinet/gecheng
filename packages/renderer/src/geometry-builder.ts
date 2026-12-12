@@ -43,6 +43,22 @@ export const FALLBACK_ROAD_VISUAL_SPEC: ProceduralVisualSpec = {
   ],
 };
 
+/** 0.0.0.3 内置 1 级住宅回退规格（与 packages/game-data/buildings.json 对齐） */
+export const FALLBACK_RES_LV1_VISUAL_SPEC: ProceduralVisualSpec = {
+  footprint: [1, 1],
+  color: "res_warm",
+  levels: [{ level: 1, floors: 1, window_density: 0.25 }],
+  parts: [
+    {
+      shape: "box",
+      size: [0.78, 0.72, 0.78],
+      offset: [0.0, 0.36, 0.0],
+      material: "body",
+      color: "res_warm",
+    },
+  ],
+};
+
 /** 按单个 VisualPartSpec 生成已应用偏移与顶点色的非索引 BufferGeometry */
 function createPartGeometry(part: VisualPartSpec): BufferGeometry {
   const [sx, sy, sz] = part.size;
@@ -193,6 +209,36 @@ export function buildMergedVisualSpecGeometry(
     bodyGeos.push(createPartGeometry(curbPart), createPartGeometry(centerMarkPart));
   }
 
+  // 为 1 级住宅合入屋顶坡檐与基座细节，保持单 InstancedMesh 1 DrawCall
+  if (defId === "res_lv1") {
+    const plinthPart: VisualPartSpec = {
+      shape: "box",
+      size: [0.86, 0.08, 0.86],
+      offset: [0, 0.04, 0],
+      material: "body",
+      color: "#cbd5e1",
+    };
+    const roofPart: VisualPartSpec = {
+      shape: "box",
+      size: [0.84, 0.14, 0.84],
+      offset: [0, 0.79, 0],
+      material: "body",
+      color: "#c06c52",
+    };
+    const roofCapPart: VisualPartSpec = {
+      shape: "box",
+      size: [0.56, 0.1, 0.56],
+      offset: [0, 0.91, 0],
+      material: "body",
+      color: "#a85740",
+    };
+    bodyGeos.push(
+      createPartGeometry(plinthPart),
+      createPartGeometry(roofPart),
+      createPartGeometry(roofCapPart),
+    );
+  }
+
   return {
     body: mergeGeometries(bodyGeos),
     accent: mergeGeometries(accentGeos),
@@ -245,6 +291,60 @@ export function createGroundGridTexture(mapWidth: number, mapHeight: number): Ca
   texture.magFilter = LinearFilter;
   texture.needsUpdate = true;
   return texture;
+}
+
+/**
+ * 生成单格空区划着色几何体（0.92×0.024×0.92，贴合地面上方 y=0.014，避免与草地冲突）
+ */
+export function createZoneTileGeometry(): BufferGeometry {
+  const geometry = new BoxGeometry(0.92, 0.024, 0.92);
+  geometry.translate(0, 0.014, 0);
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
+/**
+ * 生成统一施工脚手架合并几何体（底座 + 4 根立柱 + 顶部与中层横梁）
+ * 所有部件合并为单份顶点色 BufferGeometry，配合单 InstancedMesh 恒定 1 DrawCall
+ */
+export function createConstructionScaffoldGeometry(): BufferGeometry {
+  const baseHex = `#${SCENE_COLORS.scaffoldBase.toString(16).padStart(6, "0")}`;
+  const postHex = `#${SCENE_COLORS.scaffoldPost.toString(16).padStart(6, "0")}`;
+  const beamHex = `#${SCENE_COLORS.scaffoldBeam.toString(16).padStart(6, "0")}`;
+
+  const parts: VisualPartSpec[] = [
+    // 施工地基垫层
+    {
+      shape: "box",
+      size: [0.86, 0.05, 0.86],
+      offset: [0, 0.025, 0],
+      material: "body",
+      color: baseHex,
+    },
+    // 四角立柱
+    { shape: "box", size: [0.07, 0.64, 0.07], offset: [-0.33, 0.34, -0.33], material: "body", color: postHex },
+    { shape: "box", size: [0.07, 0.64, 0.07], offset: [0.33, 0.34, -0.33], material: "body", color: postHex },
+    { shape: "box", size: [0.07, 0.64, 0.07], offset: [-0.33, 0.34, 0.33], material: "body", color: postHex },
+    { shape: "box", size: [0.07, 0.64, 0.07], offset: [0.33, 0.34, 0.33], material: "body", color: postHex },
+    // 中层横梁
+    { shape: "box", size: [0.72, 0.06, 0.06], offset: [0, 0.34, -0.33], material: "body", color: beamHex },
+    { shape: "box", size: [0.72, 0.06, 0.06], offset: [0, 0.34, 0.33], material: "body", color: beamHex },
+    { shape: "box", size: [0.06, 0.06, 0.72], offset: [-0.33, 0.34, 0], material: "body", color: beamHex },
+    { shape: "box", size: [0.06, 0.06, 0.72], offset: [0.33, 0.34, 0], material: "body", color: beamHex },
+    // 顶层横梁
+    { shape: "box", size: [0.72, 0.06, 0.06], offset: [0, 0.63, -0.33], material: "body", color: beamHex },
+    { shape: "box", size: [0.72, 0.06, 0.06], offset: [0, 0.63, 0.33], material: "body", color: beamHex },
+    { shape: "box", size: [0.06, 0.06, 0.72], offset: [-0.33, 0.63, 0], material: "body", color: beamHex },
+    { shape: "box", size: [0.06, 0.06, 0.72], offset: [0.33, 0.63, 0], material: "body", color: beamHex },
+  ];
+
+  const merged = mergeGeometries(parts.map((part) => createPartGeometry(part)));
+  if (!merged) {
+    const fallback = new BoxGeometry(0.75, 0.5, 0.75);
+    fallback.translate(0, 0.25, 0);
+    return fallback;
+  }
+  return merged;
 }
 
 /**

@@ -1,9 +1,12 @@
 import {
   MAP_HEIGHT,
   MAP_WIDTH,
+  TILE_FLAG_CONSTRUCTING,
   type BendDirection,
+  type SimSpeed,
   type TileCoord,
   type TileSnapshot,
+  type ZoneKind,
 } from "@gecheng/shared-protocol";
 
 /**
@@ -21,6 +24,9 @@ const CORE_2X2_SET: ReadonlySet<string> = new Set(CORE_2X2_BUILDING_IDS);
 
 /** 普通道路单格造价（分，¥100） */
 export const ROAD_UNIT_COST_CENTS = 10_000;
+
+/** 区划单格造价（分，¥50，对应 buildings.json zone_cost_cents） */
+export const ZONE_UNIT_COST_CENTS = 5_000;
 
 /** 推土机拆除返还比例分子（30%，sim-rules §4 补充规则 2） */
 export const ROAD_REFUND_RATE_PERCENT = 30;
@@ -66,6 +72,22 @@ export interface BulldozeConfirmOptions {
   mapWidth?: number;
   /** 地图高度（默认 64） */
   mapHeight?: number;
+}
+
+export type RunningSimSpeed = Exclude<SimSpeed, "paused">;
+
+export type TileVisualKind = "empty" | "road" | "zone" | "constructing" | "building";
+
+export interface TileVisualState {
+  kind: TileVisualKind;
+  zone: ZoneKind | null;
+  defId: string | null;
+  level: number;
+}
+
+export interface SpaceToggleSpeedResult {
+  nextSpeed: SimSpeed;
+  nextLastRunningSpeed: RunningSimSpeed;
 }
 
 export interface BulldozeConfirmResult {
@@ -271,7 +293,7 @@ export function previewRoadCost(
     }
 
     const tile = resolveTile(coord);
-    if (tile && tile.terrain === "plain" && tile.occupancy === "empty") {
+    if (tile && tile.terrain === "plain" && tile.occupancy === "empty" && tile.zone === null) {
       buildableTiles.push(coord);
     } else {
       skippedTiles.push(coord);
@@ -293,6 +315,65 @@ export function previewRoadCost(
     costCents,
     affordable,
     shortfallCents,
+  };
+}
+
+/**
+ * 基于本地快照预估区划框选造价：仅计入边界内的空平地，道路/已有区划/建筑/非平地与越界格跳过不计费
+ */
+export function previewZoneCost(
+  coords: ReadonlyArray<TileCoord>,
+  tiles: TileSnapshotLookup,
+  treasuryCents: number,
+  unitCostCents: number = ZONE_UNIT_COST_CENTS,
+  mapWidth: number = MAP_WIDTH,
+  mapHeight: number = MAP_HEIGHT,
+): RoadCostPreview {
+  return previewRoadCost(coords, tiles, treasuryCents, unitCostCents, mapWidth, mapHeight);
+}
+
+/**
+ * 严格依据快照字段解析单个地块的展示形态（绝不自行推演成长或占地规则）
+ * 判定顺序：施工中标记 > 成品建筑 > 道路 > 空区划 > 空地
+ */
+export function resolveTileVisualKind(tile: TileSnapshot): TileVisualState {
+  if ((tile.flags & TILE_FLAG_CONSTRUCTING) !== 0) {
+    return {
+      kind: "constructing",
+      zone: tile.zone,
+      defId: tile.def_id,
+      level: tile.level,
+    };
+  }
+  if (tile.occupancy === "building" && tile.def_id) {
+    return {
+      kind: "building",
+      zone: tile.zone,
+      defId: tile.def_id,
+      level: tile.level,
+    };
+  }
+  if (tile.occupancy === "road") {
+    return {
+      kind: "road",
+      zone: tile.zone,
+      defId: tile.def_id,
+      level: tile.level,
+    };
+  }
+  if (tile.occupancy === "zone" || tile.zone !== null) {
+    return {
+      kind: "zone",
+      zone: tile.zone ?? "residential",
+      defId: tile.def_id,
+      level: tile.level,
+    };
+  }
+  return {
+    kind: "empty",
+    zone: null,
+    defId: null,
+    level: 0,
   };
 }
 
@@ -328,7 +409,7 @@ export function needsBulldozeConfirm(
       hasCore2x2 = true;
     }
 
-    if (tile.occupancy !== "empty") {
+    if (tile.occupancy !== "empty" || tile.zone !== null) {
       removableTiles.push(coord);
       if (tile.occupancy === "road") {
         refundCents += roadRefundPerTile;
@@ -365,4 +446,46 @@ export function formatShortfall(neededCents: number, availableCents: number): st
   const shortfallCents = Math.max(0, neededCents - availableCents);
   const shortfallYuan = Math.floor(shortfallCents / 100);
   return `资金不足（还差 ¥${shortfallYuan.toLocaleString("en-US")}）`;
+}
+
+/**
+ * 直接消费内核帧的 year / month / day 格式化顶栏游戏日期，绝不从 tick 自行推算
+ */
+export function formatGameDate(year: number, month: number, day: number): string {
+  const safeYear = Number.isFinite(year) ? Math.max(1, Math.trunc(year)) : 1;
+  const safeMonth = Number.isFinite(month) ? Math.max(1, Math.trunc(month)) : 1;
+  const safeDay = Number.isFinite(day) ? Math.max(1, Math.trunc(day)) : 1;
+  return `第 ${safeYear} 年 ${safeMonth} 月 ${safeDay} 日`;
+}
+
+/**
+ * 直接消费内核帧的 population 格式化顶栏人口显示
+ */
+export function formatPopulation(population: number): string {
+  const safePop = Number.isFinite(population) ? Math.max(0, Math.trunc(population)) : 0;
+  return safePop.toLocaleString("en-US");
+}
+
+/**
+ * 计算按 Space 键时的暂停/恢复目标倍速，记住上一次非暂停倍速（默认 x1）
+ */
+export function resolveSpaceToggleSpeed(
+  currentSpeed: SimSpeed,
+  lastRunningSpeed: RunningSimSpeed = "x1",
+): SpaceToggleSpeedResult {
+  const fallbackRunning: RunningSimSpeed =
+    lastRunningSpeed === "x1" || lastRunningSpeed === "x2" || lastRunningSpeed === "x4"
+      ? lastRunningSpeed
+      : "x1";
+
+  if (currentSpeed === "paused") {
+    return {
+      nextSpeed: fallbackRunning,
+      nextLastRunningSpeed: fallbackRunning,
+    };
+  }
+  return {
+    nextSpeed: "paused",
+    nextLastRunningSpeed: currentSpeed,
+  };
 }

@@ -50,11 +50,12 @@ html[data-e2e="1"] *::after {
 .hud-group {
   display: flex;
   align-items: center;
-  gap: 20px;
+  gap: 16px;
+  min-width: 0;
 }
 
 .hud-group-right {
-  gap: 12px;
+  gap: 10px;
 }
 
 .hud-brand {
@@ -126,9 +127,49 @@ html[data-e2e="1"] *::after {
   color: #c2410c;
 }
 
+.hud-mode-badge[data-tool="zone_residential"] {
+  background: #dcfce7;
+  color: #15803d;
+}
+
 .hud-mode-badge[data-mode="inspect"] {
   background: #f1f5f9;
   color: #475569;
+}
+
+.speed-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  height: 30px;
+  border-radius: 9px;
+  background: #f1f5f9;
+  border: 1px solid #cbd5e1;
+}
+
+.speed-button {
+  height: 24px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: #475569;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.speed-button:hover {
+  background: #e2e8f0;
+  color: #0f172a;
+}
+
+.speed-button[data-active="true"] {
+  background: #0f172a;
+  color: #ffffff;
 }
 
 .hud-action-button {
@@ -240,6 +281,17 @@ html[data-e2e="1"] *::after {
 .tool-button[data-active="true"] {
   background: #1d4ed8;
   border-color: #1d4ed8;
+  color: #ffffff;
+}
+
+.tool-button-zone:hover {
+  border-color: #86efac;
+  background: #f0fdf4;
+}
+
+.tool-button-zone[data-active="true"] {
+  background: #16a34a;
+  border-color: #16a34a;
   color: #ffffff;
 }
 
