@@ -103,7 +103,7 @@ fn paused_time_is_not_replayed_after_resume() {
 
     service.set_speed(SimSpeed::X1).expect("恢复");
     assert_eq!(service.poll_ticks_due(), 0, "恢复不补算暂停期间的时间");
-    handle.advance_ms(100);
+    handle.advance_ms(1_000);
     assert_eq!(service.poll_ticks_due(), 10);
 }
 
