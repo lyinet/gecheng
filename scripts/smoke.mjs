@@ -61,11 +61,11 @@ if (!existsSync(dmgPath)) {
 // --- 自动项（本机真跑时）：挂载 .dmg 验签名与版本 ---
 let mountPoint = null;
 if (!DRY && existsSync(dmgPath) && process.platform === 'darwin') {
-  const m = sh('hdiutil', ['attach', '-nobrowse', '-readonly', '-mountpoint',
-    join(ROOT, 'artifacts', 'check', versionText, 'mnt'), dmgPath]);
+  const mntDir = join(ROOT, 'artifacts', 'check', versionText, 'mnt');
+  mkdirSync(mntDir, { recursive: true }); // 先建挂载点目录：hdiutil attach 的 -mountpoint 要求目录已存在，否则 attach 失败会误走「待人工」
+  const m = sh('hdiutil', ['attach', '-nobrowse', '-readonly', '-mountpoint', mntDir, dmgPath]);
   if (m.status === 0) {
-    mountPoint = join(ROOT, 'artifacts', 'check', versionText, 'mnt');
-    mkdirSync(mountPoint, { recursive: true });
+    mountPoint = mntDir;
     const app = readdirSync(mountPoint).find((n) => n.endsWith('.app'));
     if (app) {
       const appPath = join(mountPoint, app);
