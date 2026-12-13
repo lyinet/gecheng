@@ -16,6 +16,7 @@ src-tauri/target/
 /artifacts/
 test-results/
 playwright-report/
+.pnpm-store/
 # 本地密钥与环境（绝不入库）
 .env
 .env.*
