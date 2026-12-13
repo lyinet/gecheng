@@ -22,6 +22,10 @@ use service::{SimService, DEFAULT_CITY_SEED};
 /// 构建期由 build.rs 从根 VERSION 注入的四段展示版本号（不入内核状态与哈希）。
 pub const DISPLAY_VERSION: &str = env!("SIMCITY_DISPLAY_VERSION");
 
+/// `.manage()` 托管的实际类型。命令的 `State<'_, T>` 必须与它完全一致，
+/// 否则 Tauri 运行时找不到状态，所有 IPC 都会失败（v0.0.0.4 点击无反应的根因）。
+pub type SharedSim = std::sync::Arc<ManagedSim>;
+
 /// Tauri 托管的模拟状态与订阅通道表。
 pub struct ManagedSim {
     service: Mutex<SimService>,
@@ -74,7 +78,7 @@ fn lock_err(what: &str) -> IpcError {
 
 /// 获取全量快照（启动初始化与 `state_seq` 失步兜底）。
 #[tauri::command]
-fn sim_get_full_snapshot(state: State<'_, ManagedSim>) -> Result<FullSnapshot, IpcError> {
+fn sim_get_full_snapshot(state: State<'_, SharedSim>) -> Result<FullSnapshot, IpcError> {
     let service = state.service.lock().map_err(|_| lock_err("模拟核心状态"))?;
     service.full_snapshot(DISPLAY_VERSION)
 }
@@ -84,7 +88,7 @@ fn sim_get_full_snapshot(state: State<'_, ManagedSim>) -> Result<FullSnapshot, I
 #[tauri::command]
 fn sim_dispatch(
     command: SimCommand,
-    state: State<'_, ManagedSim>,
+    state: State<'_, SharedSim>,
 ) -> Result<CommandResult, IpcError> {
     let (result, maybe_frame) = {
         let mut service = state.service.lock().map_err(|_| lock_err("模拟核心状态"))?;
@@ -101,7 +105,7 @@ fn sim_dispatch(
 /// 切换倍速（0.0.0.1 保留入口并推帧，暂不推进游戏日期），同时向订阅者广播。
 /// 前端传 `{ speed: SimSpeed }`（`docs/ipc-v0.0.0.1.md` §2.1）。
 #[tauri::command]
-fn sim_set_speed(speed: SimSpeed, state: State<'_, ManagedSim>) -> Result<StateFrame, IpcError> {
+fn sim_set_speed(speed: SimSpeed, state: State<'_, SharedSim>) -> Result<StateFrame, IpcError> {
     let frame = {
         let mut service = state.service.lock().map_err(|_| lock_err("模拟核心状态"))?;
         service.set_speed(speed)?
@@ -114,7 +118,7 @@ fn sim_set_speed(speed: SimSpeed, state: State<'_, ManagedSim>) -> Result<StateF
 #[tauri::command]
 fn sim_subscribe_state(
     on_frame: Channel<StateFrame>,
-    state: State<'_, ManagedSim>,
+    state: State<'_, SharedSim>,
 ) -> Result<u64, IpcError> {
     let sub_id = state.next_sub_id.fetch_add(1, Ordering::Relaxed);
     let mut subs = state
@@ -130,7 +134,7 @@ fn sim_subscribe_state(
 #[tauri::command]
 fn sim_unsubscribe_state(
     subscription_id: u64,
-    state: State<'_, ManagedSim>,
+    state: State<'_, SharedSim>,
 ) -> Result<(), IpcError> {
     service::validate_subscription_id(subscription_id)?;
     let mut subs = state
@@ -150,7 +154,7 @@ fn install_panic_hook() {
 
 /// 壳层节拍循环：每 50 ms 轮询一次，`TickScheduler` 决定到期 Tick 数（暂停时恒为 0），
 /// 到期就交引擎推进（日结、成长）并广播状态帧。倍速与节拍不写回放流（tech §5.3）。
-fn spawn_tick_loop(managed: std::sync::Arc<ManagedSim>) {
+fn spawn_tick_loop(managed: SharedSim) {
     std::thread::spawn(move || loop {
         if let Some(frame) = managed.pump() {
             managed.broadcast_frame(&frame);
@@ -159,14 +163,14 @@ fn spawn_tick_loop(managed: std::sync::Arc<ManagedSim>) {
     });
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
-pub fn run() {
-    install_panic_hook();
-
-    let managed_sim = std::sync::Arc::new(ManagedSim::new().expect("初始化格城模拟内核失败"));
+/// 在任意 Runtime 的 Builder 上挂好托管状态、节拍循环与 IPC 命令。
+/// 正式启动与壳层 IPC 用例共用这一处，保证测的就是打包进去的注册方式。
+pub fn build_app<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
+    let managed_sim: SharedSim =
+        std::sync::Arc::new(ManagedSim::new().expect("初始化格城模拟内核失败"));
     let loop_sim = std::sync::Arc::clone(&managed_sim);
 
-    tauri::Builder::default()
+    builder
         .manage(managed_sim)
         .setup(move |_app| {
             spawn_tick_loop(loop_sim);
@@ -179,6 +183,13 @@ pub fn run() {
             sim_subscribe_state,
             sim_unsubscribe_state,
         ])
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    install_panic_hook();
+
+    build_app(tauri::Builder::default())
         .run(tauri::generate_context!())
         .expect("启动格城桌面应用失败");
 }

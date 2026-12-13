@@ -22,3 +22,7 @@ sim-protocol = { path = "../../../crates/sim-protocol" }
 serde.workspace = true
 serde_json.workspace = true
 tauri = { version = "2", features = [] }
+
+[dev-dependencies]
+# 壳层 IPC 用例：用 Tauri MockRuntime 走真实命令注册与托管状态查找
+tauri = { version = "2", features = ["test"] }
