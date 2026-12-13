@@ -1,0 +1,157 @@
+import {
+  type CommandResult,
+  type FullSnapshot,
+  type IpcStats,
+  type SimBridge,
+  type SimCommand,
+  type SimSpeed,
+  type StateFrame,
+  type Unsubscribe,
+  validateCommandResultSafeIntegers,
+  validateFullSnapshotSafeIntegers,
+  validateStateFrameSafeIntegers,
+} from "@gecheng/shared-protocol";
+
+/** 帧轮询间隔（毫秒）：桌面端走 Tauri Channel 直推，浏览器模式靠轮询补齐，100 ms 足够验收手感 */
+const FRAME_POLL_INTERVAL_MS = 100;
+
+/** 服务端 sim_dispatch 的响应外壳：Tauri 端只回结果并广播帧，HTTP 端把同一帧顺带带回 */
+interface DispatchResponse {
+  result: CommandResult;
+  frame: StateFrame | null;
+}
+
+interface FramesResponse {
+  frames: StateFrame[];
+  latest_state_seq: number;
+}
+
+/**
+ * 浏览器模式真实桥接：经 Vite 代理调用本机 sim_http 服务的同一个 Rust 内核
+ * （SimService，与 Tauri 桌面端共用同一条执行路径），不经 Mock、不经 Tauri IPC。
+ * 仅当 URL 带 `?backend=http` 且非 Tauri 运行时由 create-bridge 选中。
+ */
+export class HttpSimBridge implements SimBridge {
+  private readonly stats: IpcStats = {
+    mode: "http",
+    invokeCount: 0,
+    dispatchCount: 0,
+    fullSnapshotCount: 0,
+    stateFrameCount: 0,
+    resyncCount: 0,
+    lastStateSeq: 0,
+    lastCityEpoch: 0,
+  };
+
+  public getStats(): IpcStats {
+    return { ...this.stats };
+  }
+
+  public recordResync(): void {
+    this.stats.resyncCount += 1;
+  }
+
+  public async getFullSnapshot(): Promise<FullSnapshot> {
+    this.stats.invokeCount += 1;
+    this.stats.fullSnapshotCount += 1;
+    const snapshot = await this.post<FullSnapshot>("/api/sim_get_full_snapshot", {});
+    validateFullSnapshotSafeIntegers(snapshot);
+    this.stats.lastCityEpoch = snapshot.city_epoch;
+    this.stats.lastStateSeq = snapshot.state_seq;
+    return snapshot;
+  }
+
+  public async dispatch(command: SimCommand): Promise<CommandResult> {
+    this.stats.invokeCount += 1;
+    this.stats.dispatchCount += 1;
+    const response = await this.post<DispatchResponse>("/api/sim_dispatch", { command });
+    const result = validateCommandResultSafeIntegers(response.result);
+    // 服务端已把帧放入帧缓冲，subscribeState 的轮询会按 seq 顺序送达（同一条路径，不重复直推）
+    return result;
+  }
+
+  public async setSpeed(speed: SimSpeed): Promise<StateFrame> {
+    this.stats.invokeCount += 1;
+    const frame = validateStateFrameSafeIntegers(
+      await this.post<StateFrame>("/api/sim_set_speed", { speed }),
+    );
+    this.stats.lastCityEpoch = frame.city_epoch;
+    this.stats.lastStateSeq = frame.state_seq;
+    return frame;
+  }
+
+  public async subscribeState(onFrame: (frame: StateFrame) => void): Promise<Unsubscribe> {
+    this.stats.invokeCount += 1;
+    let active = true;
+    let lastSeq = 0;
+    let polling = false;
+
+    const poll = async (): Promise<void> => {
+      if (!active || polling) return;
+      polling = true;
+      try {
+        const response = await this.get<FramesResponse>(
+          `/api/sim_frames?after_seq=${lastSeq}`,
+        );
+        for (const rawFrame of response.frames) {
+          if (!active) break;
+          const frame = validateStateFrameSafeIntegers(rawFrame);
+          if (frame.state_seq <= lastSeq) continue;
+          lastSeq = frame.state_seq;
+          this.stats.stateFrameCount += 1;
+          this.stats.lastCityEpoch = frame.city_epoch;
+          this.stats.lastStateSeq = frame.state_seq;
+          onFrame(frame);
+        }
+      } catch {
+        // 服务暂不可用时静默重试下一轮；页面操作会经 getFullSnapshot 报错暴露真问题
+      } finally {
+        polling = false;
+      }
+    };
+
+    void poll();
+    const timer = window.setInterval(() => {
+      void poll();
+    }, FRAME_POLL_INTERVAL_MS);
+
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }
+
+  private async get<T>(path: string): Promise<T> {
+    let response: Response;
+    try {
+      response = await fetch(path, { headers: { Accept: "application/json" } });
+    } catch {
+      throw new Error("连不上真内核服务（sim_http）：请确认已用 pnpm dev:browser 启动浏览器模式");
+    }
+    return this.readJson<T>(response);
+  }
+
+  private async post<T>(path: string, body: unknown): Promise<T> {
+    let response: Response;
+    try {
+      response = await fetch(path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify(body),
+      });
+    } catch {
+      throw new Error("连不上真内核服务（sim_http）：请确认已用 pnpm dev:browser 启动浏览器模式");
+    }
+    return this.readJson<T>(response);
+  }
+
+  private async readJson<T>(response: Response): Promise<T> {
+    const payload = (await response.json()) as T & { message?: string };
+    if (!response.ok) {
+      const detail =
+        typeof payload?.message === "string" ? payload.message : `HTTP ${response.status}`;
+      throw new Error(`真内核服务返回错误：${detail}`);
+    }
+    return payload;
+  }
+}

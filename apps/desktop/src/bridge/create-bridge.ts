@@ -10,6 +10,7 @@ import {
   validateFullSnapshotSafeIntegers,
   validateStateFrameSafeIntegers,
 } from "@gecheng/shared-protocol";
+import { HttpSimBridge } from "./http-bridge";
 import { TauriSimBridge } from "./tauri-bridge";
 
 export interface BridgeBundle {
@@ -40,11 +41,22 @@ function parseMockOptionsFromUrl(): MockSimBridgeOptions {
 }
 
 /**
- * 按运行环境选择真实 TauriSimBridge 或 MockSimBridge（?e2e=1 或非 Tauri 浏览器预览默认切 Mock）
+ * 按运行环境选择桥接：Tauri 运行时走真实 TauriSimBridge；
+ * 浏览器带 `?backend=http` 走 HttpSimBridge 调本机真内核服务（sim_http）；
+ * 其余（`?e2e=1` 或普通浏览器预览）走 MockSimBridge。`?e2e=1` 优先，保证既有浏览器用例不变。
  */
 export function createSimBridge(): BridgeBundle {
   const params = new URLSearchParams(window.location.search);
   const forceE2e = params.get("e2e") === "1";
+
+  if (!forceE2e && params.get("backend") === "http" && !isTauriRuntime()) {
+    const httpBridge = new HttpSimBridge();
+    return {
+      bridge: httpBridge,
+      getIpcStats: () => httpBridge.getStats(),
+      recordResync: () => httpBridge.recordResync(),
+    };
+  }
 
   if (!forceE2e && isTauriRuntime()) {
     const tauriBridge = new TauriSimBridge();
