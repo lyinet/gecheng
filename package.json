@@ -1,6 +1,6 @@
 {
   "name": "gecheng",
-  "version": "0.0.4",
+  "version": "0.0.1000",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@10.10.0",

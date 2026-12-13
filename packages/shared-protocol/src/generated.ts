@@ -7,7 +7,7 @@ export const TILE_COUNT = 4096 as const;
 export const MAX_SAFE_INT = 9007199254740991 as const;
 export const MIN_SAFE_INT = -9007199254740991 as const;
 export const SAVE_SCHEMA_VERSION = 1 as const;
-export const ENGINE_RULES_VERSION = 1 as const;
+export const ENGINE_RULES_VERSION = 2 as const;
 
 export const ROAD_MASK_N = 1 as const;
 export const ROAD_MASK_E = 2 as const;
@@ -62,11 +62,19 @@ month: number,
  */
 residential_tax_cents: number, 
 /**
+ * 商业税（单位：分；v0.0.1.0 新增）
+ */
+commercial_tax_cents: number, 
+/**
+ * 工业税（单位：分；v0.0.1.0 新增）
+ */
+industrial_tax_cents: number, 
+/**
  * 道路维护（单位：分）
  */
 road_upkeep_cents: number, 
 /**
- * 净收支 = 住宅税 − 道路维护（单位：分，可为负）
+ * 净收支 = 住宅税 + 商业税 + 工业税 − 道路维护（单位：分，可为负；v0.0.1.0 起含商业、工业税）
  */
 net_cents: number, };
 
@@ -83,6 +91,10 @@ last_month_net_cents: number,
  * 最近 12 个月的月度收支记录，内核维护为时间升序（最早在前）；前端展示倒序
  */
 monthly_records: Array<MonthRecord>, population: number, 
+/**
+ * 失业率万分比（0..=10000，sim-rules §6.2；劳动力为 0 时为 0；v0.0.1.0 新增，由当前人口与岗位实时导出）
+ */
+unemployment_bp: number, 
 /**
  * 综合满意度（0..=100；人口为 0 时为 None，前端显示“暂无居民”）
  */

@@ -38,6 +38,10 @@ pub struct SimState {
     pub last_month_net_cents: i64,
     /// 住宅税累加器分子（v0.0.0.4；每 Tick 累加，月结除 3,000,000，余数留存）
     pub acc_tax_r: i64,
+    /// 商业税累加器分子（v0.0.1.0 新增，D-T-48；每 Tick 按运转商业岗位累加，月结除 3,000,000，余数留存；逻辑由后端实现）
+    pub acc_tax_c: i64,
+    /// 工业税累加器分子（v0.0.1.0 新增，D-T-48；每 Tick 按运转工业原始岗位累加，月结除 3,000,000，余数留存；逻辑由后端实现）
+    pub acc_tax_i: i64,
     /// 维护费累加器（v0.0.0.4；每 Tick 累加，月结除 30,000，余数留存）
     pub acc_upkeep: i64,
     /// 最近 12 个月月度收支记录（时间升序；v0.0.0.4，月结逻辑由后端实现）
@@ -113,6 +117,8 @@ impl SimEngine {
             treasury_cents: INITIAL_TREASURY_CENTS,
             last_month_net_cents: 0,
             acc_tax_r: 0,
+            acc_tax_c: 0,
+            acc_tax_i: 0,
             acc_upkeep: 0,
             monthly_records: Vec::new(),
             tax_r: DEFAULT_TAX_RATE,
@@ -303,6 +309,9 @@ impl SimEngine {
             year: date.year,
             month: date.month,
             residential_tax_cents: tax_r,
+            // 商业、工业税脚手架填 0（v0.0.1.0，D-T-48）：后端实现三类计税与月结后填实，net 语义同步扩展
+            commercial_tax_cents: 0,
+            industrial_tax_cents: 0,
             road_upkeep_cents: upkeep,
             net_cents: net,
         });
@@ -376,6 +385,8 @@ impl SimEngine {
             last_month_net_cents: self.state.last_month_net_cents,
             monthly_records: self.state.monthly_records.clone(),
             population: u32::try_from(self.state.population.max(0)).unwrap_or(0),
+            // 失业率脚手架填 0（v0.0.1.0，D-T-48）：后端按 sim-rules §6.2 由当前人口与岗位实时导出
+            unemployment_bp: 0,
             happiness_avg: None,
             demand_r: if self.e1_enabled() {
                 crate::growth::E1_DEMAND_R as i8

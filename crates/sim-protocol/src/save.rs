@@ -6,7 +6,9 @@ pub const SAVE_MAGIC: [u8; 8] = *b"GECHENG\0";
 /// 当前存档结构版本（V6，首版为 1，与展示版本号相互独立）
 pub const SAVE_SCHEMA_VERSION: u32 = 1;
 /// 当前模拟内核规则版本（tech-architecture §6.3，§9.1）
-pub const ENGINE_RULES_VERSION: u32 = 1;
+/// v0.0.1.0 由 1 升至 2（D-T-48）：本版关 E1 并引入 RCI 需求、岗位与商业/工业税，模拟规则实质变化；
+/// 此后每次修改模拟规则即加 1。本版无磁盘存档（0.0.6.0 才上线），无拒读旧档影响。
+pub const ENGINE_RULES_VERSION: u32 = 2;
 /// 未压缩 payload 体积上限：32 MiB（tech-architecture §9.5）
 pub const MAX_SAVE_PAYLOAD_BYTES: usize = 32 * 1024 * 1024;
 

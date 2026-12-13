@@ -115,6 +115,8 @@ export function validateFullSnapshotSafeIntegers(snapshot: FullSnapshot): FullSn
   // 月度记录逐条校验（旧测试助手对象可能缺字段，防御式按空数组处理）
   for (const record of snapshot.hud.monthly_records ?? []) {
     assertSafeInteger(record.residential_tax_cents, "MonthRecord.residential_tax_cents");
+    assertSafeInteger(record.commercial_tax_cents, "MonthRecord.commercial_tax_cents");
+    assertSafeInteger(record.industrial_tax_cents, "MonthRecord.industrial_tax_cents");
     assertSafeInteger(record.road_upkeep_cents, "MonthRecord.road_upkeep_cents");
     assertSafeInteger(record.net_cents, "MonthRecord.net_cents");
   }
@@ -137,6 +139,8 @@ export function validateStateFrameSafeIntegers(frame: StateFrame): StateFrame {
   // 月度记录逐条校验（旧测试助手对象可能缺字段，防御式按空数组处理）
   for (const record of frame.hud.monthly_records ?? []) {
     assertSafeInteger(record.residential_tax_cents, "MonthRecord.residential_tax_cents");
+    assertSafeInteger(record.commercial_tax_cents, "MonthRecord.commercial_tax_cents");
+    assertSafeInteger(record.industrial_tax_cents, "MonthRecord.industrial_tax_cents");
     assertSafeInteger(record.road_upkeep_cents, "MonthRecord.road_upkeep_cents");
     assertSafeInteger(record.net_cents, "MonthRecord.net_cents");
   }
