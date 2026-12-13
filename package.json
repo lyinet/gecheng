@@ -7,6 +7,8 @@
   "scripts": {
     "dev": "pnpm --filter @gecheng/desktop tauri dev",
     "dev:web": "pnpm --filter @gecheng/desktop dev",
+    "dev:browser": "bash scripts/browser-mode.sh",
+    "sim:http": "cargo run -p gecheng-desktop --bin sim_http",
     "build": "pnpm --filter @gecheng/desktop build",
     "typecheck": "pnpm -r --if-present typecheck",
     "test:unit": "vitest run",

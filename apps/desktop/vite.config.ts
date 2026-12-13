@@ -35,6 +35,10 @@ export default defineConfig({
     port: 1420,
     strictPort: true,
     host: "127.0.0.1",
+    // 浏览器模式真内核：/api/* 转发本机 sim_http（只绑回环；pnpm dev:browser 同时拉起两者）
+    proxy: {
+      "/api": `http://127.0.0.1:${process.env.SIMCITY_HTTP_PORT ?? "8787"}`,
+    },
   },
   build: {
     sourcemap: false,

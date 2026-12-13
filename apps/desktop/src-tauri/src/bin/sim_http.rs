@@ -1,0 +1,435 @@
+#![forbid(unsafe_code)]
+
+//! 浏览器模式服务：把桌面端同款 `SimService`（真内核 + 节拍器 + 安全整数校验）
+//! 包成只绑回环的 HTTP 接口，供浏览器里的前端直接调用，不经 Tauri、不经 Mock。
+//!
+//! 只用标准库手写最小 HTTP/1.1（请求体上限 1 MiB、连接即关），不新增第三方依赖、
+//! 不改 Cargo.lock。接口与 Tauri 命令一一对应，帧靠轮询 `sim_frames` 增量拉取；
+//! 存读档直接复用内核 payload 编解码落盘到本地文件（见 docs/browser-acceptance.md）。
+//!
+//! 启动：`cargo run -p gecheng-desktop --bin sim_http`（或 `pnpm dev:browser` 一键起）
+//! 端口：环境变量 `SIMCITY_HTTP_PORT`，缺省 8787；存档路径 `SIMCITY_SAVE_PATH`，
+//! 缺省 `target/gecheng-browser-save.json`（仓库根运行）。安全边界：只绑 127.0.0.1，
+//! 不要改成 0.0.0.0 对外暴露——接口无鉴权，仅供本机验收。
+
+use std::collections::VecDeque;
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use gecheng_desktop_lib::service::{SimService, DEFAULT_CITY_SEED};
+use gecheng_desktop_lib::DISPLAY_VERSION;
+use serde_json::{json, Map, Value};
+use sim_protocol::types::{SimCommand, SimSpeed};
+
+/// 帧环形缓冲上限（每帧只有脏地块与 HUD，2048 帧足够覆盖轮询间隙；溢出时前端跳号自愈）
+const MAX_BUFFERED_FRAMES: usize = 2048;
+/// 请求体上限（分发指令为小 JSON；超限直接 413）
+const MAX_BODY_BYTES: usize = 1024 * 1024;
+
+struct ServerState {
+    service: Mutex<SimService>,
+    frames: Mutex<VecDeque<sim_protocol::types::StateFrame>>,
+}
+
+impl ServerState {
+    fn broadcast(&self, frame: sim_protocol::types::StateFrame) {
+        if let Ok(mut buf) = self.frames.lock() {
+            buf.push_back(frame);
+            while buf.len() > MAX_BUFFERED_FRAMES {
+                buf.pop_front();
+            }
+        }
+    }
+
+    fn frames_after(&self, after_seq: u64) -> Vec<sim_protocol::types::StateFrame> {
+        match self.frames.lock() {
+            Ok(buf) => buf
+                .iter()
+                .filter(|f| f.state_seq > after_seq)
+                .cloned()
+                .collect(),
+            Err(_) => Vec::new(),
+        }
+    }
+}
+
+fn main() {
+    let port: u16 = std::env::var("SIMCITY_HTTP_PORT")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(8787);
+    let service =
+        SimService::new(DEFAULT_CITY_SEED, "city-browser").expect("初始化模拟内核失败");
+    let state = Arc::new(ServerState {
+        service: Mutex::new(service),
+        frames: Mutex::new(VecDeque::new()),
+    });
+
+    // 壳层节拍线程（与桌面端 lib.rs 同节奏：50 ms 轮询、由 TickScheduler 决定到期 Tick 数）
+    let tick_state = Arc::clone(&state);
+    std::thread::spawn(move || loop {
+        let frame = {
+            let mut service = match tick_state.service.lock() {
+                Ok(g) => g,
+                Err(_) => break,
+            };
+            let due = service.poll_ticks_due();
+            if due == 0 {
+                None
+            } else {
+                service.advance_ticks(due).ok().flatten()
+            }
+        };
+        if let Some(frame) = frame {
+            tick_state.broadcast(frame);
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    });
+
+    let listener = TcpListener::bind(("127.0.0.1", port)).expect("绑定回环端口失败");
+    println!("sim_http 已启动: http://127.0.0.1:{port}/api/health（真内核浏览器模式）");
+    let _ = std::io::stdout().flush();
+    for stream in listener.incoming() {
+        match stream {
+            Ok(stream) => {
+                let state = Arc::clone(&state);
+                std::thread::spawn(move || handle_connection(stream, state));
+            }
+            Err(_) => continue,
+        }
+    }
+}
+
+fn handle_connection(mut stream: TcpStream, state: Arc<ServerState>) {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let (method, path, body) = match read_request(&mut stream) {
+        Ok(v) => v,
+        Err(message) => {
+            respond(&mut stream, 400, json!({ "code": "BadRequest", "message": message }));
+            return;
+        }
+    };
+    if method == "OPTIONS" {
+        respond(&mut stream, 204, Value::Null);
+        return;
+    }
+    let (status, payload) = route(&state, &method, &path, &body);
+    respond(&mut stream, status, payload);
+}
+
+fn route(state: &ServerState, method: &str, raw_path: &str, body: &[u8]) -> (u16, Value) {
+    let (path, query) = match raw_path.split_once('?') {
+        Some((p, q)) => (p, q),
+        None => (raw_path, ""),
+    };
+    let json_body = |required: bool| -> Result<Value, (u16, Value)> {
+        if body.is_empty() {
+            if required {
+                return Err(bad_request("缺少请求体 JSON"));
+            }
+            return Ok(Value::Object(Map::new()));
+        }
+        serde_json::from_slice(body)
+            .map_err(|e| bad_request(&format!("请求体不是合法 JSON: {e}")))
+    };
+
+    match (method, path) {
+        ("GET", "/api/health") => (
+            200,
+            json!({ "ok": true, "mode": "http-real-kernel", "display_version": DISPLAY_VERSION }),
+        ),
+        ("POST", "/api/sim_get_full_snapshot") => match with_service(state, |service| {
+            service
+                .full_snapshot(DISPLAY_VERSION)
+                .map(|v| serde_json::to_value(v).unwrap_or(Value::Null))
+        }) {
+            Ok(v) => (200, v),
+            Err(e) => e,
+        },
+        ("POST", "/api/sim_dispatch") => {
+            let value = match json_body(true) {
+                Ok(v) => v,
+                Err(e) => return e,
+            };
+            let command: SimCommand = match serde_json::from_value(
+                value.get("command").cloned().unwrap_or(Value::Null),
+            ) {
+                Ok(c) => c,
+                Err(e) => return bad_request(&format!("command 字段不合法: {e}")),
+            };
+            let outcome = with_service_outcome(state, |service| service.dispatch(command));
+            match outcome {
+                Ok((result, frame)) => {
+                    if let Some(f) = &frame {
+                        state.broadcast(f.clone());
+                    }
+                    (
+                        200,
+                        json!({
+                            "result": serde_json::to_value(&result).unwrap_or(Value::Null),
+                            "frame": frame.map(|f| serde_json::to_value(f).unwrap_or(Value::Null)),
+                        }),
+                    )
+                }
+                Err(e) => e,
+            }
+        }
+        ("POST", "/api/sim_set_speed") => {
+            let value = match json_body(true) {
+                Ok(v) => v,
+                Err(e) => return e,
+            };
+            let speed: SimSpeed = match serde_json::from_value(
+                value.get("speed").cloned().unwrap_or(Value::Null),
+            ) {
+                Ok(s) => s,
+                Err(e) => return bad_request(&format!("speed 字段不合法: {e}")),
+            };
+            match with_service(state, |service| {
+                service
+                    .set_speed(speed)
+                    .map(|v| serde_json::to_value(v).unwrap_or(Value::Null))
+            }) {
+                Ok(frame_value) => {
+                    if let Ok(frame) =
+                        serde_json::from_value::<sim_protocol::types::StateFrame>(frame_value.clone())
+                    {
+                        state.broadcast(frame);
+                    }
+                    (200, frame_value)
+                }
+                Err(e) => e,
+            }
+        }
+        ("GET", "/api/sim_frames") => {
+            let after_seq = query_param(query, "after_seq")
+                .and_then(|v| v.parse::<u64>().ok())
+                .unwrap_or(0);
+            let frames = state.frames_after(after_seq);
+            let latest = frames.last().map(|f| f.state_seq).unwrap_or(after_seq);
+            (
+                200,
+                json!({
+                    "frames": serde_json::to_value(&frames).unwrap_or(Value::Null),
+                    "latest_state_seq": latest,
+                }),
+            )
+        }
+        ("POST", "/api/sim_save") => save_state(state),
+        ("POST", "/api/sim_load") => load_state(state),
+        ("POST", "/api/sim_reset") => {
+            let value = json_body(false).unwrap_or(Value::Null);
+            let seed = reset_seed(&value);
+            match with_service(state, |service| {
+                service
+                    .reset(seed, "city-browser")
+                    .map(|_| json!({ "ok": true }))
+            }) {
+                Ok(v) => {
+                    if let Ok(mut buf) = state.frames.lock() {
+                        buf.clear();
+                    }
+                    (200, v)
+                }
+                Err(e) => e,
+            }
+        }
+        _ => (
+            404,
+            json!({ "code": "NotFound", "message": format!("未知路由: {method} {path}") }),
+        ),
+    }
+}
+
+fn save_path() -> std::path::PathBuf {
+    std::env::var_os("SIMCITY_SAVE_PATH")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from("target/gecheng-browser-save.json"))
+}
+
+fn save_state(state: &ServerState) -> (u16, Value) {
+    let (payload, hash) = match state.service.lock() {
+        Ok(service) => match service.encode_payload() {
+            Ok(p) => (p, service.engine().compute_state_hash()),
+            Err(e) => return service_error(e),
+        },
+        Err(_) => return lock_error(),
+    };
+    let path = save_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    // 原子提交：先写临时文件再改名，与桌面端存档口径一致（治半截写入）
+    let tmp = path.with_extension("json.tmp");
+    if let Err(e) = std::fs::write(&tmp, &payload).and_then(|()| std::fs::rename(&tmp, &path)) {
+        return (
+            500,
+            json!({ "code": "SaveFailed", "message": format!("写存档失败: {e}") }),
+        );
+    }
+    (
+        200,
+        json!({ "ok": true, "path": path.display().to_string(), "bytes": payload.len(), "state_hash": hash }),
+    )
+}
+
+fn load_state(state: &ServerState) -> (u16, Value) {
+    let path = save_path();
+    let payload = match std::fs::read(&path) {
+        Ok(p) => p,
+        Err(_) => {
+            return (
+                404,
+                json!({ "code": "SaveNotFound", "message": format!("没有可读存档: {}", path.display()) }),
+            )
+        }
+    };
+    match with_service(state, |service| {
+        service
+            .load_payload(&payload)
+            .map(|hash| json!({ "ok": true, "state_hash": hash }))
+    }) {
+        Ok(v) => {
+            if let Ok(mut buf) = state.frames.lock() {
+                buf.clear();
+            }
+            (200, v)
+        }
+        Err(e) => e,
+    }
+}
+
+fn reset_seed(value: &Value) -> [u8; 32] {
+    let mut seed = DEFAULT_CITY_SEED;
+    if let Some(n) = value.get("seed").and_then(|v| v.as_u64()) {
+        seed = [0u8; 32];
+        seed[..8].copy_from_slice(&n.to_le_bytes());
+    }
+    seed
+}
+
+fn with_service<T, F: FnOnce(&mut SimService) -> Result<T, sim_protocol::types::IpcError>>(
+    state: &ServerState,
+    f: F,
+) -> Result<T, (u16, Value)> {
+    match state.service.lock() {
+        Ok(mut service) => f(&mut service).map_err(service_error),
+        Err(_) => Err(lock_error()),
+    }
+}
+
+fn with_service_outcome<F>(state: &ServerState, f: F) -> Result<(sim_protocol::types::CommandResult, Option<sim_protocol::types::StateFrame>), (u16, Value)>
+where
+    F: FnOnce(&mut SimService) -> Result<gecheng_desktop_lib::service::DispatchOutcome, sim_protocol::types::IpcError>,
+{
+    with_service(state, |service| f(service).map(|o| (o.result, o.frame)))
+}
+
+fn service_error(e: sim_protocol::types::IpcError) -> (u16, Value) {
+    (500, serde_json::to_value(&e).unwrap_or(Value::Null))
+}
+
+fn lock_error() -> (u16, Value) {
+    (
+        500,
+        json!({ "code": "SimThreadUnavailable", "message": "模拟核心状态锁不可用" }),
+    )
+}
+
+fn bad_request(message: &str) -> (u16, Value) {
+    (400, json!({ "code": "BadRequest", "message": message }))
+}
+
+fn query_param<'a>(query: &'a str, key: &str) -> Option<&'a str> {
+    query.split('&').find_map(|pair| {
+        let (k, v) = pair.split_once('=')?;
+        if k == key {
+            Some(v)
+        } else {
+            None
+        }
+    })
+}
+
+/// 读取一个 HTTP 请求：请求行 + 头 + Content-Length 体。只支持短小 JSON 请求。
+fn read_request(stream: &mut TcpStream) -> Result<(String, String, Vec<u8>), String> {
+    let mut raw: Vec<u8> = Vec::new();
+    let mut chunk = [0u8; 4096];
+    let header_end;
+    loop {
+        let n = stream
+            .read(&mut chunk)
+            .map_err(|e| format!("读取请求失败: {e}"))?;
+        if n == 0 {
+            return Err("连接在发完请求前关闭".to_string());
+        }
+        raw.extend_from_slice(&chunk[..n]);
+        if let Some(pos) = find_subsequence(&raw, b"\r\n\r\n") {
+            header_end = pos + 4;
+            break;
+        }
+        if raw.len() > 64 * 1024 {
+            return Err("请求头过大".to_string());
+        }
+    }
+    let header_text = String::from_utf8_lossy(&raw[..header_end]).to_string();
+    let mut lines = header_text.lines();
+    let request_line = lines.next().ok_or_else(|| "缺少请求行".to_string())?;
+    let mut parts = request_line.split_whitespace();
+    let method = parts.next().unwrap_or_default().to_string();
+    let path = parts.next().unwrap_or_default().to_string();
+    if method.is_empty() || path.is_empty() {
+        return Err("请求行不合法".to_string());
+    }
+    let content_length: usize = lines
+        .filter_map(|line| line.split_once(':'))
+        .find(|(name, _)| name.trim().eq_ignore_ascii_case("content-length"))
+        .and_then(|(_, value)| value.trim().parse().ok())
+        .unwrap_or(0);
+    if content_length > MAX_BODY_BYTES {
+        return Err("请求体过大（上限 1 MiB）".to_string());
+    }
+    let mut body = raw[header_end..].to_vec();
+    while body.len() < content_length {
+        let n = stream
+            .read(&mut chunk)
+            .map_err(|e| format!("读取请求体失败: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        body.extend_from_slice(&chunk[..n]);
+    }
+    body.truncate(content_length);
+    Ok((method, path, body))
+}
+
+fn respond(stream: &mut TcpStream, status: u16, payload: Value) {
+    let body = if status == 204 {
+        Vec::new()
+    } else {
+        serde_json::to_vec(&payload).unwrap_or_default()
+    };
+    let reason = match status {
+        200 => "OK",
+        204 => "No Content",
+        400 => "Bad Request",
+        404 => "Not Found",
+        500 => "Internal Server Error",
+        _ => "Error",
+    };
+    let headers = format!(
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    let _ = stream.write_all(headers.as_bytes());
+    let _ = stream.write_all(&body);
+    let _ = stream.flush();
+}
+
+fn find_subsequence(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack
+        .windows(needle.len())
+        .position(|window| window == needle)
+}

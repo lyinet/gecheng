@@ -187,6 +187,7 @@
 | D-T-45 | 审阅发现（V5“一条本地命令”，非频道来源） | 三条命令；一条命令自动选档 | 按总原则裁定：门禁只有一条 `pnpm check`，按本版与上一个 tag 的版本号差异自动选档（只有 D 变为基础档、C 变为 full 档、B 变为 release 档）；`check:full`、`check:release` 只是强制加严的别名 | 落实 V5 | tech-architecture §4.3 |
 | D-T-46 | 审阅发现（存读档门禁的夹具，非频道来源） | — | 按总原则裁定：满建夹具（0.0.10.0 才能生成）可用之前，存读档耗时用 opening_standard 第 60 个月的存档测，报告注明所用存档；夹具可用后复测 | 0.0.6.0 就要验收这条门禁 | tech-architecture §9.6 |
 | D-T-47 | 产品 v0.0.0.4 验收单 §8（月结与月度收支表、sim-cli 跑批） | 新 IPC 命令取月度表；月度表随 HudSnapshot 下发；StateFrame 顶层单列 | 按总原则裁定并经 Mira Bot 裁定两处显示/CSV 口径（12-13）：①月度表新增 `MonthRecord`，随 `HudSnapshot.monthly_records` 下发（时间升序、最多 12 条），不新增 IPC 命令；②Tick 执行序号口径定死为指令→计税累加→日结→月结→tick 递增，计税用日结前人口与路数；③sim-cli CSV 金额单位为分，`demand_r` 输出内核 HUD 有效值（E1 下恒 50），12/60/120 月末哈希以三次 `--months` 运行的最终哈希组装；④负数金额显示沿用现有 formatYuan 绝对值向下取整，不改已上线显示代码 | 月度表是状态同步的一部分，塞进 HudSnapshot 可随全量快照与每帧自动携带、零新命令；CSV 单位与哈希取法要在接口层一次定死，避免后端/测试各猜一套 | docs/ipc-v0.0.0.4.md；sim-rules §7、§14；iterations/v0.0.0.4.md |
+| D-T-48 | lyinet 12-13「测试阶段在浏览器里打开 Web 端，最后打包成苹果版本」 | WASM 直调；本地 HTTP 服务包真内核（已落地） | 按总原则裁定选本地 HTTP 服务：① 同一 `SimService` 原样复用（含节拍器与安全整数校验），与真包执行路径一致，浏览器测了等于真测；② WASM 需 JS 重写节拍器（`Instant` 在 wasm 不可用）易分叉，且本机无 wasm 工具链要现配；③ 零新增依赖、Cargo.lock 不变。浏览器模式只用于验收，不进安装包、不改打包流程；既有 44 条 `?e2e=1` Mock 用例不变，真内核另加模板用例；存档落本地文件复用内核 payload，与桌面端 0.0.6.0 同格式 | 收尾语同日；docs/browser-acceptance.md |
 
 ---
 

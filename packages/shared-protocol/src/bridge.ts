@@ -53,7 +53,7 @@ export interface FpsStats {
  * IPC 调用统计（供 window.__SIMCITY_DEBUG__.getIpcStats 暴露）
  */
 export interface IpcStats {
-  mode: "tauri" | "mock";
+  mode: "tauri" | "mock" | "http";
   invokeCount: number;
   dispatchCount: number;
   fullSnapshotCount: number;
