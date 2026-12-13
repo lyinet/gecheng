@@ -360,6 +360,7 @@ A 位没有 `bump` 子命令，只能在老板拍板后用 `set` 改。
 3. 报告记录的 commit 是 HEAD 或其祖先，且此后的提交只改了 `docs/`（迭代记录与 CHANGELOG），代码在门禁之后没有变过。
 4. `docs/iterations/v<VERSION>.md` 存在，「测试与门禁结果」一节已填写：不再含模板占位符，检查项表至少有一行实际结果；记录里的报告 SHA-256 与文件一致。
 5. `docs/CHANGELOG.md` 已有本版摘要。
+6. **浏览器验收前置**（人工项，D-T-48）：打包前先跑 `pnpm dev:browser`，按 `docs/browser-acceptance.md` 的验收步骤 1–7 在浏览器里对真内核（`?backend=http`）完整点一遍并留结果（截图或记录写进本版迭代记录），同时真内核模板用例 3 条通过（`SIMCITY_BROWSER_HTTP=1 pnpm exec playwright test tests/e2e/specs/browser-http.spec.ts`）。此项未做，视为发版前核对不通过——门禁全绿替代不了有人在真实界面上点过一遍（v0.0.0.4 装好包点不动的教训）。浏览器验收只证明核心循环可玩；真包冒烟仍在打包后真机执行（release 档全清单 §10.1），两道都要。
 
 ### 4.2 检查报告
 
