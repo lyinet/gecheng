@@ -27,6 +27,10 @@ export interface MonthRecordLike {
   year: number;
   month: number;
   residential_tax_cents: number;
+  /** 商业税（v0.0.1.0 新增；薄桩注入的月度记录必须带全五个金额字段） */
+  commercial_tax_cents: number;
+  /** 工业税（v0.0.1.0 新增） */
+  industrial_tax_cents: number;
   road_upkeep_cents: number;
   net_cents: number;
 }

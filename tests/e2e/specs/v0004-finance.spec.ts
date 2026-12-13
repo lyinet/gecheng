@@ -3,7 +3,7 @@ import { emitFrame, getIpcStats, openApp, type MonthRecordLike } from "../suppor
 
 /**
  * v0.0.0.4 验收 6 的浏览器层（财政抽屉）与验收 2 的顶栏：
- * 只验抽屉的开关与纯前端行为、表格照帧里的月度记录显示（三数原样、不倒序计算）、
+ * 只验抽屉的开关与纯前端行为、表格照帧里的月度记录显示（五数原样、不倒序计算）、
  * 空表提示、画布占比；月结数值由内核与壳层用例覆盖。
  */
 
@@ -71,11 +71,20 @@ test.describe("财政抽屉：月度表（验收 6）", () => {
     await expect(page.getByTestId("finance-table")).toBeVisible();
   });
 
-  test("三数照记录原样显示、不倒序：注入值 ¥123/¥45/+¥999", async ({ page }) => {
+  test("五数照记录原样显示、不倒序：注入值 ¥123/¥45/¥67/¥8/+¥999", async ({ page }) => {
     await openApp(page);
+    // v0.0.1.0 验收 3 的浏览器层：几个数故意对不上，表格照这几个数显示、不自己加减。
     await emitFrame(page, {
       monthlyRecords: [
-        { year: 1, month: 1, residential_tax_cents: 12_300, road_upkeep_cents: 4_500, net_cents: 99_900 },
+        {
+          year: 1,
+          month: 1,
+          residential_tax_cents: 12_300,
+          commercial_tax_cents: 4_500,
+          industrial_tax_cents: 6_700,
+          road_upkeep_cents: 800,
+          net_cents: 99_900,
+        },
       ],
     });
     await openFinanceDrawer(page);
@@ -88,7 +97,9 @@ test.describe("财政抽屉：月度表（验收 6）", () => {
     await expect(cells.nth(0)).toHaveText("第 1 年 1 月");
     await expect(cells.nth(1)).toHaveText("¥123");
     await expect(cells.nth(2)).toHaveText("¥45");
-    await expect(cells.nth(3)).toHaveText("+¥999");
+    await expect(cells.nth(3)).toHaveText("¥67");
+    await expect(cells.nth(4)).toHaveText("¥8");
+    await expect(cells.nth(5)).toHaveText("+¥999");
     await expect(page.getByTestId("finance-empty")).toHaveCount(0);
   });
 
@@ -103,6 +114,8 @@ test.describe("财政抽屉：月度表（验收 6）", () => {
         year,
         month: monthOfYear,
         residential_tax_cents: month * 100,
+        commercial_tax_cents: month * 10,
+        industrial_tax_cents: month * 20,
         road_upkeep_cents: 50,
         net_cents: month * 100 - 50,
       });
@@ -122,25 +135,53 @@ test.describe("财政抽屉：月度表（验收 6）", () => {
     await openApp(page);
     await emitFrame(page, {
       monthlyRecords: [
-        { year: 1, month: 1, residential_tax_cents: 8_280, road_upkeep_cents: 10_000, net_cents: -1_720 },
+        {
+          year: 1,
+          month: 1,
+          residential_tax_cents: 8_280,
+          commercial_tax_cents: 1_080,
+          industrial_tax_cents: 1_620,
+          road_upkeep_cents: 10_000,
+          net_cents: -1_720,
+        },
       ],
     });
     await openFinanceDrawer(page);
     const firstRow = months(page).first();
     await expect(firstRow.locator("td").nth(1)).toHaveText("¥82");
-    await expect(firstRow.locator("td").nth(2)).toHaveText("¥100");
-    await expect(firstRow.locator("td").nth(3)).toHaveText("-¥17");
+    await expect(firstRow.locator("td").nth(2)).toHaveText("¥10");
+    await expect(firstRow.locator("td").nth(3)).toHaveText("¥16");
+    await expect(firstRow.locator("td").nth(4)).toHaveText("¥100");
+    await expect(firstRow.locator("td").nth(5)).toHaveText("-¥17");
 
     await emitFrame(page, {
       monthlyRecords: [
-        { year: 1, month: 1, residential_tax_cents: 8_280, road_upkeep_cents: 10_000, net_cents: -1_720 },
-        { year: 1, month: 2, residential_tax_cents: 18_000, road_upkeep_cents: 10_000, net_cents: 8_000 },
+        {
+          year: 1,
+          month: 1,
+          residential_tax_cents: 8_280,
+          commercial_tax_cents: 1_080,
+          industrial_tax_cents: 1_620,
+          road_upkeep_cents: 10_000,
+          net_cents: -1_720,
+        },
+        {
+          year: 1,
+          month: 2,
+          residential_tax_cents: 18_000,
+          commercial_tax_cents: 2_160,
+          industrial_tax_cents: 3_240,
+          road_upkeep_cents: 10_000,
+          net_cents: 8_000,
+        },
       ],
     });
     await expect(months(page)).toHaveCount(2);
     const newest = months(page).first();
     await expect(newest).toHaveAttribute("data-month", "2");
-    await expect(newest.locator("td").nth(3)).toHaveText("+¥80");
+    await expect(newest.locator("td").nth(2)).toHaveText("¥21");
+    await expect(newest.locator("td").nth(3)).toHaveText("¥32");
+    await expect(newest.locator("td").nth(5)).toHaveText("+¥80");
   });
 });
 
