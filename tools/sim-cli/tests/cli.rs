@@ -65,7 +65,7 @@ fn twelve_months_csv_has_header_and_twelve_rows_with_expected_values() {
     let hash = stderr_hash(&out).expect("stderr 有 state_hash");
     assert_eq!(hash.len(), 64);
     let err = String::from_utf8_lossy(&out.stderr);
-    assert!(err.contains("engine_rules_version=1"));
+    assert!(err.contains("engine_rules_version=2"));
     assert!(err.contains("game_data_hash="));
 }
 

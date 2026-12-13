@@ -134,7 +134,7 @@ pub struct TileSnapshot {
     pub rotation: u8,
 }
 
-/// 单个月的月结收支记录（sim-rules §7.3；v0.0.0.4 起随 HudSnapshot 下发）
+/// 单个月的月结收支记录（sim-rules §7.3；v0.0.0.4 起随 HudSnapshot 下发；v0.0.1.0 扩商业、工业税，D-T-48）
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct MonthRecord {
     pub year: u32,
@@ -143,10 +143,16 @@ pub struct MonthRecord {
     /// 住宅税（单位：分）
     #[ts(type = "number")]
     pub residential_tax_cents: i64,
+    /// 商业税（单位：分；v0.0.1.0 新增）
+    #[ts(type = "number")]
+    pub commercial_tax_cents: i64,
+    /// 工业税（单位：分；v0.0.1.0 新增）
+    #[ts(type = "number")]
+    pub industrial_tax_cents: i64,
     /// 道路维护（单位：分）
     #[ts(type = "number")]
     pub road_upkeep_cents: i64,
-    /// 净收支 = 住宅税 − 道路维护（单位：分，可为负）
+    /// 净收支 = 住宅税 + 商业税 + 工业税 − 道路维护（单位：分，可为负；v0.0.1.0 起含商业、工业税）
     #[ts(type = "number")]
     pub net_cents: i64,
 }
@@ -169,6 +175,8 @@ pub struct HudSnapshot {
     /// 最近 12 个月的月度收支记录，内核维护为时间升序（最早在前）；前端展示倒序
     pub monthly_records: Vec<MonthRecord>,
     pub population: u32,
+    /// 失业率万分比（0..=10000，sim-rules §6.2；劳动力为 0 时为 0；v0.0.1.0 新增，由当前人口与岗位实时导出）
+    pub unemployment_bp: u32,
     /// 综合满意度（0..=100；人口为 0 时为 None，前端显示“暂无居民”）
     pub happiness_avg: Option<u8>,
     pub demand_r: i8,
@@ -192,6 +200,8 @@ impl HudSnapshot {
         check_safe_i64(self.last_month_net_cents)?;
         for record in &self.monthly_records {
             check_safe_i64(record.residential_tax_cents)?;
+            check_safe_i64(record.commercial_tax_cents)?;
+            check_safe_i64(record.industrial_tax_cents)?;
             check_safe_i64(record.road_upkeep_cents)?;
             check_safe_i64(record.net_cents)?;
         }
@@ -271,7 +281,7 @@ pub enum SimCommand {
         end: TileCoord,
         bend: BendDirection,
     },
-    /// 矩形涂刷区划（0.0.0.3 起生效）
+    /// 矩形涂刷区划（0.0.0.3 起住宅生效；v0.0.1.0 起商业、工业同步生效，命令形状不变）
     PlaceZoneRect {
         zone: ZoneKind,
         start: TileCoord,
