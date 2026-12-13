@@ -1,0 +1,12 @@
+{
+  "seed": 1,
+  "script": "opening_standard",
+  "hash_by_month": {
+    "12": "da604f6792f81392bfa77ef04f98a647ad5b0529d04852b930ac73e5d580f3e9",
+    "60": "59ec00e6dfb3d5d71b52907081808c252680db7245f38af0498b130f0c9a849c",
+    "120": "4dbe27fb7edd7fd6da0bfa5d5cbd6b290dceceede7787e703def7e5a0f4d7a07"
+  },
+  "engineRulesVersion": 1,
+  "gameDataHash": "8b38626a2b6534aeb40e1d10a3a27dce96639bdacbb7f0878367efa95f91aca2",
+  "scriptSha256": "ed22f22fb9a5f1f5be17e0a3dd06be8c3117ec876c7205f28639912d3f117523"
+}
