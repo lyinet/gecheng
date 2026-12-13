@@ -391,9 +391,9 @@ A 位没有 `bump` 子命令，只能在老板拍板后用 `set` 改。
 | :--- | :--- | :--- |
 | 单 Tick 平均耗时 | ≤ 2 ms | release 构建，本机 M4 |
 | 单 Tick 最坏耗时 | ≤ 8 ms | 同上，含日结、月结所在的 Tick |
-| 10 年跑批用时 | 不作承诺；0.0.0.4 实测，0.0.1.0 冻结门禁值 | 冻结值写进 v0.0.1.0 迭代记录，再按 §0.3 经 `decisions.md` 补进本节 |
+| 10 年跑批用时 | ≤ 10 秒（v0.0.1.0 冻结，D-T-49） | `sim-cli run --seed 1 --script opening_standard --months 120` 进程墙钟（release、本机）；门禁实现见 `scripts/check.mjs` full 档 F4 |
 
-测量方法：`sim-cli` 在 release 构建下从 `tests/fixtures/fullbuild.simsave`（§10.5）续跑 1 个游戏年（sim-rules C4），逐 Tick 记墙钟耗时，取平均值和最大值写进报告。该夹具可用之前（需要存档与 AI 建筑）改用 `opening_standard` 跑批测量，并在报告里注明所用场景。
+测量方法：`sim-cli` 在 release 构建下从 `tests/fixtures/fullbuild.simsave`（§10.5）续跑 1 个游戏年（sim-rules C4），逐 Tick 记墙钟耗时，取平均值和最大值写进报告。该夹具可用之前（需要存档与 AI 建筑）改用 `opening_standard` 跑批测量，并在报告里注明所用场景。v0.0.1.0 起单 Tick 测量改用 `sim-cli bench --seed 1 --script opening_standard --ticks 3600` 子命令（stdout 打 `avg_tick_us` / `max_tick_us`，门禁实现见 `scripts/check.mjs` full 档 F3）。
 
 ## 5. 协议与 IPC
 
