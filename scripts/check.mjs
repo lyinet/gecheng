@@ -224,7 +224,7 @@ function gameDataCheck(cur) {
         return { status: 'fail', note: `已到移除版本仍开启的临时规则：${overdue.map((r) => r.id ?? '?').join(', ')}` };
       }
       notes.push('临时规则移除版本已核对');
-    } catch { notes.push('rules_profile.json 解析失败已记录，细节待骨架确认'); }
+    } catch (e) { return { status: 'fail', note: `rules_profile.json 解析失败：${e.message}` }; }
   }
   return { status: 'pass', note: notes.join('；') };
 }
@@ -431,6 +431,12 @@ function runReleaseNoteChecks(cur, tier) {
 
 function main() {
   const cur = parseVersionFile();
+  // 供单测用：只跑第 7 步 game-data 自检，打印 JSON 结果（不改门禁正常流程）
+  if (args.includes('--game-data-only')) {
+    const r = gameDataCheck(cur);
+    console.log(JSON.stringify(r));
+    process.exit(r.status === 'fail' ? 1 : 0);
+  }
   const tier = decideTier(cur);
   if (RELEASE_NOTE_MODE) process.exit(runReleaseNoteChecks(cur, tier));
 
