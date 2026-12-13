@@ -67,6 +67,17 @@ pub struct SimState {
     pub replay_log: Vec<ReplayEntry>,
 }
 
+/// 把 `i128` 中间量饱和回 `i64`（本版上限下不溢出，溢出按不可达缺陷处理）。
+fn saturating_i64(value: i128) -> i64 {
+    if value > i128::from(i64::MAX) {
+        i64::MAX
+    } else if value < i128::from(i64::MIN) {
+        i64::MIN
+    } else {
+        value as i64
+    }
+}
+
 /// 由种子派生确定性城市 ID（后面版本换 UUID 字符串，不影响接口）。
 pub(crate) fn default_city_id(seed: &[u8; 32]) -> String {
     let mut short = [0u8; 8];
@@ -206,8 +217,10 @@ impl SimEngine {
 
     /// 无界面推进 N 个 Tick（测试钩子 / 跑批 / 壳层节拍循环）。
     ///
-    /// 逐 Tick 推进：`tick += 1`，日历随 `clock::tick_to_date`；在 `tick % 10 == 9`
-    /// 的 Tick 末尾按 K1 执行日结（住宅成长与入住，sim-rules §2 / §5）。月结留到 0.0.0.4。
+    /// 逐 Tick 按 `docs/ipc-v0.0.0.4.md` §2.1 执行序号推进：状态 `tick == t` 时执行 t 号 Tick，
+    /// 顺序固定为 ① 指令（由外部在 `tick == t` 时调用 `apply_command`，不属于本函数）
+    /// → ② 计税累加（用当下人口与道路数）→ ③ 日结 K1（`t % 10 == 9`）
+    /// → ④ 月结 K2（`t % 300 == 299`，在日结之后）→ ⑤ `tick += 1`，日期取 `tick_to_date`。
     /// 返回全部 Tick 累计的脏地块（日结改变的地块）。
     pub fn step_ticks(&mut self, ticks: u64) -> Vec<TileSnapshot> {
         let mut dirty: Vec<TileSnapshot> = Vec::new();
@@ -217,16 +230,84 @@ impl SimEngine {
         dirty
     }
 
-    /// 推进 1 个 Tick；在 K1 日结 Tick 末尾触发住宅日结。
+    /// 推进 1 个 Tick（②–⑤），Tick 执行顺序写死见 `docs/ipc-v0.0.0.4.md` §2.1。
     fn step_one_tick(&mut self, dirty: &mut Vec<TileSnapshot>) {
-        self.state.tick = self.state.tick.saturating_add(1);
+        let t = self.state.tick;
+
+        // ② 计税累加：用本 Tick 开始时（指令后、日结前）的人口与道路数。
+        self.accrue_taxes();
+
+        // ③ 日结 K1：tick % 10 == 9 的 Tick 末尾。
+        if clock::is_day_boundary(t) {
+            self.run_day_step(dirty);
+        }
+
+        // ④ 月结 K2：tick % 300 == 299 的 Tick 末尾，在日结之后。
+        if clock::is_month_boundary(t) {
+            self.run_month_step();
+        }
+
+        // ⑤ tick += 1，日期取 tick_to_date(tick)。
+        self.state.tick = t.saturating_add(1);
         let date = clock::tick_to_date(self.state.tick);
         self.state.year = date.year;
         self.state.month = date.month;
         self.state.day = date.day;
+    }
 
-        if clock::is_day_boundary(self.state.tick) {
-            self.run_day_step(dirty);
+    /// ② 每 Tick 计税累加（sim-rules §7.2，`docs/ipc-v0.0.0.4.md` §4）：
+    /// `acc_tax_r += population × 2000 × tax_r × m_tax`（m_tax 本版恒 100），
+    /// `acc_upkeep += road_count × monthly_upkeep_cents × b`（b 本版恒 100，
+    /// `monthly_upkeep_cents` 从 game-data 读；road_count 以地块表现场计数）。
+    fn accrue_taxes(&mut self) {
+        let population = i128::from(self.state.population.max(0));
+        let tax_r = i128::from(self.state.tax_r);
+        let tax_delta = population * 2_000 * tax_r * 100;
+        self.state.acc_tax_r = saturating_i64(i128::from(self.state.acc_tax_r) + tax_delta);
+
+        let road_upkeep_cents = self
+            .game_data
+            .find_building(command::ROAD_BASIC_DEF_ID)
+            .map(|d| d.monthly_upkeep_cents)
+            .unwrap_or(0);
+        let road_count = self
+            .state
+            .tiles
+            .iter()
+            .filter(|t| t.occupancy == sim_protocol::types::TileOccupancy::Road)
+            .count();
+        let upkeep_delta = i128::from(road_count as i64) * i128::from(road_upkeep_cents) * 100;
+        self.state.acc_upkeep = saturating_i64(i128::from(self.state.acc_upkeep) + upkeep_delta);
+    }
+
+    /// ④ 月结 K2（sim-rules §7.3 第 1、2 步，`docs/ipc-v0.0.0.4.md` §2.1）：
+    /// `tax_R = acc_tax_r div_euclid 3_000_000`、`upkeep = acc_upkeep div_euclid 30_000`，
+    /// 余数留存；`net = tax_R − upkeep`，国库 += net（**不夹 0**）；写月度记录（滚动 12 条），
+    /// 设 `last_month_net_cents = net`。第 3–5 步本版不做。
+    pub(crate) fn run_month_step(&mut self) {
+        let tax_r = self.state.acc_tax_r.div_euclid(3_000_000);
+        let tax_r_rem = self.state.acc_tax_r.rem_euclid(3_000_000);
+        let upkeep = self.state.acc_upkeep.div_euclid(30_000);
+        let upkeep_rem = self.state.acc_upkeep.rem_euclid(30_000);
+        self.state.acc_tax_r = tax_r_rem;
+        self.state.acc_upkeep = upkeep_rem;
+
+        let net = tax_r.saturating_sub(upkeep);
+        self.state.treasury_cents = self.state.treasury_cents.saturating_add(net);
+        self.state.last_month_net_cents = net;
+
+        // 第 n 个月执行序号 300n−1 的月结，记录月份为第 n 月（`docs/ipc-v0.0.0.4.md` §2.1：
+        // 年月由 tick_to_date(300(n−1)) 取，即该月第 1 天，对应执行序号 300(n−1)。
+        let date = clock::tick_to_date(self.state.tick.saturating_sub(299));
+        self.state.monthly_records.push(MonthRecord {
+            year: date.year,
+            month: date.month,
+            residential_tax_cents: tax_r,
+            road_upkeep_cents: upkeep,
+            net_cents: net,
+        });
+        if self.state.monthly_records.len() > 12 {
+            self.state.monthly_records.remove(0);
         }
     }
 

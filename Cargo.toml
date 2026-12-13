@@ -3,6 +3,7 @@ resolver = "2"
 members = [
   "crates/sim-protocol",
   "crates/sim-core",
+  "tools/sim-cli",
   "apps/desktop/src-tauri",
 ]
 

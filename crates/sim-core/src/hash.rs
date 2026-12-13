@@ -39,6 +39,17 @@ pub fn compute_state_hash(state: &SimState, game_data_hash: &str) -> String {
     // 财政与调度
     hasher.update(state.treasury_cents.to_le_bytes());
     hasher.update(state.last_month_net_cents.to_le_bytes());
+    // 税务累加器余数与月度表（v0.0.0.4，D-T-13「税收累加器余数」、`docs/ipc-v0.0.0.4.md` §5）
+    hasher.update(state.acc_tax_r.to_le_bytes());
+    hasher.update(state.acc_upkeep.to_le_bytes());
+    hasher.update((state.monthly_records.len() as u32).to_le_bytes());
+    for record in &state.monthly_records {
+        hasher.update(record.year.to_le_bytes());
+        hasher.update([record.month]);
+        hasher.update(record.residential_tax_cents.to_le_bytes());
+        hasher.update(record.road_upkeep_cents.to_le_bytes());
+        hasher.update(record.net_cents.to_le_bytes());
+    }
     hasher.update([
         state.tax_r,
         state.tax_c,
