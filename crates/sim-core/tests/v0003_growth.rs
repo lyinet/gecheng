@@ -132,27 +132,27 @@ fn zone_insufficient_funds_and_bankrupt() {
     );
 }
 
-/// 商业、工业仍不支持（留到 0.0.1.0）。
+/// v0.0.1.0 起商业、工业区划与住宅同价同规则（`docs/ipc-v0.0.1.0.md` §1）。
 #[test]
-fn commercial_and_industrial_remain_unsupported() {
+fn commercial_and_industrial_zones_are_open() {
     let mut engine = new_city();
-    for (zone_kind, feature) in [
-        (ZoneKind::Commercial, "place_zone_commercial"),
-        (ZoneKind::Industrial, "place_zone_industrial"),
-    ] {
+    for (zone_kind, y) in [(ZoneKind::Commercial, 0), (ZoneKind::Industrial, 2)] {
         let (result, _) = engine.apply_command(SimCommand::PlaceZoneRect {
             zone: zone_kind,
-            start: TileCoord { x: 0, y: 0 },
-            end: TileCoord { x: 1, y: 1 },
+            start: TileCoord { x: 0, y },
+            end: TileCoord { x: 1, y },
         });
-        assert!(!result.ok);
-        assert_eq!(
-            result.error,
-            Some(CommandErrorCode::UnsupportedInVersion {
-                feature: feature.to_string()
-            })
-        );
+        assert!(result.ok, "{zone_kind:?} 应被接受");
+        assert_eq!(result.accepted_tiles.len(), 2);
+        assert_eq!(result.total_cost_cents, 2 * ZONE_COST_CENTS);
+        for x in 0..=1 {
+            assert_eq!(tile(&engine, x, y).zone, Some(zone_kind));
+        }
     }
+    assert_eq!(
+        engine.state().treasury_cents,
+        INITIAL_TREASURY_CENTS - 4 * ZONE_COST_CENTS
+    );
 }
 
 /// 验收 1：路边 1 格住宅，第 5 次日结开工、第 14 次仍在施工、第 15 次落成入住。
@@ -174,7 +174,7 @@ fn roadside_residential_finishes_on_fifteenth_day() {
     engine.step_ticks(10);
     let t = tile(&engine, 11, 9);
     assert_ne!(t.flags & TILE_FLAG_CONSTRUCTING, 0, "第 5 次日结开工");
-    assert!(engine.state().res_timers.contains_key(&idx));
+    assert!(engine.state().zone_timers.contains_key(&idx));
 
     // 第 14 次日结：仍在施工
     engine.step_ticks(90);
@@ -207,24 +207,24 @@ fn zone_without_adjacent_road_never_starts() {
     assert_eq!(population(&engine), 0);
 }
 
-/// 验收 1（开工名额）：沿 y=10 铺 x=11–16，框 6×6；每日最多开工 3 格。
+/// 验收 1（开工名额）：沿 y=10 铺 x=11–16，框 6×6；E1 关闭后空城 D_R = 40，每日最多开工 2 格。
 #[test]
-fn daily_quota_limits_three_starts() {
+fn daily_quota_limits_two_starts() {
     let mut engine = new_city();
     assert!(engine.apply_command(road_line(11, 16, 10)).0.ok);
     assert!(engine.apply_command(zone(11, 11, 16, 16)).0.ok);
 
-    engine.step_ticks(50); // 第 5 次日结：开工 3 格
+    engine.step_ticks(50); // 第 5 次日结：开工 2 格
     let constructing = |e: &SimEngine| {
         (11..=16)
             .map(|x| tile(e, x, 11).flags & TILE_FLAG_CONSTRUCTING != 0)
             .filter(|b| *b)
             .count()
     };
-    assert_eq!(constructing(&engine), 3, "第 5 次日结开工 3 格");
+    assert_eq!(constructing(&engine), 2, "第 5 次日结开工 2 格");
 
-    engine.step_ticks(10); // 第 6 次日结：再开 3 格
-    assert_eq!(constructing(&engine), 6, "第 6 次日结再开 3 格");
+    engine.step_ticks(10); // 第 6 次日结：再开 2 格
+    assert_eq!(constructing(&engine), 4, "第 6 次日结再开 2 格");
 
     // y = 12..16 的 30 格一直不开工
     let mut later = 0;
@@ -238,17 +238,19 @@ fn daily_quota_limits_three_starts() {
     assert_eq!(later, 0, "非路边 30 格不开工");
 }
 
-/// 验收 1：6×6 沿路，第 15 次日结人口 30、第 16 次日结人口 60。
+/// 验收 1：6×6 沿路（E1 关闭后每日 2 格），第 15 / 16 / 17 次日结人口 20 / 40 / 60。
 #[test]
-fn quota_growth_population_30_then_60() {
+fn quota_growth_population_20_40_60() {
     let mut engine = new_city();
     assert!(engine.apply_command(road_line(11, 16, 10)).0.ok);
     assert!(engine.apply_command(zone(11, 11, 16, 16)).0.ok);
 
-    engine.step_ticks(150); // 第 15 次日结：第一批 3 格落成
-    assert_eq!(population(&engine), 30, "第 15 次日结人口 30");
-    engine.step_ticks(10); // 第 16 次日结：第二批 3 格落成
-    assert_eq!(population(&engine), 60, "第 16 次日结人口 60");
+    engine.step_ticks(150); // 第 15 次日结：第一批 2 格落成
+    assert_eq!(population(&engine), 20, "第 15 次日结人口 20");
+    engine.step_ticks(10); // 第 16 次日结：第二批 2 格落成
+    assert_eq!(population(&engine), 40, "第 16 次日结人口 40");
+    engine.step_ticks(10); // 第 17 次日结：第三批 2 格落成
+    assert_eq!(population(&engine), 60, "第 17 次日结人口 60");
 }
 
 /// 验收 1（E4）：落成后再跑 60 个游戏日仍是 Lv1、人口不变。
@@ -301,11 +303,11 @@ fn bulldoze_constructing_and_empty_zone_clears_timers() {
     assert!(engine.apply_command(zone(11, 9, 11, 9)).0.ok);
     engine.step_ticks(50); // 第 5 次日结开工
     let idx = coord_to_index(TileCoord { x: 11, y: 9 }).unwrap();
-    assert!(engine.state().res_timers.contains_key(&idx));
+    assert!(engine.state().zone_timers.contains_key(&idx));
 
     let (result, _) = engine.apply_command(bulldoze(11, 9, 11, 9));
     assert!(result.ok);
-    assert!(!engine.state().res_timers.contains_key(&idx), "计时器清零");
+    assert!(!engine.state().zone_timers.contains_key(&idx), "计时器清零");
     let t = tile(&engine, 11, 9);
     assert!(t.zone.is_none() && (t.flags & TILE_FLAG_CONSTRUCTING) == 0);
 
@@ -368,5 +370,5 @@ fn roundtrip_with_constructing_timers_keeps_hash() {
     let decoded: sim_core::SimState = serde_json::from_slice(&encoded).unwrap();
     let restored = SimEngine::from_state(decoded).unwrap();
     assert_eq!(restored.compute_state_hash(), hash);
-    assert!(!engine.state().res_timers.is_empty(), "确有施工计时器入档");
+    assert!(!engine.state().zone_timers.is_empty(), "确有施工计时器入档");
 }

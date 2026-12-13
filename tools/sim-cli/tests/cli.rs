@@ -48,20 +48,33 @@ fn twelve_months_csv_has_header_and_twelve_rows_with_expected_values() {
         lines[0],
         "month,treasury,net,population,unemployment_bp,happiness_avg,demand_r,demand_c,demand_i,power_supply,power_demand,water_supply,water_demand,milestone"
     );
-    // 第 1 行：人口 480、净 +¥136（13600 分）。
+    // 第 1 行：人口 400、失业率 500bp、需求 35 / 24 / 25、净 +¥232.68（23268 分）、国库 3823268。
     let row1: Vec<&str> = lines[1].split(',').collect();
     assert_eq!(row1[0], "1");
-    assert_eq!(row1[2], "13600", "第 1 月净收支");
-    assert_eq!(row1[3], "480", "第 1 月人口");
-    assert_eq!(row1[6], "50", "demand_r = 50（E1）");
-    for idx in [4, 5, 7, 8, 9, 10, 11, 12, 13] {
+    assert_eq!(row1[1], "3823268", "第 1 月国库");
+    assert_eq!(row1[2], "23268", "第 1 月净收支");
+    assert_eq!(row1[3], "400", "第 1 月人口");
+    assert_eq!(row1[4], "500", "第 1 月失业率（万分比）");
+    assert_eq!(row1[6], "35", "demand_r");
+    assert_eq!(row1[7], "24", "demand_c");
+    assert_eq!(row1[8], "25", "demand_i");
+    for idx in [5, 9, 10, 11, 12, 13] {
         assert_eq!(row1[idx], "", "未实现列 {idx} 为空值");
     }
-    // 第 2 行净 +¥1,247.80（124780 分）；第 12 行国库 ¥56,983.80（5698380 分）。
+    // 第 2 行：人口 800、失业率 1666bp、需求 23 / 40 / 34、净 +¥2,069.64（206964 分）。
     let row2: Vec<&str> = lines[2].split(',').collect();
-    assert_eq!(row2[2], "124780");
+    assert_eq!(row2[2], "206964");
+    assert_eq!(row2[3], "800");
+    assert_eq!(row2[4], "1666");
+    assert_eq!((row2[6], row2[7], row2[8]), ("23", "40", "34"));
+    // 第 3–12 行：每月净 +¥2,400（240000 分）；第 12 行国库 ¥64,302.32（6430232 分）。
+    for line in &lines[3..=12] {
+        let row: Vec<&str> = line.split(',').collect();
+        assert_eq!(row[2], "240000");
+        assert_eq!(row[3], "800");
+    }
     let row12: Vec<&str> = lines[12].split(',').collect();
-    assert_eq!(row12[1], "5698380", "第 12 月国库");
+    assert_eq!(row12[1], "6430232", "第 12 月国库");
     let hash = stderr_hash(&out).expect("stderr 有 state_hash");
     assert_eq!(hash.len(), 64);
     let err = String::from_utf8_lossy(&out.stderr);
@@ -85,6 +98,52 @@ fn same_run_twice_is_identical() {
     assert_eq!(a.status.code(), Some(0));
     assert_eq!(a.stdout, b.stdout, "两次 CSV 完全一致");
     assert_eq!(stderr_hash(&a), stderr_hash(&b), "两次状态哈希一致");
+}
+
+#[test]
+fn bench_prints_two_timing_lines_and_state_hash() {
+    let out = run(&[
+        "bench",
+        "--seed",
+        "1",
+        "--script",
+        "opening_standard",
+        "--ticks",
+        "3600",
+    ]);
+    assert_eq!(out.status.code(), Some(0));
+    let text = String::from_utf8(out.stdout.clone()).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 2, "stdout 只有两行");
+    let avg: u128 = lines[0]
+        .strip_prefix("avg_tick_us=")
+        .expect("第 1 行 avg_tick_us=")
+        .parse()
+        .expect("avg 是整数");
+    let max: u128 = lines[1]
+        .strip_prefix("max_tick_us=")
+        .expect("第 2 行 max_tick_us=")
+        .parse()
+        .expect("max 是整数");
+    assert!(max >= avg, "最坏 Tick 不小于平均");
+    let hash = stderr_hash(&out).expect("stderr 有 state_hash");
+    assert_eq!(hash.len(), 64);
+}
+
+#[test]
+fn bench_rejects_missing_flag_and_zero_ticks() {
+    let missing = run(&["bench", "--seed", "1", "--script", "opening_standard"]);
+    assert_ne!(missing.status.code(), Some(0));
+    let zero = run(&[
+        "bench",
+        "--seed",
+        "1",
+        "--script",
+        "opening_standard",
+        "--ticks",
+        "0",
+    ]);
+    assert_ne!(zero.status.code(), Some(0));
 }
 
 #[test]

@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::clock;
 use crate::command;
+use crate::demand::{self, CityCounts};
 use crate::game_data::GameData;
 use crate::hash;
 use crate::map;
@@ -63,8 +64,8 @@ pub struct SimState {
     pub pending_proposals: u8,
     pub ai_mode: AiMode,
     pub tiles: Vec<TileSnapshot>,
-    /// 住宅成长计时器（按地块下标，全部入档并纳入状态哈希，sim-rules §5.2）
-    pub res_timers: std::collections::BTreeMap<u16, crate::growth::ResTimer>,
+    /// 三类区划成长计时器（按地块下标，全部入档并纳入状态哈希，sim-rules §5.2）
+    pub zone_timers: std::collections::BTreeMap<u16, crate::growth::ZoneTimer>,
     /// 当前人口（住宅入住合计，顶栏 `HudSnapshot.population`）
     pub population: i32,
     /// 回放流：按 `command_seq` 顺序记录指令所在 Tick 与全文（§5.3）
@@ -135,7 +136,7 @@ impl SimEngine {
             pending_proposals: 0,
             ai_mode: AiMode::LocalRule,
             tiles: map::empty_map(),
-            res_timers: std::collections::BTreeMap::new(),
+            zone_timers: std::collections::BTreeMap::new(),
             population: 0,
             replay_log: Vec::new(),
         };
@@ -261,15 +262,25 @@ impl SimEngine {
         self.state.day = date.day;
     }
 
-    /// ② 每 Tick 计税累加（sim-rules §7.2，`docs/ipc-v0.0.0.4.md` §4）：
-    /// `acc_tax_r += population × 2000 × tax_r × m_tax`（m_tax 本版恒 100），
-    /// `acc_upkeep += road_count × monthly_upkeep_cents × b`（b 本版恒 100，
-    /// `monthly_upkeep_cents` 从 game-data 读；road_count 以地块表现场计数）。
+    /// ② 每 Tick 计税累加（sim-rules §7.2，`docs/ipc-v0.0.1.0.md` §2.3）：
+    /// `acc_tax_r += population × 2000 × tax_r × m_tax`、`acc_tax_c += 运转商业岗位 × 3000 × tax_c × m_tax`、
+    /// `acc_tax_i += 运转工业原始岗位 × 3000 × tax_i × m_tax`（m_tax 本版恒 100），
+    /// `acc_upkeep += road_count × monthly_upkeep_cents × b`（b 本版恒 100）。
+    /// 人口与岗位都取本 Tick 开始时（指令后、日结前）的现场计数。
     fn accrue_taxes(&mut self) {
-        let population = i128::from(self.state.population.max(0));
+        let counts = self.city_counts();
+        let population = i128::from(counts.population.max(0));
         let tax_r = i128::from(self.state.tax_r);
         let tax_delta = population * 2_000 * tax_r * 100;
         self.state.acc_tax_r = saturating_i64(i128::from(self.state.acc_tax_r) + tax_delta);
+
+        let tax_c = i128::from(self.state.tax_c);
+        let commercial_delta = i128::from(counts.jobs_commercial.max(0)) * 3_000 * tax_c * 100;
+        self.state.acc_tax_c = saturating_i64(i128::from(self.state.acc_tax_c) + commercial_delta);
+
+        let tax_i = i128::from(self.state.tax_i);
+        let industrial_delta = i128::from(counts.jobs_industrial_raw.max(0)) * 3_000 * tax_i * 100;
+        self.state.acc_tax_i = saturating_i64(i128::from(self.state.acc_tax_i) + industrial_delta);
 
         let road_upkeep_cents = self
             .game_data
@@ -286,32 +297,84 @@ impl SimEngine {
         self.state.acc_upkeep = saturating_i64(i128::from(self.state.acc_upkeep) + upkeep_delta);
     }
 
-    /// ④ 月结 K2（sim-rules §7.3 第 1、2 步，`docs/ipc-v0.0.0.4.md` §2.1）：
-    /// `tax_R = acc_tax_r div_euclid 3_000_000`、`upkeep = acc_upkeep div_euclid 30_000`，
-    /// 余数留存；`net = tax_R − upkeep`，国库 += net（**不夹 0**）；写月度记录（滚动 12 条），
-    /// 设 `last_month_net_cents = net`。第 3–5 步本版不做。
+    /// 现场计数：人口取状态（住宅落成 / 拆除时同步），岗位按已落成建筑从 `buildings.json` 读
+    /// `jobs` 合计（商业 / 普通工业；本版无 AI 建筑）。E2/E3 下水电视为满足，全部运转。
+    fn city_counts(&self) -> CityCounts {
+        let mut counts = CityCounts {
+            population: i64::from(self.state.population.max(0)),
+            jobs_commercial: 0,
+            jobs_industrial_raw: 0,
+        };
+        for tile in &self.state.tiles {
+            if tile.building_id.is_none() || tile.level < 1 {
+                continue;
+            }
+            let Some(def_id) = tile.def_id.as_deref() else {
+                continue;
+            };
+            let Some(def) = self.game_data.find_building(def_id) else {
+                continue;
+            };
+            let jobs = i64::from(def.jobs);
+            match def.category.as_str() {
+                "commercial" => counts.jobs_commercial += jobs,
+                "industrial" => counts.jobs_industrial_raw += jobs,
+                _ => {}
+            }
+        }
+        counts
+    }
+
+    /// 某格已落成建筑在 `buildings.json` 里的居民数（商业、工业为 0；未落成返回 0）。
+    pub(crate) fn settled_residents_of(&self, def_id: Option<&str>) -> i64 {
+        def_id
+            .and_then(|id| self.game_data.find_building(id))
+            .map(|d| i64::from(d.residents))
+            .unwrap_or(0)
+    }
+
+    /// `res_lv1` 的居民容量（从 `buildings.json` 读，不写死第二份）。
+    fn res_lv1_residents(&self) -> i64 {
+        self.game_data
+            .find_building(crate::growth::RES_LV1_DEF_ID)
+            .map(|d| i64::from(d.residents))
+            .unwrap_or(0)
+    }
+
+    /// ④ 月结 K2（sim-rules §7.3 第 1、2 步，`docs/ipc-v0.0.1.0.md` §2.3）：
+    /// `tax_X = acc_tax_x div_euclid 3_000_000`（X = R / C / I）、`upkeep = acc_upkeep div_euclid 30_000`，
+    /// 余数各自留存；`net = tax_R + tax_C + tax_I − upkeep`，国库 += net（**不夹 0**）；
+    /// 写月度记录（滚动 12 条），设 `last_month_net_cents = net`。第 3–5 步本版不做。
     pub(crate) fn run_month_step(&mut self) {
         let tax_r = self.state.acc_tax_r.div_euclid(3_000_000);
         let tax_r_rem = self.state.acc_tax_r.rem_euclid(3_000_000);
+        let tax_c = self.state.acc_tax_c.div_euclid(3_000_000);
+        let tax_c_rem = self.state.acc_tax_c.rem_euclid(3_000_000);
+        let tax_i = self.state.acc_tax_i.div_euclid(3_000_000);
+        let tax_i_rem = self.state.acc_tax_i.rem_euclid(3_000_000);
         let upkeep = self.state.acc_upkeep.div_euclid(30_000);
         let upkeep_rem = self.state.acc_upkeep.rem_euclid(30_000);
         self.state.acc_tax_r = tax_r_rem;
+        self.state.acc_tax_c = tax_c_rem;
+        self.state.acc_tax_i = tax_i_rem;
         self.state.acc_upkeep = upkeep_rem;
 
-        let net = tax_r.saturating_sub(upkeep);
+        let net = tax_r
+            .saturating_add(tax_c)
+            .saturating_add(tax_i)
+            .saturating_sub(upkeep);
         self.state.treasury_cents = self.state.treasury_cents.saturating_add(net);
         self.state.last_month_net_cents = net;
 
         // 第 n 个月执行序号 300n−1 的月结，记录月份为第 n 月（`docs/ipc-v0.0.0.4.md` §2.1：
-        // 年月由 tick_to_date(300(n−1)) 取，即该月第 1 天，对应执行序号 300(n−1)。
+        // 年月由 tick_to_date(300(n−1)) 取，即该月第 1 天，对应执行序号 300(n−1)）。
         let date = clock::tick_to_date(self.state.tick.saturating_sub(299));
         self.state.monthly_records.push(MonthRecord {
             year: date.year,
             month: date.month,
             residential_tax_cents: tax_r,
-            // 商业、工业税脚手架填 0（v0.0.1.0，D-T-48）：后端实现三类计税与月结后填实，net 语义同步扩展
-            commercial_tax_cents: 0,
-            industrial_tax_cents: 0,
+            commercial_tax_cents: tax_c,
+            industrial_tax_cents: tax_i,
             road_upkeep_cents: upkeep,
             net_cents: net,
         });
@@ -320,33 +383,37 @@ impl SimEngine {
         }
     }
 
-    /// K1 日结：E1–E4 下住宅成长与入住（sim-rules §5、§13）。
+    /// K1 日结：三类区划成长与落成（sim-rules §5、§6.3，`docs/ipc-v0.0.1.0.md` §2.1–§2.2）。
     ///
-    /// 读日初快照 → 按行主序为每个空住宅区划抽 1 个 `u32`（rng 唯一抽取点）→ 统一提交。
+    /// 读日初快照（当日开工、落成之前的人口与岗位，与当日计税累加同一份）算 RCI 需求与各类名额
+    /// → 按行主序为每个空区划格（任一类、尚无建筑）抽 1 个 `u32`（rng 唯一抽取点，跨类按 index 升序）
+    /// → 统一提交。
     pub(crate) fn run_day_step(&mut self, dirty: &mut Vec<TileSnapshot>) {
-        let quota = crate::growth::daily_quota(if self.e1_enabled() {
-            crate::growth::E1_DEMAND_R
-        } else {
-            0
-        });
+        let counts = self.city_counts();
+        let demands = demand::demands(
+            &counts,
+            i64::from(self.state.tax_r),
+            i64::from(self.state.tax_c),
+            i64::from(self.state.tax_i),
+        );
 
-        // 日初快照：只对本 Tick 开始时仍是空地住宅区划的格抽 rng
+        // 日初快照：只对本 Tick 开始时仍无建筑的区划格抽 rng（跨类统一按 index 升序）
         let mut rng_u32: Vec<u32> = vec![0u32; self.state.tiles.len()];
         let mut rng = DeterministicRng::from_state(self.state.rng);
         for (index, tile) in self.state.tiles.iter().enumerate() {
-            if tile.zone == Some(sim_protocol::types::ZoneKind::Residential)
-                && tile.building_id.is_none()
-            {
+            if tile.zone.is_some() && tile.building_id.is_none() {
                 rng_u32[index] = rng.next_u32();
             }
         }
         self.state.rng = rng.snapshot();
 
-        let outcome = crate::growth::residential_day_step(
+        let residents_lv1 = self.res_lv1_residents();
+        let outcome = crate::growth::zone_day_step(
             &mut self.state.tiles,
-            &mut self.state.res_timers,
+            &mut self.state.zone_timers,
             &rng_u32,
-            quota,
+            demands.as_array(),
+            residents_lv1,
         );
         self.state.population = self
             .state
@@ -358,14 +425,6 @@ impl SimEngine {
         dirty.extend(outcome.dirty_tiles);
     }
 
-    /// E1 临时规则是否开启（按 `rules_profile.json` 开关，不写死）。
-    fn e1_enabled(&self) -> bool {
-        self.game_data
-            .rules_profile
-            .iter()
-            .any(|r| r.id == "E1" && r.enabled)
-    }
-
     /// 切换模拟倍速（0.0.0.1 保留入口，递增 `state_seq`，暂不推进日期）。
     pub fn set_speed(&mut self, speed: SimSpeed) -> StateFrame {
         self.state.speed = speed;
@@ -373,8 +432,16 @@ impl SimEngine {
         self.build_state_frame(Vec::new())
     }
 
-    /// 顶栏与全局 HUD 快照。
+    /// 顶栏与全局 HUD 快照。需求与失业率不存状态，由当前人口与现场计数的岗位实时导出
+    /// （sim-rules §6.2–§6.3，`docs/ipc-v0.0.1.0.md` §2.1）。
     pub fn hud_snapshot(&self) -> HudSnapshot {
+        let counts = self.city_counts();
+        let demands = demand::demands(
+            &counts,
+            i64::from(self.state.tax_r),
+            i64::from(self.state.tax_c),
+            i64::from(self.state.tax_i),
+        );
         HudSnapshot {
             tick: self.state.tick,
             year: self.state.year,
@@ -385,16 +452,11 @@ impl SimEngine {
             last_month_net_cents: self.state.last_month_net_cents,
             monthly_records: self.state.monthly_records.clone(),
             population: u32::try_from(self.state.population.max(0)).unwrap_or(0),
-            // 失业率脚手架填 0（v0.0.1.0，D-T-48）：后端按 sim-rules §6.2 由当前人口与岗位实时导出
-            unemployment_bp: 0,
+            unemployment_bp: demand::unemployment_bp(&counts),
             happiness_avg: None,
-            demand_r: if self.e1_enabled() {
-                crate::growth::E1_DEMAND_R as i8
-            } else {
-                0
-            },
-            demand_c: 0,
-            demand_i: 0,
+            demand_r: demands.r as i8,
+            demand_c: demands.c as i8,
+            demand_i: demands.i as i8,
             power_supply: 0,
             power_demand: 0,
             water_supply: 0,

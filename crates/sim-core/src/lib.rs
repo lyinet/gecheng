@@ -9,6 +9,7 @@
 
 pub mod clock;
 pub mod command;
+pub mod demand;
 pub mod finance;
 pub mod game_data;
 pub mod growth;

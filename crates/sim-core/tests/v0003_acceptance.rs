@@ -1,10 +1,10 @@
 //! 格城 v0.0.0.3 验收用例（测试工程师，内核层）。
 //!
 //! 对应验收单 §2.3 第 1–4、6 条的内核部分：
-//! - 住宅区划 15 日成长、每日开工名额 3、E1/E4 口径、断邻清零；
+//! - 住宅区划 15 日成长、每日开工名额 2（E1 已关闭，空城 D_R = 40）、E4 口径、断邻清零；
 //! - 不连道路/只有斜角道路不开工；
 //! - 日历（tick 400 = 第 1 年 2 月 11 日、tick 3600 = 第 2 年 1 月 1 日）；
-//! - 区划批量扣款、冲突格、资金边界、商业/工业不支持、4,096 上限；
+//! - 区划批量扣款、冲突格、资金边界、商业/工业已放开、4,096 上限；
 //! - 推土机拆区划：人口回落、计数器清零、不退费、不再长回来；
 //! - 成长过程的回放一致性与内存往返。
 //!
@@ -197,9 +197,9 @@ fn zone_without_cardinal_road_never_starts() {
     assert_eq!(engine.hud_snapshot().population, 0);
 }
 
-/// 验收 1（开工名额）：6×6 沿路区划，第 5/6 日各开 3 格，第 15/16 日人口 30/60。
+/// 验收 1（开工名额）：6×6 沿路区划，E1 关闭后第 5/6/7 日各开 2 格，第 15/16/17 日人口 20/40/60。
 #[test]
-fn daily_start_quota_is_three_under_e1() {
+fn daily_start_quota_is_two_without_e1() {
     let mut engine = engine();
     assert!(apply(&mut engine, road(11, 10, 16, 10)).ok);
     let placed = apply(&mut engine, zone(11, 11, 16, 16));
@@ -207,18 +207,27 @@ fn daily_start_quota_is_three_under_e1() {
     assert_eq!(placed.accepted_tiles.len(), 36);
 
     advance_days(&mut engine, 5);
-    assert_eq!(count_constructing(&engine), 3, "第 5 日开工 3 格");
+    assert_eq!(count_constructing(&engine), 2, "第 5 日开工 2 格");
     advance_days(&mut engine, 1);
-    assert_eq!(count_constructing(&engine), 6, "第 6 日再开 3 格");
+    assert_eq!(count_constructing(&engine), 4, "第 6 日再开 2 格");
+    advance_days(&mut engine, 1);
+    assert_eq!(
+        count_constructing(&engine),
+        6,
+        "第 7 日再开 2 格（6 格路边区划全部开工）"
+    );
 
-    advance_days(&mut engine, 9);
-    assert_eq!(count_def(&engine, "res_lv1"), 3, "第 15 日落成 3 栋");
-    assert_eq!(engine.hud_snapshot().population, 30);
+    advance_days(&mut engine, 8);
+    assert_eq!(count_def(&engine, "res_lv1"), 2, "第 15 日落成 2 栋");
+    assert_eq!(engine.hud_snapshot().population, 20);
+    advance_days(&mut engine, 1);
+    assert_eq!(count_def(&engine, "res_lv1"), 4);
+    assert_eq!(engine.hud_snapshot().population, 40);
     advance_days(&mut engine, 1);
     assert_eq!(count_def(&engine, "res_lv1"), 6);
     assert_eq!(engine.hud_snapshot().population, 60);
 
-    advance_days(&mut engine, 14);
+    advance_days(&mut engine, 13);
     assert_eq!(count_def(&engine, "res_lv1"), 6);
     assert_eq!(engine.hud_snapshot().population, 60);
     for x in 11..=16 {
@@ -359,26 +368,26 @@ fn zone_funds_boundaries() {
     assert_eq!(broke.state().treasury_cents, 0);
 }
 
-/// 验收 4：商业/工业区划仍返回 UnsupportedInVersion（feature 名按接口确认）。
+/// 验收 4（v0.0.1.0 改口径）：商业/工业区划与住宅同价同规则，全部生效。
 #[test]
-fn commercial_and_industrial_zones_are_unsupported() {
+fn commercial_and_industrial_zones_are_accepted() {
     let mut engine = engine();
     let commercial = apply(&mut engine, zone_kind(ZoneKind::Commercial));
-    assert!(!commercial.ok);
-    assert_eq!(
-        commercial.error,
-        Some(CommandErrorCode::UnsupportedInVersion {
-            feature: "place_zone_commercial".to_string(),
-        })
+    assert!(commercial.ok);
+    assert_eq!(commercial.total_cost_cents, ZONE_COST);
+    assert_eq!(tile_at(&engine, 10, 10).zone, Some(ZoneKind::Commercial));
+    let industrial = apply(
+        &mut engine,
+        SimCommand::PlaceZoneRect {
+            zone: ZoneKind::Industrial,
+            start: TileCoord { x: 10, y: 12 },
+            end: TileCoord { x: 10, y: 12 },
+        },
     );
-    let industrial = apply(&mut engine, zone_kind(ZoneKind::Industrial));
-    assert_eq!(
-        industrial.error,
-        Some(CommandErrorCode::UnsupportedInVersion {
-            feature: "place_zone_industrial".to_string(),
-        })
-    );
-    assert_eq!(engine.state().treasury_cents, 5_000_000);
+    assert!(industrial.ok);
+    assert_eq!(industrial.total_cost_cents, ZONE_COST);
+    assert_eq!(tile_at(&engine, 10, 12).zone, Some(ZoneKind::Industrial));
+    assert_eq!(engine.state().treasury_cents, 5_000_000 - 2 * ZONE_COST);
 }
 
 /// 验收 4：区划展开超过 4,096 格整条拒绝。

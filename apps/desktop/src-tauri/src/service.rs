@@ -328,19 +328,35 @@ mod tests {
     fn unopened_command_returns_unsupported_error_code() {
         let mut service = SimService::new([3u8; 32], "svc-open").unwrap();
         let outcome = service
+            .dispatch(SimCommand::PlaceBuilding {
+                def_id: "park_small".to_string(),
+                anchor: TileCoord { x: 0, y: 0 },
+                rotation: 0,
+            })
+            .unwrap();
+        assert_eq!(
+            outcome.result.error,
+            Some(CommandErrorCode::UnsupportedInVersion {
+                feature: "place_building".to_string()
+            })
+        );
+        assert!(outcome.frame.is_none());
+    }
+
+    /// v0.0.1.0 起商业区划已放开：壳层照内核结果返回 ok。
+    #[test]
+    fn commercial_zone_is_accepted_since_v0_0_1_0() {
+        let mut service = SimService::new([3u8; 32], "svc-zone").unwrap();
+        let outcome = service
             .dispatch(SimCommand::PlaceZoneRect {
                 zone: sim_protocol::types::ZoneKind::Commercial,
                 start: TileCoord { x: 0, y: 0 },
                 end: TileCoord { x: 0, y: 0 },
             })
             .unwrap();
-        assert_eq!(
-            outcome.result.error,
-            Some(CommandErrorCode::UnsupportedInVersion {
-                feature: "place_zone_commercial".to_string()
-            })
-        );
-        assert!(outcome.frame.is_none());
+        assert!(outcome.result.ok);
+        assert_eq!(outcome.result.error, None);
+        assert_eq!(outcome.result.accepted_tiles.len(), 1);
     }
 
     #[test]

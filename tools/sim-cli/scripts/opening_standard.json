@@ -2,6 +2,9 @@
   "commands": [
     { "tick": 0, "command": { "type": "PlaceRoadPath", "start": { "x": 10, "y": 10 }, "end": { "x": 49, "y": 10 }, "bend": "horizontal_first" } },
     { "tick": 0, "command": { "type": "PlaceZoneRect", "zone": "residential", "start": { "x": 10, "y": 9 }, "end": { "x": 49, "y": 9 } } },
-    { "tick": 0, "command": { "type": "PlaceZoneRect", "zone": "residential", "start": { "x": 10, "y": 11 }, "end": { "x": 49, "y": 11 } } }
+    { "tick": 0, "command": { "type": "PlaceZoneRect", "zone": "residential", "start": { "x": 10, "y": 11 }, "end": { "x": 49, "y": 11 } } },
+    { "tick": 0, "command": { "type": "PlaceRoadPath", "start": { "x": 10, "y": 20 }, "end": { "x": 29, "y": 20 }, "bend": "horizontal_first" } },
+    { "tick": 0, "command": { "type": "PlaceZoneRect", "zone": "commercial", "start": { "x": 10, "y": 19 }, "end": { "x": 29, "y": 19 } } },
+    { "tick": 0, "command": { "type": "PlaceZoneRect", "zone": "industrial", "start": { "x": 10, "y": 21 }, "end": { "x": 29, "y": 21 } } }
   ]
 }

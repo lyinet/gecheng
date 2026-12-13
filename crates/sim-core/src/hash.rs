@@ -39,14 +39,19 @@ pub fn compute_state_hash(state: &SimState, game_data_hash: &str) -> String {
     // 财政与调度
     hasher.update(state.treasury_cents.to_le_bytes());
     hasher.update(state.last_month_net_cents.to_le_bytes());
-    // 税务累加器余数与月度表（v0.0.0.4，D-T-13「税收累加器余数」、`docs/ipc-v0.0.0.4.md` §5）
+    // 税务累加器余数与月度表（D-T-13「税收累加器余数」；顺序定死见 `docs/ipc-v0.0.1.0.md` §5）：
+    // acc_tax_r → acc_tax_c → acc_tax_i → acc_upkeep，月度记录按 MonthRecord 字段序写五个金额。
     hasher.update(state.acc_tax_r.to_le_bytes());
+    hasher.update(state.acc_tax_c.to_le_bytes());
+    hasher.update(state.acc_tax_i.to_le_bytes());
     hasher.update(state.acc_upkeep.to_le_bytes());
     hasher.update((state.monthly_records.len() as u32).to_le_bytes());
     for record in &state.monthly_records {
         hasher.update(record.year.to_le_bytes());
         hasher.update([record.month]);
         hasher.update(record.residential_tax_cents.to_le_bytes());
+        hasher.update(record.commercial_tax_cents.to_le_bytes());
+        hasher.update(record.industrial_tax_cents.to_le_bytes());
         hasher.update(record.road_upkeep_cents.to_le_bytes());
         hasher.update(record.net_cents.to_le_bytes());
     }
@@ -91,6 +96,16 @@ pub fn compute_state_hash(state: &SimState, game_data_hash: &str) -> String {
             }
             None => hasher.update([0u8]),
         }
+    }
+
+    // 三类成长计时器（地块段之后追加，`docs/ipc-v0.0.1.0.md` §5）：
+    // 条数（u32 LE）+ 按地块 index 升序逐条（index u16 LE、类别 u8、ready_days u16 LE、construct_days u16 LE）。
+    hasher.update((state.zone_timers.len() as u32).to_le_bytes());
+    for (&index, timer) in &state.zone_timers {
+        hasher.update(index.to_le_bytes());
+        hasher.update([timer.zone as u8]);
+        hasher.update(timer.ready_days.to_le_bytes());
+        hasher.update(timer.construct_days.to_le_bytes());
     }
 
     hex_encode(&hasher.finalize())
