@@ -197,10 +197,10 @@ test.describe("财政抽屉：月度表（验收 6）", () => {
     await expect(months(page)).toHaveCount(2);
     const newest = months(page).first();
     await expect(newest).toHaveAttribute("data-month", "2");
-    await expect(newest.locator("td").nth(1)).toHaveText("¥1331");
+    await expect(newest.locator("td").nth(1)).toHaveText("¥1,331");
     await expect(newest.locator("td").nth(2)).toHaveText("¥346");
     await expect(newest.locator("td").nth(3)).toHaveText("¥511");
-    await expect(newest.locator("td").nth(5)).toHaveText("+¥2069");
+    await expect(newest.locator("td").nth(5)).toHaveText("+¥2,069");
   });
 });
 
@@ -213,6 +213,6 @@ test.describe("顶栏「上月净收支」照帧显示（验收 2）", () => {
     await expect(page.getByTestId("hud-net-income")).toHaveText("+¥232");
 
     await emitFrame(page, { lastMonthNetCents: 206_964 });
-    await expect(page.getByTestId("hud-net-income")).toHaveText("+¥2069");
+    await expect(page.getByTestId("hud-net-income")).toHaveText("+¥2,069");
   });
 });
