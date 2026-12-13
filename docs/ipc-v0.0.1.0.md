@@ -9,7 +9,7 @@
 版本号由架构师在本分支执行一次 `node scripts/version.mjs bump c` 进为 `0.0.1.0`
 （工程三段号 `0.0.1000`），后端、前端、测试、运维从本分支的架构提交切出各自的分支，不再改版本号；
 合入本版前先确认 `main` 上已有 tag `v0.0.0.4`，没有就停下说明、不要合入（D-V-22）。
-验收单两处待裁决的采纳结论：`ENGINE_RULES_VERSION` 由 1 升 2（§2.4，D-T-48）；
+验收单两处待裁决的采纳结论：`ENGINE_RULES_VERSION` 由 1 升 2（§2.4，D-T-49）；
 10 年跑批墙钟门禁冻结 **10 秒**（release、本机，§6，合入时补进 tech §4.4）。
 
 ## 1. sim-protocol 既有类型不变项
@@ -79,13 +79,13 @@ RNG 抽取点同步扩展：K1 按行主序对**每个空区划格**（任一类
 金额显示沿用已裁决口径：`formatYuan` 绝对值向下取整（¥10.80 显示 ¥10、¥21.60 显示 ¥21、¥16.20 显示 ¥16），
 不为显示改已上线代码（验收条 3 真包冒烟即按此写）。
 
-### 2.4 ENGINE_RULES_VERSION 由 1 升 2（PM 待裁决采纳，D-T-48）
+### 2.4 ENGINE_RULES_VERSION 由 1 升 2（PM 待裁决采纳，D-T-49）
 
 本版关 E1 并引入需求/岗位/三类计税，模拟规则实质变化，`ENGINE_RULES_VERSION` 1 → **2**，
 此后**每次修改模拟规则即加 1**（写进常量注释，架构分支已落）。本版无磁盘存档、S6 黄金轨迹本版重新生成，
 无拒读旧档与旧哈希对齐问题；`generated.ts` 中常量同步为 2 属预期漂移。
 
-## 3. 协议新增：MonthRecord 两税字段与 HudSnapshot.unemployment_bp（D-T-48）
+## 3. 协议新增：MonthRecord 两税字段与 HudSnapshot.unemployment_bp（D-T-49）
 
 `MonthRecord` 在 `residential_tax_cents` 之后、`road_upkeep_cents` 之前插入两字段
 （`crates/sim-protocol/src/types.rs`，派生 Serialize/Deserialize/TS，标 `#[ts(type = "number")]`，
@@ -171,7 +171,7 @@ bridge.ts 校验、mock 薄桩默认 `unemployment_bp: 0`（需求三项默认�
   退出码、参数错误处理同 `run`。门禁（release、本机）：以 `opening_standard` 跑 1 游戏年
   （`--ticks 3600`）测，**平均 ≤ 2000 us、最坏 ≤ 8000 us**，full 档由 check.mjs 调用本命令解析两行判定；
   10 年跑批（`run --months 120`，seed 1，opening_standard）墙钟由 check.mjs 量测进程全程，
-  **≤ 10 秒**判过（本版冻结值，tech §4.4 合入时补写，D-T-22/D-T-48）。
+  **≤ 10 秒**判过（本版冻结值，tech §4.4 合入时补写，D-T-22/D-T-49）。
   S6 黄金轨迹本版重生成：`tests/golden/s6.json` 由测试在合入时按既有三次运行取法组装
   （`engineRulesVersion` 此时为 2），架构分支不重生成（预期与现行 s6.json 不一致，属本版正常变化）。
 
@@ -204,7 +204,7 @@ rules_profile 解析失败改判失败、给「到期仍开启」判断补 node 
 在各角色收尾报告中写明。
 合入 v0.0.1.0 时由架构代提交 PM 的 5 个文件（`docs/iterations/v0.0.1.0.md` 新增，以及
 `roadmap.md`、`final-plan.md`、`product-plan.md` §9、`decisions.md` 的 D-V-24 来源列与 D-V-25 等处——
-架构分支只加了 D-T-48 一行，不带 PM 改动；且注意 PM 工作树里旧的 `iterations/v0.0.0.4.md` 基点较旧，
+架构分支只加了 D-T-49 一行，不带 PM 改动；且注意 PM 工作树里旧的 `iterations/v0.0.0.4.md` 基点较旧，
 代提交时**不要**用它覆盖 main 已打包收尾的版本），合入前确认 `main` 上已有 tag `v0.0.0.4`；
 同一步由架构把 10 秒门禁值补写 `docs/tech-architecture.md` §4.4。
 遗留：架构分支上黄金轨迹相关测试（旧 s6.json、`engineRulesVersion=1` 断言）预期失败，属本版规则升版的

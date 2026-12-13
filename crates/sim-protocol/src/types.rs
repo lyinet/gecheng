@@ -134,7 +134,7 @@ pub struct TileSnapshot {
     pub rotation: u8,
 }
 
-/// 单个月的月结收支记录（sim-rules §7.3；v0.0.0.4 起随 HudSnapshot 下发；v0.0.1.0 扩商业、工业税，D-T-48）
+/// 单个月的月结收支记录（sim-rules §7.3；v0.0.0.4 起随 HudSnapshot 下发；v0.0.1.0 扩商业、工业税，D-T-49）
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct MonthRecord {
     pub year: u32,

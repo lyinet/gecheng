@@ -118,7 +118,7 @@ export class MockSimBridge implements SimBridge {
       // 薄桩只注入不计算：默认空月度表，注入帧原样透传（含三数对不上的故意注入）
       monthly_records: [],
       population: 0,
-      // 失业率薄桩默认 0（v0.0.1.0，D-T-48）：注入帧原样透传，前端只显示不计算
+      // 失业率薄桩默认 0（v0.0.1.0，D-T-49）：注入帧原样透传，前端只显示不计算
       unemployment_bp: 0,
       happiness_avg: null,
       demand_r: 0,
