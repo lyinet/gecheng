@@ -2,9 +2,7 @@
 //!
 //! Tauri 命令只负责把参数转进来、把结果/帧转出去；业务与校验都在这里做，供单测直接覆盖。
 
-use sim_core::save::{
-    decode_state_payload_at_version, encode_state_payload, SAVE_SCHEMA_VERSION,
-};
+use sim_core::save::{decode_state_payload_at_version, encode_state_payload, SAVE_SCHEMA_VERSION};
 use sim_core::SimEngine;
 use sim_protocol::types::{
     check_safe_u64, CommandResult, FullSnapshot, IpcError, IpcErrorCode, SimCommand, SimSpeed,
@@ -139,9 +137,11 @@ impl SimService {
     /// 用 payload 替换当前引擎（读档）：保留状态内倍速并同步节拍器，
     /// 返回恢复后的状态哈希。引擎侧 `city_epoch` 前进、`state_seq` 归零，前端据此拉全量。
     pub fn load_payload(&mut self, payload: &[u8]) -> Result<String, IpcError> {
-        let state = decode_state_payload_at_version(SAVE_SCHEMA_VERSION, payload).map_err(|e| IpcError {
-            code: IpcErrorCode::InternalError,
-            message: e.to_string(),
+        let state = decode_state_payload_at_version(SAVE_SCHEMA_VERSION, payload).map_err(|e| {
+            IpcError {
+                code: IpcErrorCode::InternalError,
+                message: e.to_string(),
+            }
         })?;
         let engine = SimEngine::from_state(state).map_err(|e| IpcError {
             code: IpcErrorCode::InternalError,

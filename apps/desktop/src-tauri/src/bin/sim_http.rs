@@ -60,8 +60,7 @@ fn main() {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(8787);
-    let service =
-        SimService::new(DEFAULT_CITY_SEED, "city-browser").expect("初始化模拟内核失败");
+    let service = SimService::new(DEFAULT_CITY_SEED, "city-browser").expect("初始化模拟内核失败");
     let state = Arc::new(ServerState {
         service: Mutex::new(service),
         frames: Mutex::new(VecDeque::new()),
@@ -107,7 +106,11 @@ fn handle_connection(mut stream: TcpStream, state: Arc<ServerState>) {
     let (method, path, body) = match read_request(&mut stream) {
         Ok(v) => v,
         Err(message) => {
-            respond(&mut stream, 400, json!({ "code": "BadRequest", "message": message }));
+            respond(
+                &mut stream,
+                400,
+                json!({ "code": "BadRequest", "message": message }),
+            );
             return;
         }
     };
@@ -131,8 +134,7 @@ fn route(state: &ServerState, method: &str, raw_path: &str, body: &[u8]) -> (u16
             }
             return Ok(Value::Object(Map::new()));
         }
-        serde_json::from_slice(body)
-            .map_err(|e| bad_request(&format!("请求体不是合法 JSON: {e}")))
+        serde_json::from_slice(body).map_err(|e| bad_request(&format!("请求体不是合法 JSON: {e}")))
     };
 
     match (method, path) {
@@ -181,21 +183,20 @@ fn route(state: &ServerState, method: &str, raw_path: &str, body: &[u8]) -> (u16
                 Ok(v) => v,
                 Err(e) => return e,
             };
-            let speed: SimSpeed = match serde_json::from_value(
-                value.get("speed").cloned().unwrap_or(Value::Null),
-            ) {
-                Ok(s) => s,
-                Err(e) => return bad_request(&format!("speed 字段不合法: {e}")),
-            };
+            let speed: SimSpeed =
+                match serde_json::from_value(value.get("speed").cloned().unwrap_or(Value::Null)) {
+                    Ok(s) => s,
+                    Err(e) => return bad_request(&format!("speed 字段不合法: {e}")),
+                };
             match with_service(state, |service| {
                 service
                     .set_speed(speed)
                     .map(|v| serde_json::to_value(v).unwrap_or(Value::Null))
             }) {
                 Ok(frame_value) => {
-                    if let Ok(frame) =
-                        serde_json::from_value::<sim_protocol::types::StateFrame>(frame_value.clone())
-                    {
+                    if let Ok(frame) = serde_json::from_value::<sim_protocol::types::StateFrame>(
+                        frame_value.clone(),
+                    ) {
                         state.broadcast(frame);
                     }
                     (200, frame_value)
@@ -320,9 +321,23 @@ fn with_service<T, F: FnOnce(&mut SimService) -> Result<T, sim_protocol::types::
     }
 }
 
-fn with_service_outcome<F>(state: &ServerState, f: F) -> Result<(sim_protocol::types::CommandResult, Option<sim_protocol::types::StateFrame>), (u16, Value)>
+fn with_service_outcome<F>(
+    state: &ServerState,
+    f: F,
+) -> Result<
+    (
+        sim_protocol::types::CommandResult,
+        Option<sim_protocol::types::StateFrame>,
+    ),
+    (u16, Value),
+>
 where
-    F: FnOnce(&mut SimService) -> Result<gecheng_desktop_lib::service::DispatchOutcome, sim_protocol::types::IpcError>,
+    F: FnOnce(
+        &mut SimService,
+    ) -> Result<
+        gecheng_desktop_lib::service::DispatchOutcome,
+        sim_protocol::types::IpcError,
+    >,
 {
     with_service(state, |service| f(service).map(|o| (o.result, o.frame)))
 }
