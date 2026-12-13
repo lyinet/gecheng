@@ -9,6 +9,7 @@ import {
   type TileSnapshot,
   type ZoneKind,
 } from "@gecheng/shared-protocol";
+import { SCENE_COLORS } from "./palette";
 
 /**
  * 2×2 核心设施 def_id 名单（命中任一即触发推土机轻确认，v0.0.0.2 §2.3 第 5 条）
@@ -46,6 +47,57 @@ export const FINANCE_DRAWER_WIDTH_PX = 340;
 
 /** 尚无月结记录时的空表提示文案 */
 export const FINANCE_EMPTY_MESSAGE = "还没有月结记录";
+
+/** RCI 需求条刻度下限 */
+export const DEMAND_MIN = -100;
+
+/** RCI 需求条刻度上限 */
+export const DEMAND_MAX = 100;
+
+/** 失业率万分比下限（0.0%） */
+export const UNEMPLOYMENT_BP_MIN = 0;
+
+/** 失业率万分比上限（100.0%） */
+export const UNEMPLOYMENT_BP_MAX = 10_000;
+
+export type FinanceTableColumnKey =
+  | "month"
+  | "residential_tax"
+  | "commercial_tax"
+  | "industrial_tax"
+  | "road_upkeep"
+  | "net";
+
+export interface FinanceTableColumnDef {
+  readonly key: FinanceTableColumnKey;
+  readonly label: string;
+  readonly testId?: string;
+}
+
+/** 财政抽屉月度表 6 列有序定义（验收单 §2.3 & ipc-v0.0.1.0 §7） */
+export const FINANCE_TABLE_COLUMNS: ReadonlyArray<FinanceTableColumnDef> = [
+  { key: "month", label: "月份" },
+  { key: "residential_tax", label: "住宅税" },
+  { key: "commercial_tax", label: "商业税", testId: "finance-col-commercial-tax" },
+  { key: "industrial_tax", label: "工业税", testId: "finance-col-industrial-tax" },
+  { key: "road_upkeep", label: "道路维护" },
+  { key: "net", label: "净收支" },
+] as const;
+
+export type DemandBarDirection = "positive" | "negative" | "neutral";
+
+export interface DemandBarMetrics {
+  /** 裁剪到 [-100, 100] 的整数需求值 */
+  value: number;
+  /** 相对 0 中线的方向 */
+  direction: DemandBarDirection;
+  /** 在对应半轴（0..100）上的填充百分比 */
+  fillPercent: number;
+  /** 在整条轨道（-100..100）上的高度百分比（0..50） */
+  barHeightPercent: number;
+  /** 0 刻度中线位置百分比（恒为 50） */
+  centerPercent: 50;
+}
 
 /**
  * 支持传入全量/增量 Map 或 TileSnapshot 数组（含稀疏脏地块数组）
@@ -545,4 +597,78 @@ export function resolveSpaceToggleSpeed(
     nextSpeed: "paused",
     nextLastRunningSpeed: currentSpeed,
   };
+}
+
+/**
+ * 照帧 hud.unemployment_bp（万分比 0..=10000）原样换算为百分数字符串：
+ * 严格向下取整到 1 位小数（0→0.0%、500→5.0%、1666→16.6%、3589→35.8%、10000→100.0%）
+ */
+export function formatUnemploymentBp(unemploymentBp: number): string {
+  if (!Number.isFinite(unemploymentBp)) {
+    return "0.0%";
+  }
+  const clamped = Math.min(
+    UNEMPLOYMENT_BP_MAX,
+    Math.max(UNEMPLOYMENT_BP_MIN, Math.trunc(unemploymentBp)),
+  );
+  const tenths = Math.floor(clamped / 10);
+  const integerPart = Math.floor(tenths / 10);
+  const decimalPart = tenths % 10;
+  return `${integerPart}.${decimalPart}%`;
+}
+
+/**
+ * 将内核需求值裁剪到 [-100, 100] 整数区间（非法值回退 0）
+ */
+export function clampDemandValue(value: number): number {
+  if (!Number.isFinite(value)) {
+    return 0;
+  }
+  return Math.min(DEMAND_MAX, Math.max(DEMAND_MIN, Math.trunc(value)));
+}
+
+/**
+ * 计算 RCI 单柱需求条渲染参数：刻度 -100..100，0 固定位于中线（50%）
+ * 正值向上延伸，负值向下延伸，0 不填充
+ */
+export function computeDemandBarMetrics(value: number): DemandBarMetrics {
+  const clamped = clampDemandValue(value);
+  const absVal = Math.abs(clamped);
+  const direction: DemandBarDirection =
+    clamped > 0 ? "positive" : clamped < 0 ? "negative" : "neutral";
+  return {
+    value: clamped,
+    direction,
+    fillPercent: absVal,
+    barHeightPercent: absVal / 2,
+    centerPercent: 50,
+  };
+}
+
+/**
+ * 按区划类别返回空区划地块的 24-bit 渲染色值（住宅暖绿 / 商业天蓝 / 工业暖黄）
+ */
+export function getZoneTileColorHex(zone: ZoneKind): number {
+  if (zone === "commercial") {
+    return SCENE_COLORS.zoneCommercial;
+  }
+  if (zone === "industrial") {
+    return SCENE_COLORS.zoneIndustrial;
+  }
+  return SCENE_COLORS.zoneResidential;
+}
+
+/**
+ * 按快照 def_id 解析成品建筑对应的实例化桶键；未知型号回退 res_lv1
+ */
+export function resolveBuildingBucketKey(
+  defId: string | null | undefined,
+  availableDefs?: { has(key: string): boolean },
+): string {
+  if (typeof defId === "string" && defId.length > 0) {
+    if (!availableDefs || availableDefs.has(defId)) {
+      return defId;
+    }
+  }
+  return "res_lv1";
 }

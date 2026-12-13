@@ -59,6 +59,38 @@ export const FALLBACK_RES_LV1_VISUAL_SPEC: ProceduralVisualSpec = {
   ],
 };
 
+/** 0.0.1.0 内置 1 级商业回退规格（与 packages/game-data/buildings.json 对齐） */
+export const FALLBACK_COM_LV1_VISUAL_SPEC: ProceduralVisualSpec = {
+  footprint: [1, 1],
+  color: "com_blue",
+  levels: [{ level: 1, floors: 1, window_density: 0.45 }],
+  parts: [
+    {
+      shape: "box",
+      size: [0.82, 0.86, 0.82],
+      offset: [0.0, 0.43, 0.0],
+      material: "body",
+      color: "com_blue",
+    },
+  ],
+};
+
+/** 0.0.1.0 内置 1 级工业回退规格（与 packages/game-data/buildings.json 对齐） */
+export const FALLBACK_IND_LV1_VISUAL_SPEC: ProceduralVisualSpec = {
+  footprint: [1, 1],
+  color: "ind_amber",
+  levels: [{ level: 1, floors: 1, window_density: 0.15 }],
+  parts: [
+    {
+      shape: "box",
+      size: [0.88, 0.68, 0.88],
+      offset: [0.0, 0.34, 0.0],
+      material: "body",
+      color: "ind_amber",
+    },
+  ],
+};
+
 /** 按单个 VisualPartSpec 生成已应用偏移与顶点色的非索引 BufferGeometry */
 function createPartGeometry(part: VisualPartSpec): BufferGeometry {
   const [sx, sy, sz] = part.size;
@@ -236,6 +268,98 @@ export function buildMergedVisualSpecGeometry(
       createPartGeometry(plinthPart),
       createPartGeometry(roofPart),
       createPartGeometry(roofCapPart),
+    );
+  }
+
+  // 为 1 级商业合入商业底座、橱窗玻璃带、入口雨棚与平顶女儿墙，保持单 InstancedMesh 1 DrawCall
+  if (defId === "com_lv1") {
+    const plinthPart: VisualPartSpec = {
+      shape: "box",
+      size: [0.88, 0.08, 0.88],
+      offset: [0, 0.04, 0],
+      material: "body",
+      color: "#cbd5e1",
+    };
+    const awningPart: VisualPartSpec = {
+      shape: "box",
+      size: [0.64, 0.06, 0.16],
+      offset: [0, 0.28, 0.44],
+      material: "body",
+      color: "#1d4ed8",
+    };
+    const glassBandPart: VisualPartSpec = {
+      shape: "box",
+      size: [0.85, 0.16, 0.85],
+      offset: [0, 0.56, 0],
+      material: "body",
+      color: "#dbeafe",
+    };
+    const parapetPart: VisualPartSpec = {
+      shape: "box",
+      size: [0.86, 0.1, 0.86],
+      offset: [0, 0.91, 0],
+      material: "body",
+      color: "#2563eb",
+    };
+    const roofUnitPart: VisualPartSpec = {
+      shape: "box",
+      size: [0.34, 0.12, 0.34],
+      offset: [-0.14, 1.0, -0.14],
+      material: "body",
+      color: "#94a3b8",
+    };
+    bodyGeos.push(
+      createPartGeometry(plinthPart),
+      createPartGeometry(awningPart),
+      createPartGeometry(glassBandPart),
+      createPartGeometry(parapetPart),
+      createPartGeometry(roofUnitPart),
+    );
+  }
+
+  // 为 1 级工业合入厂房水泥台、锯齿屋顶与工业烟囱，保持单 InstancedMesh 1 DrawCall
+  if (defId === "ind_lv1") {
+    const slabPart: VisualPartSpec = {
+      shape: "box",
+      size: [0.92, 0.08, 0.92],
+      offset: [0, 0.04, 0],
+      material: "body",
+      color: "#64748b",
+    };
+    const sawtoothA: VisualPartSpec = {
+      shape: "box",
+      size: [0.86, 0.14, 0.24],
+      offset: [0, 0.74, -0.22],
+      material: "body",
+      color: "#92400e",
+    };
+    const sawtoothB: VisualPartSpec = {
+      shape: "box",
+      size: [0.86, 0.14, 0.24],
+      offset: [0, 0.74, 0.18],
+      material: "body",
+      color: "#92400e",
+    };
+    const chimneyPart: VisualPartSpec = {
+      shape: "cylinder",
+      size: [0.16, 0.48, 0.16],
+      offset: [0.28, 0.88, -0.26],
+      material: "body",
+      color: "#475569",
+    };
+    const chimneyCapPart: VisualPartSpec = {
+      shape: "cylinder",
+      size: [0.2, 0.06, 0.2],
+      offset: [0.28, 1.13, -0.26],
+      material: "body",
+      color: "#b45309",
+    };
+    bodyGeos.push(
+      createPartGeometry(slabPart),
+      createPartGeometry(sawtoothA),
+      createPartGeometry(sawtoothB),
+      createPartGeometry(chimneyPart),
+      createPartGeometry(chimneyCapPart),
     );
   }
 

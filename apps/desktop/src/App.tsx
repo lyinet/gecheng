@@ -4,7 +4,9 @@ import {
   BANKRUPT_MESSAGE,
   CityViewport,
   FINANCE_EMPTY_MESSAGE,
+  FINANCE_TABLE_COLUMNS,
   ZONE_UNIT_COST_CENTS,
+  computeDemandBarMetrics,
   expandRectTiles,
   expandRoadPath,
   formatGameDate,
@@ -12,6 +14,7 @@ import {
   formatPopulation,
   formatShortfall,
   formatSignedCurrencyYuan,
+  formatUnemploymentBp,
   formatYuan,
   needsBulldozeConfirm,
   previewRoadCost,
@@ -36,6 +39,7 @@ import {
   type StateFrame,
   type TileCoord,
   type TileSnapshot,
+  type ZoneKind,
 } from "@gecheng/shared-protocol";
 import { createSimBridge, type BridgeBundle } from "./bridge/create-bridge";
 
@@ -45,7 +49,66 @@ declare global {
   }
 }
 
-type ActiveTool = "none" | "road" | "zone_residential" | "bulldoze";
+type ZoneTool = "zone_residential" | "zone_commercial" | "zone_industrial";
+type BuildTool = "road" | ZoneTool | "bulldoze";
+type ActiveTool = "none" | BuildTool;
+
+interface ZoneToolMeta {
+  readonly tool: ZoneTool;
+  readonly zone: ZoneKind;
+  readonly label: string;
+  readonly name: string;
+  readonly modeLabel: string;
+  readonly testId: string;
+  readonly buttonClass: string;
+}
+
+const ZONE_TOOL_METAS: ReadonlyArray<ZoneToolMeta> = [
+  {
+    tool: "zone_residential",
+    zone: "residential",
+    label: "住宅区",
+    name: "住宅区划",
+    modeLabel: "区划模式",
+    testId: "tool-zone-residential",
+    buttonClass: "tool-button-zone",
+  },
+  {
+    tool: "zone_commercial",
+    zone: "commercial",
+    label: "商业区",
+    name: "商业区划",
+    modeLabel: "商业区划",
+    testId: "tool-zone-commercial",
+    buttonClass: "tool-button-zone-commercial",
+  },
+  {
+    tool: "zone_industrial",
+    zone: "industrial",
+    label: "工业区",
+    name: "工业区划",
+    modeLabel: "工业区划",
+    testId: "tool-zone-industrial",
+    buttonClass: "tool-button-zone-industrial",
+  },
+];
+
+const ZONE_TOOL_META_MAP: Readonly<Record<ZoneTool, ZoneToolMeta>> = {
+  zone_residential: ZONE_TOOL_METAS[0]!,
+  zone_commercial: ZONE_TOOL_METAS[1]!,
+  zone_industrial: ZONE_TOOL_METAS[2]!,
+};
+
+function getZoneToolMeta(tool: ActiveTool): ZoneToolMeta | null {
+  if (
+    tool === "zone_residential" ||
+    tool === "zone_commercial" ||
+    tool === "zone_industrial"
+  ) {
+    return ZONE_TOOL_META_MAP[tool];
+  }
+  return null;
+}
 
 interface ToastMessage {
   text: string;
@@ -59,14 +122,14 @@ interface HoverReadout {
 }
 
 interface ActiveDragSession {
-  tool: "road" | "zone_residential" | "bulldoze";
+  tool: BuildTool;
   start: TileCoord;
   end: TileCoord;
   bend: BendDirection;
 }
 
 interface BuildPreviewBanner {
-  tool: "road" | "zone_residential" | "bulldoze";
+  tool: BuildTool;
   text: string;
   insufficient: boolean;
   bend?: BendDirection;
@@ -179,11 +242,19 @@ function evaluateLocalHover(
         : visual?.kind === "building"
           ? tile?.def_id === "res_lv1"
             ? "住宅 1 级"
-            : "建筑地块"
+            : tile?.def_id === "com_lv1"
+              ? "商业 1 级"
+              : tile?.def_id === "ind_lv1"
+                ? "工业 1 级"
+                : "建筑地块"
           : visual?.kind === "road"
             ? "普通道路"
             : visual?.kind === "zone"
-              ? "住宅区划"
+              ? visual.zone === "commercial"
+                ? "商业区划"
+                : visual.zone === "industrial"
+                  ? "工业区划"
+                  : "住宅区划"
               : tile?.terrain === "water"
                 ? "水域"
                 : "空地（平原）";
@@ -238,7 +309,8 @@ function evaluateLocalHover(
     };
   }
 
-  const unitCostCents = tool === "zone_residential" ? ZONE_COST_CENTS : ROAD_COST_CENTS;
+  const zoneMeta = getZoneToolMeta(tool);
+  const unitCostCents = zoneMeta ? ZONE_COST_CENTS : ROAD_COST_CENTS;
   if (hud && hud.treasury_cents < unitCostCents) {
     return {
       coord,
@@ -247,11 +319,11 @@ function evaluateLocalHover(
     };
   }
 
-  if (tool === "zone_residential") {
+  if (zoneMeta) {
     return {
       coord,
       status: "valid",
-      summary: `(${coord.x}, ${coord.y}) · 住宅区划 ${formatYuan(ZONE_COST_CENTS)}（拖拽框选）`,
+      summary: `(${coord.x}, ${coord.y}) · ${zoneMeta.name} ${formatYuan(ZONE_COST_CENTS)}（拖拽框选）`,
     };
   }
 
@@ -318,7 +390,7 @@ export function App() {
       viewportRef.current?.setHoverPreviewStatus(readout.status);
     } else {
       viewportRef.current?.setHoverPreviewStatus(
-        tool === "road" || tool === "zone_residential" ? "valid" : "inspect",
+        tool === "road" || getZoneToolMeta(tool) !== null ? "valid" : "inspect",
       );
     }
   }, []);
@@ -359,7 +431,8 @@ export function App() {
       return;
     }
 
-    if (session.tool === "zone_residential") {
+    const zoneMeta = getZoneToolMeta(session.tool);
+    if (zoneMeta) {
       const rectCoords = expandRectTiles(session.start, session.end);
       const preview = previewZoneCost(rectCoords, tileCache, treasuryCents, ZONE_COST_CENTS);
       const buildableSet = new Set(preview.buildableTiles.map((c) => `${c.x},${c.y}`));
@@ -369,13 +442,13 @@ export function App() {
       }));
       viewportRef.current?.setPreviewTiles(items);
 
-      const baseText = `住宅区划 ${preview.buildableCount} 格 · 预计 ${formatYuan(preview.costCents)}`;
+      const baseText = `${zoneMeta.name} ${preview.buildableCount} 格 · 预计 ${formatYuan(preview.costCents)}`;
       const bannerText = preview.affordable
         ? baseText
         : `${baseText} · ${formatShortfall(preview.costCents, treasuryCents)}`;
 
       setPreviewBanner({
-        tool: "zone_residential",
+        tool: session.tool,
         text: bannerText,
         insufficient: !preview.affordable,
       });
@@ -471,7 +544,7 @@ export function App() {
   }, [clearPendingConfirm]);
 
   const selectTool = useCallback(
-    (target: "road" | "zone_residential" | "bulldoze") => {
+    (target: BuildTool) => {
       clearPendingConfirm();
       if (dragSessionRef.current) {
         cancelDragAndExitTool(false);
@@ -653,7 +726,7 @@ export function App() {
 
     const handleBuildDragStart = (coord: TileCoord) => {
       const tool = activeToolRef.current;
-      if (tool !== "road" && tool !== "zone_residential" && tool !== "bulldoze") return;
+      if (tool === "none") return;
       // 开始新框选时自动收起旧的推土机轻确认框
       if (pendingConfirmRef.current) {
         clearPendingConfirm();
@@ -725,12 +798,13 @@ export function App() {
         return;
       }
 
-      if (session.tool === "zone_residential") {
+      const zoneMeta = getZoneToolMeta(session.tool);
+      if (zoneMeta) {
         syncDragPreview(null);
-        // 住宅区划框选松手只发 1 条 PlaceZoneRect，扣款与结果严格以内核回执为准
+        // 住宅/商业/工业区划框选松手只发 1 条 PlaceZoneRect，扣款与结果严格以内核回执为准
         const result = await bundle.bridge.dispatch({
           type: "PlaceZoneRect",
-          zone: "residential",
+          zone: zoneMeta.zone,
           start: session.start,
           end: finalEnd,
         });
@@ -743,7 +817,7 @@ export function App() {
 
         if (result.accepted_tiles.length > 0) {
           showToast({
-            text: `已划定 ${result.accepted_tiles.length} 格住宅区（花费 ${formatYuan(result.total_cost_cents)}）`,
+            text: `已划定 ${result.accepted_tiles.length} 格${zoneMeta.label}（花费 ${formatYuan(result.total_cost_cents)}）`,
             tone: "success",
           });
           return;
@@ -873,11 +947,12 @@ export function App() {
   };
 
   const modeAttr = activeTool === "none" ? "inspect" : "build";
+  const activeZoneMeta = getZoneToolMeta(activeTool);
   const modeLabel =
     activeTool === "road"
       ? "道路模式"
-      : activeTool === "zone_residential"
-        ? "区划模式"
+      : activeZoneMeta
+        ? activeZoneMeta.modeLabel
         : activeTool === "bulldoze"
           ? "拆除模式"
           : "检查模式";
@@ -885,6 +960,32 @@ export function App() {
   const monthlyRows = useMemo(
     () => selectRecentMonthlyRecords(hud?.monthly_records ?? []),
     [hud?.monthly_records],
+  );
+  const demandBars = useMemo(
+    () => [
+      {
+        key: "r",
+        shortLabel: "R",
+        name: "住宅需求",
+        testId: "hud-demand-r",
+        metrics: computeDemandBarMetrics(hud?.demand_r ?? 0),
+      },
+      {
+        key: "c",
+        shortLabel: "C",
+        name: "商业需求",
+        testId: "hud-demand-c",
+        metrics: computeDemandBarMetrics(hud?.demand_c ?? 0),
+      },
+      {
+        key: "i",
+        shortLabel: "I",
+        name: "工业需求",
+        testId: "hud-demand-i",
+        metrics: computeDemandBarMetrics(hud?.demand_i ?? 0),
+      },
+    ],
+    [hud?.demand_r, hud?.demand_c, hud?.demand_i],
   );
 
   return (
@@ -913,6 +1014,50 @@ export function App() {
             <span className="hud-value" data-testid="hud-population">
               {hud ? formatPopulation(hud.population) : "0"}
             </span>
+          </div>
+          <div className="hud-item">
+            <span className="hud-label">失业率</span>
+            <span className="hud-value" data-testid="hud-unemployment">
+              {hud ? formatUnemploymentBp(hud.unemployment_bp) : "0.0%"}
+            </span>
+          </div>
+          <div className="hud-demand-group" role="group" aria-label="RCI 需求条（-100 到 100）">
+            {demandBars.map((bar) => {
+              const fillStyle =
+                bar.metrics.direction === "positive"
+                  ? { bottom: "50%", height: `${bar.metrics.barHeightPercent}%` }
+                  : bar.metrics.direction === "negative"
+                    ? { top: "50%", height: `${bar.metrics.barHeightPercent}%` }
+                    : { bottom: "50%", height: "0%" };
+              return (
+                <div
+                  key={bar.key}
+                  className={`hud-demand-item hud-demand-${bar.key}`}
+                  data-testid={bar.testId}
+                  data-value={String(bar.metrics.value)}
+                  data-direction={bar.metrics.direction}
+                  role="meter"
+                  aria-label={`${bar.name} ${bar.metrics.value}`}
+                  aria-valuemin={-100}
+                  aria-valuemax={100}
+                  aria-valuenow={bar.metrics.value}
+                  title={`${bar.name}：${bar.metrics.value}（范围 -100..100，0 在中线）`}
+                >
+                  <div className="hud-demand-track">
+                    <span className="hud-demand-zero-line" aria-hidden="true" />
+                    <span
+                      className="hud-demand-fill"
+                      data-direction={bar.metrics.direction}
+                      style={fillStyle}
+                    />
+                  </div>
+                  <div className="hud-demand-meta">
+                    <span className="hud-demand-letter">{bar.shortLabel}</span>
+                    <span className="hud-demand-num">{bar.metrics.value}</span>
+                  </div>
+                </div>
+              );
+            })}
           </div>
           <div className="hud-item">
             <span className="hud-label">上月净收支</span>
@@ -1078,18 +1223,21 @@ export function App() {
           >
             普通道路（{formatYuan(ROAD_COST_CENTS)}）
           </button>
-          <button
-            type="button"
-            className="tool-button tool-button-zone"
-            data-testid="tool-zone-residential"
-            data-active={activeTool === "zone_residential" ? "true" : "false"}
-            onClick={(event) => {
-              event.currentTarget.blur();
-              selectTool("zone_residential");
-            }}
-          >
-            住宅区（{formatYuan(ZONE_COST_CENTS)}）
-          </button>
+          {ZONE_TOOL_METAS.map((meta) => (
+            <button
+              key={meta.tool}
+              type="button"
+              className={`tool-button ${meta.buttonClass}`}
+              data-testid={meta.testId}
+              data-active={activeTool === meta.tool ? "true" : "false"}
+              onClick={(event) => {
+                event.currentTarget.blur();
+                selectTool(meta.tool);
+              }}
+            >
+              {meta.label}（{formatYuan(ZONE_COST_CENTS)}）
+            </button>
+          ))}
           <button
             type="button"
             className="tool-button tool-button-bulldoze"
@@ -1137,10 +1285,16 @@ export function App() {
               <table className="finance-table" data-testid="finance-table">
                 <thead>
                   <tr>
-                    <th scope="col">月份</th>
-                    <th scope="col" className="finance-num-col">住宅税</th>
-                    <th scope="col" className="finance-num-col">道路维护</th>
-                    <th scope="col" className="finance-num-col">净收支</th>
+                    {FINANCE_TABLE_COLUMNS.map((col) => (
+                      <th
+                        key={col.key}
+                        scope="col"
+                        className={col.key === "month" ? undefined : "finance-num-col"}
+                        data-testid={col.testId}
+                      >
+                        {col.label}
+                      </th>
+                    ))}
                   </tr>
                 </thead>
                 <tbody>
@@ -1161,6 +1315,12 @@ export function App() {
                         <td>{formatMonthLabel(record.year, record.month)}</td>
                         <td className="finance-num-col">
                           {formatYuan(record.residential_tax_cents)}
+                        </td>
+                        <td className="finance-num-col">
+                          {formatYuan(record.commercial_tax_cents)}
+                        </td>
+                        <td className="finance-num-col">
+                          {formatYuan(record.industrial_tax_cents)}
                         </td>
                         <td className="finance-num-col">
                           {formatYuan(record.road_upkeep_cents)}

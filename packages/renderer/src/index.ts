@@ -37,6 +37,8 @@ import {
 } from "@gecheng/shared-protocol";
 import {
   getRoadSliceUvOffset,
+  getZoneTileColorHex,
+  resolveBuildingBucketKey,
   resolveTileVisualKind,
   selectRoadSliceIndex,
 } from "./build-math";
@@ -45,6 +47,8 @@ import {
   type ViewportInteractionMode,
 } from "./camera-controller";
 import {
+  FALLBACK_COM_LV1_VISUAL_SPEC,
+  FALLBACK_IND_LV1_VISUAL_SPEC,
   FALLBACK_RES_LV1_VISUAL_SPEC,
   buildMergedVisualSpecGeometry,
   createConstructionScaffoldGeometry,
@@ -59,6 +63,8 @@ import { SCENE_COLORS } from "./palette";
 export type { ViewportInteractionMode } from "./camera-controller";
 export { VISUAL_COLOR_PALETTE, SCENE_COLORS, resolvePaletteColor } from "./palette";
 export {
+  FALLBACK_COM_LV1_VISUAL_SPEC,
+  FALLBACK_IND_LV1_VISUAL_SPEC,
   FALLBACK_RES_LV1_VISUAL_SPEC,
   FALLBACK_ROAD_VISUAL_SPEC,
   buildMergedVisualSpecGeometry,
@@ -72,12 +78,19 @@ export {
   BANKRUPT_MESSAGE,
   BULLDOZE_CONFIRM_THRESHOLD,
   CORE_2X2_BUILDING_IDS,
+  DEMAND_MAX,
+  DEMAND_MIN,
   FINANCE_DRAWER_WIDTH_PX,
   FINANCE_EMPTY_MESSAGE,
+  FINANCE_TABLE_COLUMNS,
   MAX_MONTHLY_RECORD_ROWS,
   ROAD_REFUND_RATE_PERCENT,
   ROAD_UNIT_COST_CENTS,
+  UNEMPLOYMENT_BP_MAX,
+  UNEMPLOYMENT_BP_MIN,
   ZONE_UNIT_COST_CENTS,
+  clampDemandValue,
+  computeDemandBarMetrics,
   coordToTileIndex,
   expandRectTiles,
   expandRoadPath,
@@ -87,13 +100,16 @@ export {
   formatShortfall,
   formatSignedCurrencyYuan,
   formatSignedYuan,
+  formatUnemploymentBp,
   formatYuan,
   getRoadSliceUvOffset,
+  getZoneTileColorHex,
   isCore2x2BuildingId,
   isInMapBounds,
   needsBulldozeConfirm,
   previewRoadCost,
   previewZoneCost,
+  resolveBuildingBucketKey,
   resolveSpaceToggleSpeed,
   resolveTileVisualKind,
   selectRecentMonthlyRecords,
@@ -102,6 +118,10 @@ export {
   type BulldozeConfirmOptions,
   type BulldozeConfirmResult,
   type Core2x2BuildingId,
+  type DemandBarDirection,
+  type DemandBarMetrics,
+  type FinanceTableColumnDef,
+  type FinanceTableColumnKey,
   type RoadCostPreview,
   type RunningSimSpeed,
   type SpaceToggleSpeedResult,
@@ -160,9 +180,9 @@ const PREVIEW_COLOR_VALID = new Color(SCENE_COLORS.hoverValid);
 const PREVIEW_COLOR_INVALID = new Color(SCENE_COLORS.hoverInvalid);
 const PREVIEW_COLOR_BULLDOZE = new Color(0xf97316);
 
-const ZONE_COLOR_RESIDENTIAL = new Color(SCENE_COLORS.zoneResidential);
-const ZONE_COLOR_COMMERCIAL = new Color(SCENE_COLORS.zoneCommercial);
-const ZONE_COLOR_INDUSTRIAL = new Color(SCENE_COLORS.zoneIndustrial);
+const ZONE_COLOR_RESIDENTIAL = new Color(getZoneTileColorHex("residential"));
+const ZONE_COLOR_COMMERCIAL = new Color(getZoneTileColorHex("commercial"));
+const ZONE_COLOR_INDUSTRIAL = new Color(getZoneTileColorHex("industrial"));
 
 interface BuildingInstanceBucket {
   readonly defId: string;
@@ -634,7 +654,7 @@ export class CityViewport {
         removeFromRoad(idx);
         removeFromZone(idx);
         removeFromConstructing(idx);
-        const bucketKey = this.buildingBuckets.has(visual.defId) ? visual.defId : "res_lv1";
+        const bucketKey = resolveBuildingBucketKey(visual.defId, this.buildingBuckets);
         const prevDef = this.buildingTileDefMap.get(idx);
         if (prevDef !== bucketKey) {
           removeFromBuilding(idx);
@@ -842,6 +862,12 @@ export class CityViewport {
 
     if (!entries.some((item) => item.id === "res_lv1")) {
       entries.push({ id: "res_lv1", spec: FALLBACK_RES_LV1_VISUAL_SPEC });
+    }
+    if (!entries.some((item) => item.id === "com_lv1")) {
+      entries.push({ id: "com_lv1", spec: FALLBACK_COM_LV1_VISUAL_SPEC });
+    }
+    if (!entries.some((item) => item.id === "ind_lv1")) {
+      entries.push({ id: "ind_lv1", spec: FALLBACK_IND_LV1_VISUAL_SPEC });
     }
 
     for (const { id, spec } of entries) {
