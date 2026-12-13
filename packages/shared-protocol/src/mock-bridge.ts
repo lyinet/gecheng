@@ -115,6 +115,8 @@ export class MockSimBridge implements SimBridge {
       speed: this.speed,
       treasury_cents: this.treasuryCents,
       last_month_net_cents: 0,
+      // 薄桩只注入不计算：默认空月度表，注入帧原样透传（含三数对不上的故意注入）
+      monthly_records: [],
       population: 0,
       happiness_avg: null,
       demand_r: 0,

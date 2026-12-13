@@ -4,11 +4,11 @@ use std::path::PathBuf;
 use sim_protocol::save::{ENGINE_RULES_VERSION, SAVE_SCHEMA_VERSION};
 use sim_protocol::types::{
     AiMode, BendDirection, CommandErrorCode, CommandResult, FullSnapshot, HudSnapshot, IpcError,
-    IpcErrorCode, RejectedTile, ReplayEntry, SimCommand, SimSpeed, StateFrame, TerrainKind,
-    TileCoord, TileOccupancy, TileRejectReason, TileSnapshot, ZoneKind, MAP_HEIGHT, MAP_WIDTH,
-    MAX_SAFE_INT, MIN_SAFE_INT, ROAD_MASK_E, ROAD_MASK_N, ROAD_MASK_S, ROAD_MASK_W, TILE_COUNT,
-    TILE_FLAG_ABANDONED, TILE_FLAG_CONSTRUCTING, TILE_FLAG_NO_POWER, TILE_FLAG_NO_WATER,
-    TILE_FLAG_STALLED,
+    IpcErrorCode, MonthRecord, RejectedTile, ReplayEntry, SimCommand, SimSpeed, StateFrame,
+    TerrainKind, TileCoord, TileOccupancy, TileRejectReason, TileSnapshot, ZoneKind, MAP_HEIGHT,
+    MAP_WIDTH, MAX_SAFE_INT, MIN_SAFE_INT, ROAD_MASK_E, ROAD_MASK_N, ROAD_MASK_S, ROAD_MASK_W,
+    TILE_COUNT, TILE_FLAG_ABANDONED, TILE_FLAG_CONSTRUCTING, TILE_FLAG_NO_POWER,
+    TILE_FLAG_NO_WATER, TILE_FLAG_STALLED,
 };
 use ts_rs::TS;
 
@@ -23,6 +23,7 @@ fn build_generated_ts() -> String {
         TileCoord::decl(),
         BendDirection::decl(),
         TileSnapshot::decl(),
+        MonthRecord::decl(),
         HudSnapshot::decl(),
         StateFrame::decl(),
         FullSnapshot::decl(),

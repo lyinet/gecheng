@@ -52,6 +52,24 @@ flags: number,
  */
 rotation: number, };
 
+export type MonthRecord = { year: number, 
+/**
+ * 月份 1..=12
+ */
+month: number, 
+/**
+ * 住宅税（单位：分）
+ */
+residential_tax_cents: number, 
+/**
+ * 道路维护（单位：分）
+ */
+road_upkeep_cents: number, 
+/**
+ * 净收支 = 住宅税 − 道路维护（单位：分，可为负）
+ */
+net_cents: number, };
+
 export type HudSnapshot = { tick: number, year: number, month: number, day: number, speed: SimSpeed, 
 /**
  * 国库余额（单位：分，¥1 = 100 分）
@@ -60,7 +78,11 @@ treasury_cents: number,
 /**
  * 上月净收支（单位：分）
  */
-last_month_net_cents: number, population: number, 
+last_month_net_cents: number, 
+/**
+ * 最近 12 个月的月度收支记录，内核维护为时间升序（最早在前）；前端展示倒序
+ */
+monthly_records: Array<MonthRecord>, population: number, 
 /**
  * 综合满意度（0..=100；人口为 0 时为 None，前端显示“暂无居民”）
  */
