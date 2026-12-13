@@ -1,0 +1,20 @@
+[package]
+name = "sim-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# 仓内依赖只允许 path（D-T-17）
+sim-core = { path = "../../crates/sim-core" }
+sim-protocol = { path = "../../crates/sim-protocol" }
+serde.workspace = true
+serde_json.workspace = true
+
+[[bin]]
+name = "sim-cli"
+path = "src/main.rs"
