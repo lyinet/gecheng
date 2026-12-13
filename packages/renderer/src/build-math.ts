@@ -3,6 +3,7 @@ import {
   MAP_WIDTH,
   TILE_FLAG_CONSTRUCTING,
   type BendDirection,
+  type MonthRecord,
   type SimSpeed,
   type TileCoord,
   type TileSnapshot,
@@ -36,6 +37,15 @@ export const BULLDOZE_CONFIRM_THRESHOLD = 5;
 
 /** 国库为 ¥0 时内核返回 Bankrupt 对应的界面提示文案（12-12 裁定） */
 export const BANKRUPT_MESSAGE = "国库已用完，无法建造";
+
+/** 财政抽屉月度收支表最多展示行数（最近 12 个月） */
+export const MAX_MONTHLY_RECORD_ROWS = 12;
+
+/** 财政抽屉固定宽度（px，T7、tech-architecture §8.4） */
+export const FINANCE_DRAWER_WIDTH_PX = 340;
+
+/** 尚无月结记录时的空表提示文案 */
+export const FINANCE_EMPTY_MESSAGE = "还没有月结记录";
 
 /**
  * 支持传入全量/增量 Map 或 TileSnapshot 数组（含稀疏脏地块数组）
@@ -465,6 +475,53 @@ export function formatPopulation(population: number): string {
   const safePop = Number.isFinite(population) ? Math.max(0, Math.trunc(population)) : 0;
   return safePop.toLocaleString("en-US");
 }
+
+/**
+ * 将金额（分）按元向下取整并格式化为带符号金额（正数 +¥X、零 ¥0、负数 -¥X）
+ * 正负数均按绝对值向下取整再加符号（Mira Bot 12-13 裁定）
+ */
+export function formatSignedCurrencyYuan(cents: number): string {
+  const yuan = cents < 0 ? -Math.floor(Math.abs(cents) / 100) : Math.floor(cents / 100);
+  if (yuan === 0) return "¥0";
+  const absText = Math.abs(yuan).toLocaleString("en-US");
+  return yuan > 0 ? `+¥${absText}` : `-¥${absText}`;
+}
+
+/** formatSignedCurrencyYuan 的简短别名 */
+export const formatSignedYuan = formatSignedCurrencyYuan;
+
+/**
+ * 照月度记录里的年、月原样格式化月份标签（绝不自行从 tick 换算）
+ */
+export function formatMonthLabel(year: number, month: number): string {
+  const safeYear = Number.isFinite(year) ? Math.max(1, Math.trunc(year)) : 1;
+  const safeMonth = Number.isFinite(month) ? Math.max(1, Math.trunc(month)) : 1;
+  return `第 ${safeYear} 年 ${safeMonth} 月`;
+}
+
+/**
+ * 将内核月度记录按时间倒序排列（最新在最上）并截取最近 maxRows 行（默认 12 行）；
+ * 不修改入参数组，也不对三项金额做任何重算
+ */
+export function selectRecentMonthlyRecords(
+  records: ReadonlyArray<MonthRecord>,
+  maxRows: number = MAX_MONTHLY_RECORD_ROWS,
+): MonthRecord[] {
+  const limit = Number.isFinite(maxRows) ? Math.max(0, Math.trunc(maxRows)) : MAX_MONTHLY_RECORD_ROWS;
+  if (limit === 0 || records.length === 0) return [];
+  return records
+    .map((record, originalIndex) => ({ record, originalIndex }))
+    .sort((a, b) => {
+      if (b.record.year !== a.record.year) return b.record.year - a.record.year;
+      if (b.record.month !== a.record.month) return b.record.month - a.record.month;
+      return b.originalIndex - a.originalIndex;
+    })
+    .slice(0, limit)
+    .map((item) => item.record);
+}
+
+/** selectRecentMonthlyRecords 的兼容别名 */
+export const sortMonthlyRecordsDesc = selectRecentMonthlyRecords;
 
 /**
  * 计算按 Space 键时的暂停/恢复目标倍速，记住上一次非暂停倍速（默认 x1）

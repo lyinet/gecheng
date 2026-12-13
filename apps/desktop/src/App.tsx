@@ -3,18 +3,22 @@ import rawBuildingsData from "@gecheng/game-data/buildings.json";
 import {
   BANKRUPT_MESSAGE,
   CityViewport,
+  FINANCE_EMPTY_MESSAGE,
   ZONE_UNIT_COST_CENTS,
   expandRectTiles,
   expandRoadPath,
   formatGameDate,
+  formatMonthLabel,
   formatPopulation,
   formatShortfall,
+  formatSignedCurrencyYuan,
   formatYuan,
   needsBulldozeConfirm,
   previewRoadCost,
   previewZoneCost,
   resolveSpaceToggleSpeed,
   resolveTileVisualKind,
+  selectRecentMonthlyRecords,
   type HoverPreviewStatus,
   type PreviewTileItem,
   type RunningSimSpeed,
@@ -113,13 +117,6 @@ function isE2eQueryEnabled(): boolean {
 
 function tileIndex(coord: TileCoord): number {
   return coord.y * MAP_WIDTH + coord.x;
-}
-
-function formatSignedCurrencyYuan(cents: number): string {
-  const yuan = cents < 0 ? -Math.floor(Math.abs(cents) / 100) : Math.floor(cents / 100);
-  if (yuan === 0) return "¥0";
-  const abs = Math.abs(yuan).toLocaleString("en-US");
-  return yuan > 0 ? `+¥${abs}` : `-¥${abs}`;
 }
 
 function describeRejectedReason(reason: RejectedTile["reason"]): string {
@@ -294,6 +291,7 @@ export function App() {
   const [hoverReadout, setHoverReadout] = useState<HoverReadout | null>(null);
   const [previewBanner, setPreviewBanner] = useState<BuildPreviewBanner | null>(null);
   const [pendingConfirm, setPendingConfirm] = useState<PendingBulldozeConfirm | null>(null);
+  const [financeDrawerOpen, setFinanceDrawerOpen] = useState<boolean>(false);
 
   const showToast = useCallback(
     (next: ToastMessage | null) => {
@@ -509,6 +507,11 @@ export function App() {
     viewportRef.current?.setInteractionMode(activeTool === "none" ? "inspect" : "build");
     refreshHoverPreview(hoveredCoordRef.current, activeTool);
   }, [activeTool, refreshHoverPreview]);
+
+  // 右侧抽屉展开/收起改变主画布宽度时，立即同步 Three.js 画布尺寸与正交投影比例
+  useEffect(() => {
+    viewportRef.current?.resize();
+  }, [financeDrawerOpen]);
 
   // 全局快捷键：Space 切换暂停/倍速；拖拽中 Tab 翻转折弯方向；Esc 作废拖拽 / 关闭确认框 / 退回检查模式
   useEffect(() => {
@@ -879,6 +882,10 @@ export function App() {
           ? "拆除模式"
           : "检查模式";
   const currentSpeed: SimSpeed = hud?.speed ?? "paused";
+  const monthlyRows = useMemo(
+    () => selectRecentMonthlyRecords(hud?.monthly_records ?? []),
+    [hud?.monthly_records],
+  );
 
   return (
     <div
@@ -948,6 +955,20 @@ export function App() {
           <button
             type="button"
             className="hud-action-button"
+            data-testid="finance-entry"
+            data-active={financeDrawerOpen ? "true" : "false"}
+            aria-expanded={financeDrawerOpen}
+            title="打开或关闭月度财政收支抽屉"
+            onClick={(event) => {
+              event.currentTarget.blur();
+              setFinanceDrawerOpen((prev) => !prev);
+            }}
+          >
+            财政
+          </button>
+          <button
+            type="button"
+            className="hud-action-button"
             data-testid="btn-reset-camera"
             title="视角回正 (H / Home)"
             onClick={(event) => {
@@ -966,7 +987,8 @@ export function App() {
         </div>
       </header>
 
-      <main className="viewport-stage" ref={stageRef}>
+      <div className="workspace-shell" data-drawer-open={financeDrawerOpen ? "true" : "false"}>
+        <main className="viewport-stage" ref={stageRef}>
         <div className="canvas-host" ref={canvasHostRef} />
 
         {previewBanner && (
@@ -1084,7 +1106,83 @@ export function App() {
             拖拽建造 · Tab 翻折弯 · Space 暂停 · H 回正 · Esc 取消
           </span>
         </nav>
-      </main>
+        </main>
+
+        {financeDrawerOpen && (
+          <aside
+            className="finance-drawer"
+            data-testid="finance-drawer"
+            aria-label="月度收支表"
+          >
+            <div className="finance-drawer-header">
+              <div className="finance-drawer-heading">
+                <h2 className="finance-drawer-title">财政收支</h2>
+                <span className="finance-drawer-subtitle">最近 12 个月</span>
+              </div>
+              <button
+                type="button"
+                className="finance-close-button"
+                data-testid="finance-close"
+                aria-label="关闭财政抽屉"
+                onClick={(event) => {
+                  event.currentTarget.blur();
+                  setFinanceDrawerOpen(false);
+                }}
+              >
+                关闭
+              </button>
+            </div>
+
+            <div className="finance-drawer-body">
+              <table className="finance-table" data-testid="finance-table">
+                <thead>
+                  <tr>
+                    <th scope="col">月份</th>
+                    <th scope="col" className="finance-num-col">住宅税</th>
+                    <th scope="col" className="finance-num-col">道路维护</th>
+                    <th scope="col" className="finance-num-col">净收支</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {monthlyRows.map((record, index) => {
+                    const netSign =
+                      record.net_cents > 0
+                        ? "positive"
+                        : record.net_cents < 0
+                          ? "negative"
+                          : "zero";
+                    return (
+                      <tr
+                        key={`${record.year}-${record.month}-${index}`}
+                        data-testid="finance-row"
+                        data-year={String(record.year)}
+                        data-month={String(record.month)}
+                      >
+                        <td>{formatMonthLabel(record.year, record.month)}</td>
+                        <td className="finance-num-col">
+                          {formatYuan(record.residential_tax_cents)}
+                        </td>
+                        <td className="finance-num-col">
+                          {formatYuan(record.road_upkeep_cents)}
+                        </td>
+                        <td className="finance-num-col finance-net-cell" data-sign={netSign}>
+                          {formatSignedCurrencyYuan(record.net_cents)}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+
+              {monthlyRows.length === 0 && (
+                <div className="finance-empty" data-testid="finance-empty">
+                  {FINANCE_EMPTY_MESSAGE}
+                </div>
+              )}
+            </div>
+          </aside>
+        )}
+      </div>
     </div>
   );
 }
