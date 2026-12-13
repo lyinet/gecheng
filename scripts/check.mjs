@@ -115,7 +115,73 @@ function keyScan() {
   return hits;
 }
 
-// ---------- game-data 自检（§4.1 第 7 步；schema 由产品/后端在骨架阶段确认） ----------
+// ---------- game-data 自检（§4.1 第 7 步；字段/数值范围见 sim-rules §4、tech §3.2） ----------
+const BUILDING_REQUIRED_FIELDS = [
+  'def_id', 'name', 'category', 'footprint', 'cost_cents', 'monthly_upkeep_cents',
+  'power_delta', 'water_delta', 'conducts_power', 'conducts_water', 'residents', 'jobs',
+  'pollution_intensity', 'pollution_radius', 'park_intensity', 'park_radius',
+  'extra_monthly_tax_cents', 'displaced_jobs', 'city_owned', 'unlock', 'since', 'visualSpec',
+];
+const BUILDING_CATEGORIES = new Set(['infrastructure', 'residential', 'commercial', 'industrial', 'utility', 'civic', 'ai']);
+const BUILDING_UNLOCKS = new Set(['initial', 'upgrade', 'milestone_ms2', 'milestone_ms3']);
+// 每项 [下限, 上限]（数值范围按 sim-rules §4 现值留余量；越界多半是录入错误）
+const BUILDING_NUM_RANGES = {
+  cost_cents: [0, 5000000],
+  monthly_upkeep_cents: [0, 1000000],
+  power_delta: [-10000, 10000],
+  water_delta: [-10000, 10000],
+  residents: [0, 1000],
+  jobs: [0, 1000],
+  pollution_intensity: [0, 255],
+  pollution_radius: [0, 64],
+  park_intensity: [0, 255],
+  park_radius: [0, 64],
+  extra_monthly_tax_cents: [0, 10000000],
+  displaced_jobs: [0, 1000],
+};
+
+function validateBuilding(b, i) {
+  const errs = [];
+  if (!b || typeof b !== 'object') return [`第 ${i + 1} 组不是对象`];
+  const tag = `第 ${i + 1} 组(${b.def_id ?? '?'})`;
+  for (const f of BUILDING_REQUIRED_FIELDS) if (!(f in b)) errs.push(`${tag} 缺字段 ${f}`);
+  if (typeof b.def_id !== 'string' || !/^[a-z0-9_]+$/.test(b.def_id)) errs.push(`${tag} def_id 非法：${b.def_id}`);
+  if (typeof b.name !== 'string' || !b.name.trim()) errs.push(`${tag} name 为空`);
+  if (!BUILDING_CATEGORIES.has(b.category)) errs.push(`${tag} category=${b.category} 不在枚举`);
+  if (!BUILDING_UNLOCKS.has(b.unlock)) errs.push(`${tag} unlock=${b.unlock} 不在枚举`);
+  if (!Array.isArray(b.footprint) || b.footprint.length !== 2 || !b.footprint.every((n) => Number.isInteger(n) && n >= 1 && n <= 2)) {
+    errs.push(`${tag} footprint=${JSON.stringify(b.footprint)} 非法（每维须为 1 或 2）`);
+  }
+  for (const f of ['conducts_power', 'conducts_water', 'city_owned']) {
+    if (typeof b[f] !== 'boolean') errs.push(`${tag} ${f} 非布尔`);
+  }
+  for (const [f, [lo, hi]] of Object.entries(BUILDING_NUM_RANGES)) {
+    const v = b[f];
+    if (typeof v !== 'number' || !Number.isInteger(v)) errs.push(`${tag} ${f}=${JSON.stringify(v)} 非整数`);
+    else if (v < lo || v > hi) errs.push(`${tag} ${f}=${v} 超范围 [${lo}, ${hi}]`);
+  }
+  if (typeof b.since !== 'string' || !/^\d+\.\d+\.\d+\.\d+$/.test(b.since)) errs.push(`${tag} since=${b.since} 非四段版本号`);
+  const vs = b.visualSpec;
+  if (!vs || typeof vs !== 'object') {
+    errs.push(`${tag} visualSpec 缺失或非对象`);
+  } else {
+    if (!Array.isArray(vs.footprint) || vs.footprint.length !== 2 || vs.footprint.join('x') !== (Array.isArray(b.footprint) ? b.footprint.join('x') : '')) {
+      errs.push(`${tag} visualSpec.footprint 与 footprint 不一致`);
+    }
+    if (typeof vs.color !== 'string' || !vs.color) errs.push(`${tag} visualSpec.color 为空`);
+    if (!Array.isArray(vs.levels) || vs.levels.length === 0 || !vs.levels.every((l) => l && Number.isInteger(l.level) && l.level >= 1)) {
+      errs.push(`${tag} visualSpec.levels 非法`);
+    }
+    if (!Array.isArray(vs.parts) || vs.parts.length === 0 || !vs.parts.every((p) => p && typeof p.shape === 'string'
+      && Array.isArray(p.size) && p.size.length === 3
+      && Array.isArray(p.offset) && p.offset.length === 3
+      && typeof p.material === 'string' && typeof p.color === 'string')) {
+      errs.push(`${tag} visualSpec.parts 非法`);
+    }
+  }
+  return errs;
+}
+
 function gameDataCheck(cur) {
   const notes = [];
   const buildingsPath = join(ROOT, 'packages/game-data/buildings.json');
@@ -127,6 +193,26 @@ function gameDataCheck(cur) {
   if (!list) return { status: 'skip', note: 'buildings.json 形态待骨架阶段确认（期望数组或含 buildings 数组）' };
   if (list.length !== 16) return { status: 'fail', note: `建筑组数=${list.length}，期望 16` };
   notes.push('16 组建筑齐全');
+
+  // 字段 / 数值范围校验
+  const errors = [];
+  if (!Array.isArray(data)) {
+    if (data.schema_version !== undefined && data.schema_version !== 1) errors.push(`schema_version=${data.schema_version}，期望 1`);
+    if (data.zone_cost_cents !== undefined && data.zone_cost_cents !== 5000) errors.push(`zone_cost_cents=${data.zone_cost_cents}，期望 5000（¥50/格）`);
+  }
+  const seenIds = new Set();
+  list.forEach((b, i) => {
+    errors.push(...validateBuilding(b, i));
+    if (b && typeof b.def_id === 'string') {
+      if (seenIds.has(b.def_id)) errors.push(`def_id 重复：${b.def_id}`);
+      seenIds.add(b.def_id);
+    }
+  });
+  if (errors.length) {
+    return { status: 'fail', note: `字段/数值范围校验失败 ${errors.length} 处：${errors.slice(0, 12).join('；')}${errors.length > 12 ? ' …' : ''}` };
+  }
+  notes.push('字段与数值范围校验通过');
+
   const profilePath = join(ROOT, 'packages/game-data/rules_profile.json');
   if (existsSync(profilePath)) {
     try {
@@ -150,6 +236,23 @@ function versionLessEq(a, b) {
     if ((pa[i] ?? 0) !== (pb[i] ?? 0)) return (pa[i] ?? 0) < (pb[i] ?? 0);
   }
   return true;
+}
+
+// ---------- sim-cli release 定位 / 构建 / bench 解析（full 档 F3/F4 共用） ----------
+function simCliBin() {
+  for (const rel of ['target/release/sim-cli', 'target/aarch64-apple-darwin/release/sim-cli']) {
+    const p = join(ROOT, rel);
+    if (existsSync(p)) return p;
+  }
+  return null;
+}
+function ensureSimCliRelease() {
+  return sh('cargo', ['build', '-p', 'sim-cli', '--release']);
+}
+function parseBenchUs(stdout) {
+  const avg = (/avg_tick_us=(\d+)/.exec(stdout) ?? [])[1];
+  const max = (/max_tick_us=(\d+)/.exec(stdout) ?? [])[1];
+  return { avg: avg == null ? null : Number(avg), max: max == null ? null : Number(max) };
 }
 
 // ---------- 步骤定义 ----------
@@ -183,7 +286,7 @@ function buildSteps(cur, tier) {
     if (r.status !== 0) return r;
     return sh('git', ['diff', '--exit-code', '--', 'packages/shared-protocol/src/generated.ts']);
   }, () => has('packages/shared-protocol/src/generated.ts'));
-  add('7 game-data 自检', '16 组建筑 / 模板参数范围 / 临时规则关闭', () => {
+  add('7 game-data 自检', '16 组建筑 / 字段与数值范围 / 临时规则关闭', () => {
     const r = gameDataCheck(cur);
     return { status: r.status === 'fail' ? 1 : 0, stdout: r.note + '\n', stderr: '', ms: 0, forceStatus: r.status };
   }, () => has('packages/game-data/buildings.json'));
@@ -221,11 +324,30 @@ function buildSteps(cur, tier) {
     }, () => has('tools/sim-cli') || has('tests/golden/s6.json'));
     add('F2 存档损坏 fuzz 冒烟', 'cargo test 存档损坏用例', () =>
       sh('cargo', ['test', '--workspace', 'save_corrupt']), () => has('Cargo.toml'));
-    add('F3 单 Tick 耗时基线', 'sim-cli release 续跑 1 游戏年（§4.4）', () => {
-      const cmd = process.env.SIMCITY_TICK_CMD;
-      if (!cmd) return { status: 0, stdout: '测量命令待后端确认（SIMCITY_TICK_CMD 未设置），记为通过待接线\n', stderr: '', ms: 0 };
-      const parts = cmd.split(/\s+/);
-      return sh(parts[0], parts.slice(1));
+    add('F3 单 Tick 耗时基线（bench 3600 Tick）', 'sim-cli bench --seed 1 --script opening_standard --ticks 3600（avg≤2000µs、max≤8000µs）', () => {
+      const b = ensureSimCliRelease();
+      if (b.status !== 0) return { status: 1, ms: b.ms, stdout: `cargo build -p sim-cli --release 失败：\n${(b.stdout || '') + (b.stderr || '')}\n` };
+      const bin = simCliBin();
+      if (!bin) return { status: 1, ms: 0, stdout: '未找到 release 版 sim-cli（target/release/sim-cli）\n' };
+      const r = sh(bin, ['bench', '--seed', '1', '--script', 'opening_standard', '--ticks', '3600']);
+      const { avg, max } = parseBenchUs(r.stdout);
+      const ok = r.status === 0 && avg != null && max != null && avg <= 2000 && max <= 8000;
+      return {
+        status: ok ? 0 : 1, ms: r.ms,
+        stdout: `avg_tick_us=${avg ?? '(解析失败)'} max_tick_us=${max ?? '(解析失败)'}；阈值 avg≤2000、max≤8000；退出=${r.status}；判定=${ok ? '通过' : '失败'}${r.status !== 0 ? '（若提示未知子命令，说明后端本版尚未实现 bench）' : ''}\n${(r.stderr || '').slice(0, 300)}`,
+      };
+    }, () => has('tools/sim-cli'));
+    add('F4 10 年跑批墙钟（≤10s）', 'sim-cli run --seed 1 --script opening_standard --months 120（进程墙钟≤10s）', () => {
+      const b = ensureSimCliRelease();
+      if (b.status !== 0) return { status: 1, ms: b.ms, stdout: `cargo build -p sim-cli --release 失败：\n${(b.stdout || '') + (b.stderr || '')}\n` };
+      const bin = simCliBin();
+      if (!bin) return { status: 1, ms: 0, stdout: '未找到 release 版 sim-cli（target/release/sim-cli）\n' };
+      const out = join(ROOT, 'artifacts', 'check', cur.text, 's10y.csv');
+      mkdirSync(join(ROOT, 'artifacts', 'check', cur.text), { recursive: true });
+      const r = sh(bin, ['run', '--seed', '1', '--script', 'opening_standard', '--months', '120', '--out', out]);
+      const wall = r.ms;
+      const ok = r.status === 0 && wall <= 10000;
+      return { status: ok ? 0 : 1, ms: wall, stdout: `10 年跑批墙钟=${wall} ms（阈值≤10000）；退出=${r.status}；判定=${ok ? '通过' : '失败'}\n${(r.stderr || '').slice(0, 200)}` };
     }, () => has('tools/sim-cli'));
   }
   if (tier === 'release') {
