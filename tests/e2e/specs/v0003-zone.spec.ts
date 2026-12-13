@@ -225,11 +225,14 @@ test.describe("商业/工业区划工具（v0.0.1.0 验收 6）", () => {
     expect(previewText).toContain(formatYuan(area * 5_000));
   });
 
-  test("商业/工业落成外观用 com_lv1/ind_lv1，1 与 100 栋 DrawCall 相同", async ({ page }) => {
-    await openApp(page);
-    const base = 20 * 64 + 10;
+  // 每个 def_id 单独一条用例（各自新页面）：薄桩帧是增量语义，同一页面里前一轮的 100 格
+  // com_lv1 会被后一轮 ind_lv1 覆盖，com 桶随之隐藏，DrawCall 会因“桶数变化”而假跌一次。
+  // 只有从空城基线各测一次 1 vs 100，才符合验收条 6 的「DrawCall 不变、实例数增加」。
+  for (const defId of ["com_lv1", "ind_lv1"] as const) {
+    test(`${defId} 落成外观：1 与 100 栋 DrawCall 相同、实例数 +99`, async ({ page }) => {
+      await openApp(page);
+      const base = 20 * 64 + 10;
 
-    for (const defId of ["com_lv1", "ind_lv1"]) {
       await emitFrame(page, { tiles: [buildingTile(base, defId)] });
       await page.waitForTimeout(250);
       const one = await page.evaluate(() => {
@@ -253,6 +256,6 @@ test.describe("商业/工业区划工具（v0.0.1.0 验收 6）", () => {
 
       expect(hundred.drawCalls, `${defId} 的 DrawCall 不随数量增加`).toBe(one.drawCalls);
       expect(hundred.instanceCount).toBe(one.instanceCount + 99);
-    }
-  });
+    });
+  }
 });
