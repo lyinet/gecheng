@@ -3,7 +3,7 @@
 //! 用 `SimService::new_with_clock` 注入共享原子假时钟：按验收 1 的城市（50 格路 +
 //! 10 格住宅区）从 tick 0 跑到第 2 个月第 15 天（tick 440）暂停，假时钟前进 300 秒，
 //! 断言执行 0 个 Tick、继续后不补算；跑完第 2 个月后第 2 个月月税额与不暂停的对照组
-//! 相同，月末状态哈希也相同。
+//! 相同，月末状态哈希也相同。v0.0.1.0 起月度记录含商业/工业税两列（本城均为 0）。
 //!
 //! 产品验收单：`.worktrees/pm-0004/docs/iterations/v0.0.0.4.md` §2.3 第 2 条；
 //! 接口确认：`.worktrees/arch-0004/docs/ipc-v0.0.0.4.md` §2.1。
@@ -131,10 +131,12 @@ fn paused_mid_month_keeps_month_tax_and_end_hash() {
             month2.year,
             month2.month,
             month2.residential_tax_cents,
+            month2.commercial_tax_cents,
+            month2.industrial_tax_cents,
             month2.road_upkeep_cents,
             month2.net_cents
         ),
-        (1, 2, 18_000, 10_000, 8_000),
+        (1, 2, 18_000, 0, 0, 10_000, 8_000),
         "暂停后第 2 个月住宅税仍为 ¥180"
     );
 }

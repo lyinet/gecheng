@@ -26,6 +26,8 @@ function record(
     year,
     month,
     residential_tax_cents: taxCents,
+    commercial_tax_cents: 0,
+    industrial_tax_cents: 0,
     road_upkeep_cents: upkeepCents,
     net_cents: taxCents - upkeepCents,
   };
@@ -73,8 +75,8 @@ describe("selectRecentMonthlyRecords：按时间倒序、最多 12 行（验收 
     }
     const rows = selectRecentMonthlyRecords(records);
     expect(rows).toHaveLength(12);
-    expect(`${rows[0].year}-${rows[0].month}`).toBe("2-2");
-    expect(`${rows[11].year}-${rows[11].month}`).toBe("1-3");
+    expect(`${rows[0]?.year}-${rows[0]?.month}`).toBe("2-2");
+    expect(`${rows[11]?.year}-${rows[11]?.month}`).toBe("1-3");
   });
 
   it("空表与满 12 行", () => {
@@ -85,7 +87,7 @@ describe("selectRecentMonthlyRecords：按时间倒序、最多 12 行（验收 
     }
     const rows = selectRecentMonthlyRecords(records);
     expect(rows).toHaveLength(12);
-    expect(`${rows[0].year}-${rows[0].month}`).toBe("1-12");
-    expect(`${rows[11].year}-${rows[11].month}`).toBe("1-1");
+    expect(`${rows[0]?.year}-${rows[0]?.month}`).toBe("1-12");
+    expect(`${rows[11]?.year}-${rows[11]?.month}`).toBe("1-1");
   });
 });

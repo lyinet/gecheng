@@ -22,7 +22,7 @@ export interface IpcStats {
   lastCityEpoch: number;
 }
 
-/** 月度收支记录（v0.0.0.4，字段与 MonthRecord 一致）。 */
+/** 月度收支记录（v0.0.1.0 起六列：住宅/商业/工业税 + 维护 + 净收支）。 */
 export interface MonthRecordLike {
   year: number;
   month: number;
@@ -85,12 +85,16 @@ export function buildingTile(index: number, defId: string): TileLike {
   };
 }
 
-/** 空住宅区划格（v0.0.0.3）。 */
-export function zoneTile(index: number, flags = 0): TileLike {
+/** 空区划格（v0.0.0.3 住宅；v0.0.1.0 起可指定商业/工业）。 */
+export function zoneTile(
+  index: number,
+  flags = 0,
+  zone: "residential" | "commercial" | "industrial" = "residential",
+): TileLike {
   return {
     ...plainTile(index),
     occupancy: "zone",
-    zone: "residential",
+    zone,
     flags,
   };
 }
@@ -222,6 +226,12 @@ export async function emitFrame(
     lastMonthNetCents?: number;
     /** 财政抽屉的月度表（内核时间升序，v0.0.0.4）。 */
     monthlyRecords?: MonthRecordLike[];
+    /** 顶栏失业率（万分比，v0.0.1.0）。 */
+    unemploymentBp?: number;
+    /** 顶栏 RCI 三项需求（−100..100，v0.0.1.0）。 */
+    demandR?: number;
+    demandC?: number;
+    demandI?: number;
   } = {},
 ): Promise<void> {
   await page.evaluate((opts) => {
@@ -241,10 +251,11 @@ export async function emitFrame(
         last_month_net_cents: opts.lastMonthNetCents ?? 0,
         monthly_records: opts.monthlyRecords ?? [],
         population: opts.population ?? 0,
+        unemployment_bp: opts.unemploymentBp ?? 0,
         happiness_avg: null,
-        demand_r: 0,
-        demand_c: 0,
-        demand_i: 0,
+        demand_r: opts.demandR ?? 0,
+        demand_c: opts.demandC ?? 0,
+        demand_i: opts.demandI ?? 0,
         power_supply: 0,
         power_demand: 0,
         water_supply: 0,
@@ -284,6 +295,7 @@ export async function presetRefundOnNextDispatch(
           last_month_net_cents: 0,
           monthly_records: [],
           population: 0,
+          unemployment_bp: 0,
           happiness_avg: null,
           demand_r: 0,
           demand_c: 0,

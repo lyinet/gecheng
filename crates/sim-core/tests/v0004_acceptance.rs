@@ -1,5 +1,8 @@
 //! 格城 v0.0.0.4 验收用例（测试工程师，内核层）。
 //!
+//! v0.0.1.0 关闭 E1 后重算期望值：每日名额 3 → 2，10 格住宅第 19 日才满 100 人，
+//! 第 1 个月居民·Tick 13,800 → 13,000、住宅税 ¥82.80 → ¥78.00、净 −¥17.20 → −¥22.00。
+//!
 //! 对应验收单 §2.3 第 1、4、5 条的内核部分：
 //! - 第 1 个月按落成 Tick 计税（E1 关闭后每日开工 2 格，13,000 居民·Tick → ¥78.00）、维护 ¥100、净 −¥22.00；
 //! - 第 2 个月整月 100 人 / 50 格路：税 ¥180、维护 ¥100、净 +¥80；
@@ -9,7 +12,7 @@
 //! - 跨 2 个月回放一致、内存往返覆盖累加器余数与月度表。
 //!
 //! 产品验收单：`.worktrees/pm-0004/docs/iterations/v0.0.0.4.md` §2.3；
-//! 接口确认：`.worktrees/arch-0004/docs/ipc-v0.0.0.4.md` §2、§4、§5。
+//! 接口确认：`.worktrees/arch-0004/docs/ipc-v0.0.0.4.md` §2、§4、§5 与 `docs/ipc-v0.0.1.0.md` §2.2/§3。
 //!
 //! 第 2 条「月中暂停」在壳层假时钟用例 `apps/desktop/src-tauri/tests/v0004_shell.rs`。
 
@@ -72,12 +75,14 @@ fn build_item1_city(engine: &mut SimEngine) {
     assert_eq!(engine.state().treasury_cents, 4_450_000, "国库 ¥44,500");
 }
 
-fn record_at(engine: &SimEngine, index: usize) -> (u32, u8, i64, i64, i64) {
+fn record_at(engine: &SimEngine, index: usize) -> (u32, u8, i64, i64, i64, i64, i64) {
     let r = &engine.state().monthly_records[index];
     (
         r.year,
         r.month,
         r.residential_tax_cents,
+        r.commercial_tax_cents,
+        r.industrial_tax_cents,
         r.road_upkeep_cents,
         r.net_cents,
     )
@@ -88,9 +93,9 @@ fn item1_first_month_and_second_month_tax() {
     let mut engine = engine();
     build_item1_city(&mut engine);
 
-    // 第 19 天：10 栋住宅全部落成、100 名居民、没有空区划（E1 关闭后每日开工 2 格）。
+    // 第 19 天：10 栋住宅全部落成、100 名居民、没有空区划（E1 关闭后名额 2/日）。
     engine.step_ticks(190);
-    assert_eq!(engine.state().population, 100, "第 18 天起 100 名居民");
+    assert_eq!(engine.state().population, 100, "第 19 天起 100 名居民");
     for x in 5..=14 {
         assert!(
             tile_at(&engine, x, 11).building_id.is_some(),
@@ -104,8 +109,8 @@ fn item1_first_month_and_second_month_tax() {
     assert_eq!(engine.state().monthly_records.len(), 1);
     assert_eq!(
         record_at(&engine, 0),
-        (1, 1, 7_800, 10_000, -2_200),
-        "第 1 个月：税 ¥78.00、维护 ¥100、净 −¥22.00"
+        (1, 1, 7_800, 0, 0, 10_000, -2_200),
+        "第 1 个月：住宅税 ¥78.00、商业/工业 ¥0、维护 ¥100、净 −¥22.00"
     );
     assert_eq!(engine.hud_snapshot().last_month_net_cents, -2_200);
     assert_eq!(engine.state().treasury_cents, 4_447_800, "国库 ¥44,478.00");
@@ -116,8 +121,8 @@ fn item1_first_month_and_second_month_tax() {
     assert_eq!(engine.state().monthly_records.len(), 2);
     assert_eq!(
         record_at(&engine, 1),
-        (1, 2, 18_000, 10_000, 8_000),
-        "第 2 个月：税 ¥180、维护 ¥100、净 +¥80"
+        (1, 2, 18_000, 0, 0, 10_000, 8_000),
+        "第 2 个月：住宅税 ¥180、维护 ¥100、净 +¥80"
     );
     assert_eq!(engine.hud_snapshot().last_month_net_cents, 8_000);
     assert_eq!(engine.state().treasury_cents, 4_455_800, "国库 ¥44,558.00");
@@ -142,7 +147,7 @@ fn item1_tick_150_extra_road_charges_one_yuan() {
     );
     assert_eq!(
         record_at(&engine, 0),
-        (1, 1, 0, 100, -100),
+        (1, 1, 0, 0, 0, 100, -100),
         "1 格路计 150 个 Tick：维护 ¥1.00"
     );
     assert_eq!(engine.state().treasury_cents, 4_989_900, "国库 ¥49,899");
@@ -160,7 +165,11 @@ fn item1_one_tick_road_leaves_remainder_and_roundtrips() {
     engine.step_ticks(299);
 
     assert_eq!(engine.state().acc_upkeep, 20_000, "余数 20,000 留到下月");
-    assert_eq!(record_at(&engine, 0), (1, 1, 0, 0, 0), "当月维护 0 分");
+    assert_eq!(
+        record_at(&engine, 0),
+        (1, 1, 0, 0, 0, 0, 0),
+        "当月维护 0 分"
+    );
 
     let hash = engine.compute_state_hash();
     let payload = encode_state_payload(engine.state()).expect("编码状态");
@@ -212,7 +221,7 @@ fn negative_treasury_blocks_building_but_not_bulldoze() {
     );
     assert_eq!(
         record_at(&engine, 0),
-        (1, 1, 0, 99_800, -99_800),
+        (1, 1, 0, 0, 0, 99_800, -99_800),
         "月结维护 ¥998"
     );
     assert_eq!(engine.state().treasury_cents, -89_800, "国库 −¥898");

@@ -28,6 +28,8 @@ function rec(
     year,
     month,
     residential_tax_cents,
+    commercial_tax_cents: 0,
+    industrial_tax_cents: 0,
     road_upkeep_cents,
     net_cents,
   };
@@ -110,10 +112,20 @@ describe("selectRecentMonthlyRecords / sortMonthlyRecordsDesc", () => {
     expect(sorted[sorted.length - 1]).toMatchObject({ year: 1, month: 4 });
   });
 
-  it("保留内核原始金额字段，绝不自行相减改写 net_cents", () => {
-    const oddRecord = rec(1, 3, 12_300, 4_500, 99_900);
+  it("保留内核原始金额字段（含商业/工业税），绝不自行相减改写 net_cents", () => {
+    const oddRecord: MonthRecord = {
+      year: 1,
+      month: 3,
+      residential_tax_cents: 12_300,
+      commercial_tax_cents: 6_700,
+      industrial_tax_cents: 8_900,
+      road_upkeep_cents: 4_500,
+      net_cents: 99_900,
+    };
     const [first] = sortMonthlyRecordsDesc([oddRecord]);
     expect(first?.residential_tax_cents).toBe(12_300);
+    expect(first?.commercial_tax_cents).toBe(6_700);
+    expect(first?.industrial_tax_cents).toBe(8_900);
     expect(first?.road_upkeep_cents).toBe(4_500);
     expect(first?.net_cents).toBe(99_900);
   });

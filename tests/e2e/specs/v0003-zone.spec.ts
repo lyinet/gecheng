@@ -161,3 +161,98 @@ test.describe("住宅区划（验收 1、4）", () => {
     expect(hundred.instanceCount).toBe(one.instanceCount + 99);
   });
 });
+
+test.describe("商业/工业区划工具（v0.0.1.0 验收 6）", () => {
+  test("建造浮岛有商业/工业工具，选中态互斥", async ({ page }) => {
+    await openApp(page);
+    await expect(page.getByTestId("tool-zone-commercial")).toBeVisible();
+    await expect(page.getByTestId("tool-zone-industrial")).toBeVisible();
+
+    await page.getByTestId("tool-zone-commercial").click();
+    await expect(page.getByTestId("tool-zone-commercial")).toHaveAttribute("data-active", "true");
+    await expect(page.getByTestId("tool-zone-residential")).toHaveAttribute("data-active", "false");
+
+    await page.getByTestId("tool-zone-industrial").click();
+    await expect(page.getByTestId("tool-zone-industrial")).toHaveAttribute("data-active", "true");
+    await expect(page.getByTestId("tool-zone-commercial")).toHaveAttribute("data-active", "false");
+  });
+
+  test("商业涂刷拖框只发 1 条 PlaceZoneRect，¥50/格、4×4 扣 ¥800", async ({ page }) => {
+    await openApp(page);
+    await page.getByTestId("tool-zone-commercial").click();
+    const from = await canvasCenter(page);
+    const to = { x: from.x + 160, y: from.y + 160 };
+    const startTile = await captureTileAt(page, from.x, from.y);
+    const endTile = await captureTileAt(page, to.x, to.y);
+    const area = rectArea(startTile, endTile);
+
+    let previewText = "";
+    const command = await dragAndCapture(page, from, to, {
+      during: async () => {
+        const preview = page.getByTestId("build-preview");
+        await expect(preview).toBeVisible();
+        previewText = (await preview.textContent()) ?? "";
+      },
+    });
+
+    expect(command.type).toBe("PlaceZoneRect");
+    expect(command.zone).toBe("commercial");
+    expect(command.start).toEqual(startTile);
+    expect(command.end).toEqual(endTile);
+    expect(previewText).toContain(formatYuan(area * 5_000));
+  });
+
+  test("工业涂刷按工业区发指令，预览价同为 ¥50/格", async ({ page }) => {
+    await openApp(page);
+    await page.getByTestId("tool-zone-industrial").click();
+    const from = await canvasCenter(page);
+    const to = { x: from.x - 120, y: from.y + 80 };
+    const startTile = await captureTileAt(page, from.x, from.y);
+    const endTile = await captureTileAt(page, to.x, to.y);
+    const area = rectArea(startTile, endTile);
+
+    let previewText = "";
+    const command = await dragAndCapture(page, from, to, {
+      during: async () => {
+        previewText = (await page.getByTestId("build-preview").textContent()) ?? "";
+      },
+    });
+
+    expect(command.type).toBe("PlaceZoneRect");
+    expect(command.zone).toBe("industrial");
+    expect(command.start).toEqual(startTile);
+    expect(command.end).toEqual(endTile);
+    expect(previewText).toContain(formatYuan(area * 5_000));
+  });
+
+  test("商业/工业落成外观用 com_lv1/ind_lv1，1 与 100 栋 DrawCall 相同", async ({ page }) => {
+    await openApp(page);
+    const base = 20 * 64 + 10;
+
+    for (const defId of ["com_lv1", "ind_lv1"]) {
+      await emitFrame(page, { tiles: [buildingTile(base, defId)] });
+      await page.waitForTimeout(250);
+      const one = await page.evaluate(() => {
+        const w = window as Record<string, any>;
+        return w.__SIMCITY_DEBUG__.getFpsStats();
+      });
+
+      const more: TileLike[] = [];
+      for (let y = 20; y <= 24; y += 1) {
+        for (let x = 10; x <= 29; x += 1) {
+          const index = y * 64 + x;
+          if (index !== base) more.push(buildingTile(index, defId));
+        }
+      }
+      await emitFrame(page, { tiles: more });
+      await page.waitForTimeout(250);
+      const hundred = await page.evaluate(() => {
+        const w = window as Record<string, any>;
+        return w.__SIMCITY_DEBUG__.getFpsStats();
+      });
+
+      expect(hundred.drawCalls, `${defId} 的 DrawCall 不随数量增加`).toBe(one.drawCalls);
+      expect(hundred.instanceCount).toBe(one.instanceCount + 99);
+    }
+  });
+});

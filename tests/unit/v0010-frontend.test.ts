@@ -246,3 +246,143 @@ describe("v0.0.1.0 前端纯函数与三类渲染规则", () => {
     expect(res.refundCents).toBe(0);
   });
 });
+
+// ===== 测试角色契约用例（test-0010 并入）：边界与异常收敛、验收单关键数值 =====
+
+function idx(x: number, y: number): number {
+  return y * 64 + x;
+}
+
+function tile(index: number, patch: Partial<TileSnapshot> = {}): TileSnapshot {
+  return {
+    index,
+    terrain: "plain",
+    occupancy: "empty",
+    zone: null,
+    def_id: null,
+    level: 0,
+    building_id: null,
+    is_anchor: false,
+    road_mask: 0,
+    flags: 0,
+    rotation: 0,
+    ...patch,
+  };
+}
+
+describe("formatUnemploymentBp：万分比 → 百分数（向下取整到 1 位小数）", () => {
+  it("验收单关键数值", () => {
+    expect(formatUnemploymentBp(0)).toBe("0.0%");
+    expect(formatUnemploymentBp(500)).toBe("5.0%");
+    // 1666bp = 16.66%，向下取整到 1 位 = 16.6%（不是四舍五入的 16.7%）
+    expect(formatUnemploymentBp(1_666)).toBe("16.6%");
+    // 3589bp = 35.89% → 35.8%
+    expect(formatUnemploymentBp(3_589)).toBe("35.8%");
+    expect(formatUnemploymentBp(10_000)).toBe("100.0%");
+  });
+
+  it("边界与异常收敛：9999/越界/非法值", () => {
+    expect(formatUnemploymentBp(9_999)).toBe("99.9%");
+    expect(formatUnemploymentBp(10_001)).toBe("100.0%");
+    expect(formatUnemploymentBp(-1)).toBe("0.0%");
+    expect(formatUnemploymentBp(Number.NaN)).toBe("0.0%");
+  });
+});
+
+describe("computeDemandBarMetrics：刻度 −100..100、0 在中线", () => {
+  it("正/零/负的方向、填充与中线", () => {
+    const positive = computeDemandBarMetrics(40);
+    expect(positive.value).toBe(40);
+    expect(positive.direction).toBe("positive");
+    expect(positive.fillPercent).toBe(40);
+    expect(positive.barHeightPercent).toBe(20);
+    expect(positive.centerPercent).toBe(50);
+
+    const neutral = computeDemandBarMetrics(0);
+    expect(neutral.value).toBe(0);
+    expect(neutral.direction).toBe("neutral");
+    expect(neutral.fillPercent).toBe(0);
+    expect(neutral.barHeightPercent).toBe(0);
+
+    const negative = computeDemandBarMetrics(-60);
+    expect(negative.value).toBe(-60);
+    expect(negative.direction).toBe("negative");
+    expect(negative.fillPercent).toBe(60);
+    expect(negative.barHeightPercent).toBe(30);
+    expect(negative.centerPercent).toBe(50);
+
+    expect(computeDemandBarMetrics(-100).fillPercent).toBe(100);
+    expect(computeDemandBarMetrics(100).barHeightPercent).toBe(50);
+  });
+
+  it("越界夹紧到 ±100，非法值回退 0", () => {
+    expect(computeDemandBarMetrics(150).value).toBe(100);
+    expect(computeDemandBarMetrics(-150).value).toBe(-100);
+    expect(computeDemandBarMetrics(Number.NaN).value).toBe(0);
+  });
+});
+
+describe("FINANCE_TABLE_COLUMNS：财政表六列顺序（验收 3、6）", () => {
+  it("月份、住宅税、商业税、工业税、道路维护、净收支", () => {
+    expect(FINANCE_TABLE_COLUMNS.map((column) => column.label)).toEqual([
+      "月份",
+      "住宅税",
+      "商业税",
+      "工业税",
+      "道路维护",
+      "净收支",
+    ]);
+    // 新增两列带接口确认 §7 的 testid
+    const commercial = FINANCE_TABLE_COLUMNS.find((column) => column.key === "commercial_tax");
+    const industrial = FINANCE_TABLE_COLUMNS.find((column) => column.key === "industrial_tax");
+    expect(commercial?.testId).toBe("finance-col-commercial-tax");
+    expect(industrial?.testId).toBe("finance-col-industrial-tax");
+  });
+});
+
+describe("三种区划底色与外观（验收 6）", () => {
+  it("住宅/商业/工业三种区划底色互不相同", () => {
+    const colors = [
+      getZoneTileColorHex("residential"),
+      getZoneTileColorHex("commercial"),
+      getZoneTileColorHex("industrial"),
+    ];
+    expect(new Set(colors).size, "三种区划底色必须两两不同").toBe(3);
+    for (const color of colors) {
+      expect(Number.isInteger(color)).toBe(true);
+      expect(color).toBeGreaterThanOrEqual(0);
+      expect(color).toBeLessThanOrEqual(0xffffff);
+    }
+  });
+
+  it("落成建筑按 def_id 选外观：com_lv1 / ind_lv1", () => {
+    const defs = new Set(["res_lv1", "com_lv1", "ind_lv1"]);
+    for (const defId of ["com_lv1", "ind_lv1"]) {
+      expect(resolveBuildingBucketKey(defId, defs)).toBe(defId);
+      const visual = resolveTileVisualKind(
+        tile(idx(20, 20), {
+          occupancy: "building",
+          def_id: defId,
+          level: 1,
+          is_anchor: true,
+        }),
+      );
+      expect(visual.kind).toBe("building");
+      expect(visual.defId).toBe(defId);
+    }
+  });
+
+  it("施工中的商业/工业仍是统一脚手架（constructing 优先）", () => {
+    for (const zone of ["commercial", "industrial"] as const) {
+      const visual = resolveTileVisualKind(
+        tile(idx(21, 21), {
+          occupancy: "zone",
+          zone,
+          flags: TILE_FLAG_CONSTRUCTING,
+        }),
+      );
+      expect(visual.kind).toBe("constructing");
+      expect(visual.zone).toBe(zone);
+    }
+  });
+});

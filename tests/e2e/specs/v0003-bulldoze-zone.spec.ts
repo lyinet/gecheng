@@ -113,6 +113,33 @@ test.describe("推土机拆区划（验收 6）", () => {
     await expect(page.getByTestId("hud-treasury")).toHaveText("¥50,000");
   });
 
+  test("拆除计数包含商业/工业区划格（v0.0.1.0）", async ({ page }) => {
+    await openApp(page);
+    const center = await canvasCenter(page);
+    const centerTile = await captureTileAt(page, center.x, center.y);
+    const rect = await findRect(page, center, centerTile, (area) => area >= 5 && area <= 24);
+
+    const zones = rectTiles(centerTile, rect.corner, zoneTile).map((tile, i) =>
+      i % 3 === 1
+        ? { ...tile, zone: "commercial" as const }
+        : i % 3 === 2
+          ? { ...tile, zone: "industrial" as const }
+          : tile,
+    );
+    await emitFrame(page, { treasuryCents: 5_000_000, tiles: zones });
+
+    const before = await getIpcStats(page);
+    await page.getByTestId("tool-bulldoze").click();
+    await performDrag(page, center, rect.point);
+    await expect(page.getByTestId("bulldoze-confirm")).toBeVisible();
+    await expect(page.getByTestId("bulldoze-confirm-count")).toContainText(String(rect.area));
+    expect((await getIpcStats(page)).dispatchCount).toBe(before.dispatchCount);
+
+    await page.getByTestId("btn-bulldoze-cancel").click();
+    await expect(page.getByTestId("bulldoze-confirm")).toBeHidden();
+    expect((await getIpcStats(page)).dispatchCount).toBe(before.dispatchCount);
+  });
+
   test("4 格空区划不弹确认，松手直接发 1 条 BulldozeRect", async ({ page }) => {
     await openApp(page);
     const center = await canvasCenter(page);

@@ -2,9 +2,10 @@ import { expect, test, type Page } from "@playwright/test";
 import { emitFrame, getIpcStats, openApp, type MonthRecordLike } from "../support";
 
 /**
- * v0.0.0.4 验收 6 的浏览器层（财政抽屉）与验收 2 的顶栏：
- * 只验抽屉的开关与纯前端行为、表格照帧里的月度记录显示（五数原样、不倒序计算）、
- * 空表提示、画布占比；月结数值由内核与壳层用例覆盖。
+ * v0.0.0.4 验收 6 的浏览器层（财政抽屉）与验收 2 的顶栏；
+ * v0.0.1.0 起月度表为六列（月份、住宅税、商业税、工业税、道路维护、净收支），
+ * 新增 `finance-col-commercial-tax` / `finance-col-industrial-tax` 两个表头，
+ * 数据单元格照 `MonthRecord` 原样显示、前端不重算净收支。
  */
 
 async function openFinanceDrawer(page: Page): Promise<void> {
@@ -71,7 +72,23 @@ test.describe("财政抽屉：月度表（验收 6）", () => {
     await expect(page.getByTestId("finance-table")).toBeVisible();
   });
 
-  test("五数照记录原样显示、不倒序：注入值 ¥123/¥45/¥67/¥8/+¥999", async ({ page }) => {
+  test("六列表头齐全且列序固定（含商业税、工业税）", async ({ page }) => {
+    await openApp(page);
+    await emitFrame(page, { monthlyRecords: [] });
+    await openFinanceDrawer(page);
+    await expect(page.getByTestId("finance-col-commercial-tax")).toHaveText("商业税");
+    await expect(page.getByTestId("finance-col-industrial-tax")).toHaveText("工业税");
+    await expect(page.locator("thead th")).toHaveText([
+      "月份",
+      "住宅税",
+      "商业税",
+      "工业税",
+      "道路维护",
+      "净收支",
+    ]);
+  });
+
+  test("六列照记录原样显示、不倒序：¥123/¥45/¥67/¥8/+¥999（净收支不重算）", async ({ page }) => {
     await openApp(page);
     // v0.0.1.0 验收 3 的浏览器层：几个数故意对不上，表格照这几个数显示、不自己加减。
     await emitFrame(page, {
@@ -133,55 +150,57 @@ test.describe("财政抽屉：月度表（验收 6）", () => {
 
   test("新帧替换表格内容，表中的数值随帧更新", async ({ page }) => {
     await openApp(page);
+    // S1 第 1 月：税 ¥151/¥82/¥118、维护 ¥120、净 +¥232（formatYuan 向下取整）。
     await emitFrame(page, {
       monthlyRecords: [
         {
           year: 1,
           month: 1,
-          residential_tax_cents: 8_280,
-          commercial_tax_cents: 1_080,
-          industrial_tax_cents: 1_620,
-          road_upkeep_cents: 10_000,
-          net_cents: -1_720,
+          residential_tax_cents: 15_180,
+          commercial_tax_cents: 8_208,
+          industrial_tax_cents: 11_880,
+          road_upkeep_cents: 12_000,
+          net_cents: 23_268,
         },
       ],
     });
     await openFinanceDrawer(page);
     const firstRow = months(page).first();
-    await expect(firstRow.locator("td").nth(1)).toHaveText("¥82");
-    await expect(firstRow.locator("td").nth(2)).toHaveText("¥10");
-    await expect(firstRow.locator("td").nth(3)).toHaveText("¥16");
-    await expect(firstRow.locator("td").nth(4)).toHaveText("¥100");
-    await expect(firstRow.locator("td").nth(5)).toHaveText("-¥17");
+    await expect(firstRow.locator("td").nth(1)).toHaveText("¥151");
+    await expect(firstRow.locator("td").nth(2)).toHaveText("¥82");
+    await expect(firstRow.locator("td").nth(3)).toHaveText("¥118");
+    await expect(firstRow.locator("td").nth(4)).toHaveText("¥120");
+    await expect(firstRow.locator("td").nth(5)).toHaveText("+¥232");
 
     await emitFrame(page, {
       monthlyRecords: [
         {
           year: 1,
           month: 1,
-          residential_tax_cents: 8_280,
-          commercial_tax_cents: 1_080,
-          industrial_tax_cents: 1_620,
-          road_upkeep_cents: 10_000,
-          net_cents: -1_720,
+          residential_tax_cents: 15_180,
+          commercial_tax_cents: 8_208,
+          industrial_tax_cents: 11_880,
+          road_upkeep_cents: 12_000,
+          net_cents: 23_268,
         },
         {
           year: 1,
           month: 2,
-          residential_tax_cents: 18_000,
-          commercial_tax_cents: 2_160,
-          industrial_tax_cents: 3_240,
-          road_upkeep_cents: 10_000,
-          net_cents: 8_000,
+          residential_tax_cents: 133_140,
+          commercial_tax_cents: 34_632,
+          industrial_tax_cents: 51_192,
+          road_upkeep_cents: 12_000,
+          net_cents: 206_964,
         },
       ],
     });
     await expect(months(page)).toHaveCount(2);
     const newest = months(page).first();
     await expect(newest).toHaveAttribute("data-month", "2");
-    await expect(newest.locator("td").nth(2)).toHaveText("¥21");
-    await expect(newest.locator("td").nth(3)).toHaveText("¥32");
-    await expect(newest.locator("td").nth(5)).toHaveText("+¥80");
+    await expect(newest.locator("td").nth(1)).toHaveText("¥1331");
+    await expect(newest.locator("td").nth(2)).toHaveText("¥346");
+    await expect(newest.locator("td").nth(3)).toHaveText("¥511");
+    await expect(newest.locator("td").nth(5)).toHaveText("+¥2069");
   });
 });
 
@@ -190,10 +209,10 @@ test.describe("顶栏「上月净收支」照帧显示（验收 2）", () => {
     await openApp(page);
     await expect(page.getByTestId("hud-net-income")).toHaveText("¥0");
 
-    await emitFrame(page, { lastMonthNetCents: -1_720 });
-    await expect(page.getByTestId("hud-net-income")).toHaveText("-¥17");
+    await emitFrame(page, { lastMonthNetCents: 23_268 });
+    await expect(page.getByTestId("hud-net-income")).toHaveText("+¥232");
 
-    await emitFrame(page, { lastMonthNetCents: 8_000 });
-    await expect(page.getByTestId("hud-net-income")).toHaveText("+¥80");
+    await emitFrame(page, { lastMonthNetCents: 206_964 });
+    await expect(page.getByTestId("hud-net-income")).toHaveText("+¥2069");
   });
 });

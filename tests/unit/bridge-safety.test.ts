@@ -22,6 +22,7 @@ function makeHud(overrides: Partial<HudSnapshot> = {}): HudSnapshot {
     last_month_net_cents: 0,
     monthly_records: [],
     population: 0,
+    unemployment_bp: 0,
     happiness_avg: null,
     demand_r: 0,
     demand_c: 0,
@@ -126,6 +127,53 @@ describe("Bridge 安全整数边界（D-T-02）", () => {
         ],
       }),
     ).toThrow(RangeError);
+  });
+
+  it("月度记录的商业税/工业税越界时被拒绝（v0.0.1.0 六列）", () => {
+    const frame: StateFrame = {
+      city_epoch: 1,
+      state_seq: 1,
+      hud: makeHud(),
+      dirty_tiles: [],
+      overlay_rev: 0,
+    };
+    const record = {
+      year: 1,
+      month: 1,
+      residential_tax_cents: 15_180,
+      commercial_tax_cents: 8_208,
+      industrial_tax_cents: 11_880,
+      road_upkeep_cents: 12_000,
+      net_cents: 23_268,
+    };
+    expect(
+      validateStateFrameSafeIntegers({ ...frame, hud: makeHud({ monthly_records: [record] }) }),
+    ).toBeTruthy();
+    expect(() =>
+      validateStateFrameSafeIntegers({
+        ...frame,
+        hud: makeHud({
+          monthly_records: [{ ...record, commercial_tax_cents: MAX_SAFE_INT + 1 }],
+        }),
+      }),
+    ).toThrow(/commercial_tax_cents/);
+    expect(() =>
+      validateStateFrameSafeIntegers({
+        ...frame,
+        hud: makeHud({
+          monthly_records: [{ ...record, industrial_tax_cents: MAX_SAFE_INT + 1 }],
+        }),
+      }),
+    ).toThrow(/industrial_tax_cents/);
+    expect(() =>
+      validateFullSnapshotSafeIntegers(
+        makeSnapshot({
+          hud: makeHud({
+            monthly_records: [{ ...record, commercial_tax_cents: MAX_SAFE_INT + 1 }],
+          }),
+        }),
+      ),
+    ).toThrow(/commercial_tax_cents/);
   });
 
   it("CommandResult 的费用与 InsufficientFunds 明细越界时被拒绝", () => {

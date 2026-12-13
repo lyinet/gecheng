@@ -1,5 +1,9 @@
 //! 格城 v0.0.0.3 验收用例（测试工程师，内核层）。
 //!
+//! 本文件在 v0.0.1.0 关闭 E1 后按新名额口径重写期望值（空城住宅需求 40 →
+//! 每日名额 2 格；原 E1 下为 3 格）。商业/工业已放开，原「不支持」用例移交
+//! `v0010_acceptance.rs` 的三区划用例。
+//!
 //! 对应验收单 §2.3 第 1–4、6 条的内核部分：
 //! - 住宅区划 15 日成长、每日开工名额 2（E1 已关闭，空城 D_R = 40）、E4 口径、断邻清零；
 //! - 不连道路/只有斜角道路不开工；
@@ -9,7 +13,7 @@
 //! - 成长过程的回放一致性与内存往返。
 //!
 //! 产品验收单：`.worktrees/pm-0003/docs/iterations/v0.0.0.3.md` §2.3；
-//! 接口确认：`.worktrees/arch-0003/docs/ipc-v0.0.0.3.md`。
+//! 接口确认：`.worktrees/arch-0003/docs/ipc-v0.0.0.3.md`、`docs/ipc-v0.0.1.0.md` §2.2。
 
 use sim_core::SimEngine;
 use sim_protocol::types::{
@@ -41,6 +45,7 @@ fn zone(x0: i32, y0: i32, x1: i32, y1: i32) -> SimCommand {
     }
 }
 
+/// 按类型在 (10,10) 放一格区划（后端合入的商业/工业放开用例仍用此辅助；测试版已内联其余调用）。
 fn zone_kind(kind: ZoneKind) -> SimCommand {
     SimCommand::PlaceZoneRect {
         zone: kind,
@@ -197,9 +202,10 @@ fn zone_without_cardinal_road_never_starts() {
     assert_eq!(engine.hud_snapshot().population, 0);
 }
 
-/// 验收 1（开工名额）：6×6 沿路区划，E1 关闭后第 5/6/7 日各开 2 格，第 15/16/17 日人口 20/40/60。
+/// 验收 1（开工名额）：6×6 沿路区划，E1 关闭后第 5/6/7 日各开 2 格，
+/// 第 15/16/17 日人口 20/40/60。
 #[test]
-fn daily_start_quota_is_two_without_e1() {
+fn daily_start_quota_is_two_after_e1() {
     let mut engine = engine();
     assert!(apply(&mut engine, road(11, 10, 16, 10)).ok);
     let placed = apply(&mut engine, zone(11, 11, 16, 16));
@@ -211,13 +217,12 @@ fn daily_start_quota_is_two_without_e1() {
     advance_days(&mut engine, 1);
     assert_eq!(count_constructing(&engine), 4, "第 6 日再开 2 格");
     advance_days(&mut engine, 1);
-    assert_eq!(
-        count_constructing(&engine),
-        6,
-        "第 7 日再开 2 格（6 格路边区划全部开工）"
-    );
+    assert_eq!(count_constructing(&engine), 6, "第 7 日开满沿路 6 格");
 
-    advance_days(&mut engine, 8);
+    advance_days(&mut engine, 7);
+    assert_eq!(count_constructing(&engine), 6, "第 14 日仍在施工");
+    assert_eq!(engine.hud_snapshot().population, 0);
+    advance_days(&mut engine, 1);
     assert_eq!(count_def(&engine, "res_lv1"), 2, "第 15 日落成 2 栋");
     assert_eq!(engine.hud_snapshot().population, 20);
     advance_days(&mut engine, 1);

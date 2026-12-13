@@ -2,38 +2,70 @@
 
 本目录是各版本的自动化测试，按 `tech-architecture.md` §10 分层，接进 `pnpm check` 第 5 / 9 / 10 步。
 
-## v0.0.0.4（当前版本：月结计税、月度收支表、S1/S6 跑批）
+## v0.0.1.0（当前版本：商业/工业区划、岗位与失业率、RCI 需求、三类计税）
 
 | 路径 | 层 | 覆盖 |
 | :--- | :--- | :--- |
-| `crates/sim-core/tests/v0004_acceptance.rs` | Rust 集成 | 验收 1 全链：50 格路 + 10 格住宅，第 1 个月税 ¥82.80 / 维护 ¥100 / 净 −¥17.20、第 2 个月 +¥80、国库 44,482.80 → 44,562.80；tick 150 补 1 格路当月维护 ¥1.00；1 格路只活 1 Tick 时月费 0 分、余数 20,000 跨月并进状态哈希；13 个月后表 12 行、最早第 1 年 2 月；国库可为负（499 格路 → −¥898、`Bankrupt`、拆 10 格返 ¥300 → −¥598）；跨 2 个月回放逐月哈希一致；内存往返保留累加器余数与月度表 |
-| `apps/desktop/src-tauri/tests/v0004_shell.rs` | 壳层 cargo | 验收 2：假时钟 1x 跑到 tick 440 暂停 5 分钟（0 Tick、国库/上月净收支/日期不动），继续跑完第 2 个月；第 2 个月税 ¥180、净 +¥80，月末状态哈希与不暂停对照组相同 |
-| `tests/unit/v0004-fmt.test.ts` | 前端单测 | `formatYuan` 本版显示口径：正数、0、百万级千分位；负数按绝对值向下取整（−1,720 →「-¥17」、−1,799 →「-¥17」、−89,800 →「-¥898」）。测试先行的纯函数契约（`@gecheng/renderer` 具名导出）：`formatMonthLabel(year, month)` →「第 Y 年 M 月」；`selectRecentMonthlyRecords(records)` 把内核升序记录排成倒序并截到最新 12 行 |
-| `tests/e2e/specs/v0004-finance.spec.ts` | 薄桩浏览器 | 验收 6：财政入口默认不出抽屉、开关不发 IPC/不动倍速与日期、340 px 与画布 ≥ 70%；空表提示「还没有月结记录」；注入 ¥123/¥45/+¥999 照原样显示（不自己相减）；14 条注入只显示最新 12 行且倒序；新帧替换表格；顶栏上月净收支 ¥0 / -¥17 / +¥80 照帧显示 |
-| `tests/smoke/v0.0.0.4.md` | 真包冒烟清单 | 运维执行，测试核对 |
+| `crates/sim-core/tests/v0010_acceptance.rs` | Rust 集成 | 验收 1/2/3/6/7 内核部分：空城需求 40/20/20、失业率 0；20 格住宅第 5–14 日每天开工 2 格、第 15–24 日每天落成 2 栋、第 24 日人口 200 / 失业率 10000bp / D_R=−60；30 格变体只落成 26 栋、剩 4 格清零；三类名额各算各的（2/1/1）；商业/工业落成后岗位 8/12 与需求 60/−12/−28；第 1 月商业税 ¥10.80、工业税 ¥16.20、净 +¥7.00，第 2 月 ¥21.60/¥32.40、净 +¥34.00；商业税余数跨月留存并入哈希/存档；三区划工具 4×4 扣 ¥800 与资金边界；拆商业/工业后需求回落、当月两税 0；三类计时器与三累加器回放/往返 |
+| `crates/sim-core/tests/v0003_acceptance.rs` | Rust 集成（按 E1 关闭重写） | 每日名额 3 → 2：第 5/6/7 日各开 2 格、第 15/16/17 日人口 20/40/60；原「商业/工业不支持」用例移除，移交 v0010 |
+| `crates/sim-core/tests/v0004_acceptance.rs` | Rust 集成（按 E1 关闭重算） | 第 1 月住宅税 ¥82.80 → ¥78.00、净 −¥17.20 → −¥22.00、国库 ¥44,478.00；第 2 月净 +¥80、国库 ¥44,558.00；月度记录扩为六字段 |
+| `apps/desktop/src-tauri/tests/v0004_shell.rs` | 壳层 cargo | 月中暂停验收不变；月度记录断言补商业/工业税两列（本城均为 0） |
+| `tools/sim-cli/tests/cli.rs` | Rust 命令层 | S1 新参考值（第 1 行 400/500bp/35/24/25/23268/3823268；第 2 行 800/1666bp/23/40/34/206964；第 12 行国库 6430232）；10 年跑批两次一致（第 120 行国库 32350232）；`bench` 两行输出、终态哈希、参数错误 |
+| `tests/unit/v0010-frontend.test.ts` | 前端单测（测试先行契约） | `formatUnemploymentBp`（0→0.0%、500→5.0%、1666→16.6%、3589→35.8%、10000→100.0%，向下取整）；`demandBarRatio`（−100..100 → 0..1、0 在中点 0.5）；`FINANCE_COLUMN_LABELS` 六列顺序；三种区划底色互异、`com_lv1`/`ind_lv1` 按 def_id 选外观、施工中统一脚手架 |
+| `tests/unit/v0004-finance.test.ts`、`v0004-fmt.test.ts`、`bridge-safety.test.ts` | 前端单测 | 月度记录六字段、排序保留商业/工业税原值；HudSnapshot 的新 `unemployment_bp`；桥接校验覆盖两税字段越界 |
+| `tests/e2e/specs/v0010-hud.spec.ts` | 薄桩浏览器 | 顶栏三柱照帧透传（40/20/20、−60/100/100）；失业率 0.0%/5.0%/16.6%/100.0% |
+| `tests/e2e/specs/v0003-zone.spec.ts` | 薄桩浏览器 | 商业/工业工具选中态互斥、拖框只发 1 条 PlaceZoneRect（两角与预览价）、`com_lv1`/`ind_lv1` 1 与 100 栋 DrawCall 不变、实例数增加 |
+| `tests/e2e/specs/v0003-bulldoze-zone.spec.ts` | 薄桩浏览器 | 轻确认拆除计数包含商业/工业区划格 |
+| `tests/e2e/specs/v0004-finance.spec.ts` | 薄桩浏览器 | 财政表六列表头与固定列序、六列照记录原样显示（¥123/¥67/¥89/¥45/+¥999 不重算）、倒序 12 行、新帧替换；顶栏上月净收支照帧 |
+| `tests/e2e/support.ts` | 浏览器助手 | `MonthRecordLike` 六字段；`zoneTile` 可选 residential/commercial/industrial；`emitFrame` 支持注入 `unemploymentBp` 与 `demandR/C/I` |
+| `tests/smoke/v0.0.1.0.md` | 真包冒烟清单 | 运维执行，测试核对 |
 
-### 待补跑（sim-cli 落地、合入 main 后按验收单第 3、4、5 条执行）
+### 待补跑（后端/前端实现落地、合入 main 后按验收单第 5、7 条执行）
 
-以下五项本分支只写好了命令与预期，结果由架构师在 main 上合入后补跑并引用，命令与结果写进迭代记录 §6：
+以下各项本分支只写好了命令与预期，结果由架构师在 main 合入后补跑并引用，写进迭代记录 §6：
 
 1. **S1 首跑**（只记录，不判达标）：`cargo build --release` 后
    `target/release/sim-cli run --seed 1 --script opening_standard --months 12`。
-   预期退出码 0；stdout 表头 1 行 + 12 行数据；第 1 行人口 480、净 13600 分，
-   第 2 行人口 800、净 124780 分，第 3–12 行人口 800、净各 136000 分，
-   第 12 行国库 5698380 分；`demand_r` 恒 50，其余 9 列为空值。
-2. **S6 两次运行**：同一条命令改用 `--months 120`（release 构建）跑两次，退出码都 0，
-   CSV 与 stderr 最终 `state_hash=` 完全相同；第 120 行人口 800、国库 20386380 分；
-   记录墙钟用时（不判达标）。
-3. **`tests/golden/s6.json`**：三次运行 `--months 12`、`60`、`120`，从 stderr 取三行
-   `state_hash=`、`engine_rules_version=`、`game_data_hash=`，按接口文档 §6 的字段名组装
-   （`seed`、`script`、`hash_by_month`、`engineRulesVersion`、`gameDataHash`、
-   `scriptSha256` = `opening_standard.json` 字节 SHA-256）；第二次 S6 运行与它一致。
-4. **E2E 实际执行**：前端抽屉落地后 `pnpm exec playwright test tests/e2e/specs/v0004-finance.spec.ts`
-   （1440×760 视口），9 条全绿；本分支因沙箱不能绑端口只做了 `--list` 收集。
-5. **main 基础档**：`pnpm check` 全绿，测试结果引用架构师在 main 上的门禁输出。
+   预期退出码 0；表头 1 行 + 12 行数据；第 1 行人口 400、失业率 500、需求 35/24/25、
+   净 23268、国库 3823268；第 2 行人口 800、失业率 1666、需求 23/40/34、净 206964；
+   第 3–12 行每月净 240000；第 12 行国库 6430232；其余 6 列（happiness_avg、power_*、
+   water_*、milestone）为空。
+2. **S6 两次运行**：同一条命令改用 `--months 120`（release）跑两次，退出码都 0，
+   CSV 与 stderr `state_hash=` 相同；第 120 行人口 800、国库 32350232；记录墙钟（不判达标）。
+3. **`tests/golden/s6.json` 重生成**（合入时由测试执行）：三次 `--months 12/60/120`，
+   取 stderr 的 `state_hash=`、`engine_rules_version=`（本版为 2）、`game_data_hash=`，
+   按接口文档 §6 字段名组装；`scriptSha256` 对补全后的 `opening_standard.json` 字节计算。
+   现行 s6.json 仍是 v0.0.0.4 的旧值，合入前不得当作本版黄金轨迹。
+4. **门禁 full 档接线**：`bench --seed 1 --script opening_standard --ticks 3600` 平均 ≤ 2000 us、
+   最坏 ≤ 8000 us；`run --months 120` 进程墙钟 ≤ 10 秒；由运维接入 check.mjs 后在 main 实跑。
+5. **E2E 实际执行**：前端落地后 `pnpm exec playwright test`（1440×760），四层用例全绿；
+   本分支沙箱禁绑 127.0.0.1:1420，只做了 `--list` 收集（本分支 55 条 / 9 个文件；
+   合入 main 后叠加 `browser-http.spec.ts` 的 3 条真内核模板，未设环境变量时自动跳过）。
+6. **main full 档**：`pnpm check` 全绿，结果引用架构师在 main 上的门禁输出。
+
+### 后端自持旧用例（不在本目录，由后端按 §6.3 重写）
+
+- `crates/sim-core/tests/v0003_growth.rs`：名额 3 的两条（`daily_quota_limits_three_starts`、
+  `quota_growth_population_30_then_60`）与「商业/工业仍不支持」需按新口径改写/移除。
+- `crates/sim-core/tests/v0004_monthly.rs`：第 1 月 13,800 居民·Tick / ¥82.80 / −¥17.20 的
+  期望改为 13,000 / ¥78.00 / −¥22.00（第 2 月不变）。
 
 月结数值一律由内核用例覆盖，浏览器薄桩只注入不计算（D-T-16）。前端纯函数在 `packages/renderer`
-内实现并经 `@gecheng/renderer` 具名导出；四层用例都已就位。
+内实现并经 `@gecheng/renderer` 具名导出；`formatUnemploymentBp`、`demandBarRatio`、
+`FINANCE_COLUMN_LABELS` 为测试先行契约，前端实现后本文件与用例同步收敛。
+
+## v0.0.0.4（历史：月结计税、月度收支表、S1/S6 跑批）
+
+| 路径 | 层 | 覆盖 |
+| :--- | :--- | :--- |
+| `crates/sim-core/tests/v0004_acceptance.rs` | Rust 集成 | 验收 1 全链（v0.0.1.0 关 E1 后期望值已重算，见本页 v0.0.1.0 表）；tick 150 补 1 格路当月维护 ¥1.00；1 格路只活 1 Tick 时月费 0 分、余数 20,000 跨月并进状态哈希；13 个月后表 12 行；国库可为负；跨 2 个月回放、内存往返 |
+| `apps/desktop/src-tauri/tests/v0004_shell.rs` | 壳层 cargo | 验收 2：假时钟 1x 跑到 tick 440 暂停 5 分钟（0 Tick、国库/上月净收支/日期不动），继续跑完第 2 个月；第 2 个月税 ¥180、净 +¥80，月末状态哈希与不暂停对照组相同（v0.0.1.0 起记录含两税列） |
+| `tests/unit/v0004-fmt.test.ts` | 前端单测 | `formatYuan` 显示口径（负数绝对值向下取整）；`formatMonthLabel`；`selectRecentMonthlyRecords` 倒序与 12 行上限 |
+| `tests/e2e/specs/v0004-finance.spec.ts` | 薄桩浏览器 | 财政抽屉开关/340 px/画布 ≥ 70%、空表提示、照记录原样显示、倒序 12 行；v0.0.1.0 起扩为六列 |
+| `tests/smoke/v0.0.0.4.md` | 真包冒烟清单 | 运维执行，测试核对 |
+
+该版待补跑项已随 v0.0.0.4 发版完成（见提交 `ac5490e` 与迭代记录 §6）；S1/S6 参考值已被
+v0.0.1.0 的新口径取代，不再沿用。
 
 ## v0.0.0.3（历史：住宅区划、倍速与暂停）
 
