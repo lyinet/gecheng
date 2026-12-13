@@ -20,6 +20,7 @@ function makeHud(overrides: Partial<HudSnapshot> = {}): HudSnapshot {
     speed: "paused",
     treasury_cents: 5_000_000,
     last_month_net_cents: 0,
+    monthly_records: [],
     population: 0,
     happiness_avg: null,
     demand_r: 0,

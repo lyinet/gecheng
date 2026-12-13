@@ -2,7 +2,40 @@
 
 本目录是各版本的自动化测试，按 `tech-architecture.md` §10 分层，接进 `pnpm check` 第 5 / 9 / 10 步。
 
-## v0.0.0.3（当前版本：住宅区划、倍速与暂停）
+## v0.0.0.4（当前版本：月结计税、月度收支表、S1/S6 跑批）
+
+| 路径 | 层 | 覆盖 |
+| :--- | :--- | :--- |
+| `crates/sim-core/tests/v0004_acceptance.rs` | Rust 集成 | 验收 1 全链：50 格路 + 10 格住宅，第 1 个月税 ¥82.80 / 维护 ¥100 / 净 −¥17.20、第 2 个月 +¥80、国库 44,482.80 → 44,562.80；tick 150 补 1 格路当月维护 ¥1.00；1 格路只活 1 Tick 时月费 0 分、余数 20,000 跨月并进状态哈希；13 个月后表 12 行、最早第 1 年 2 月；国库可为负（499 格路 → −¥898、`Bankrupt`、拆 10 格返 ¥300 → −¥598）；跨 2 个月回放逐月哈希一致；内存往返保留累加器余数与月度表 |
+| `apps/desktop/src-tauri/tests/v0004_shell.rs` | 壳层 cargo | 验收 2：假时钟 1x 跑到 tick 440 暂停 5 分钟（0 Tick、国库/上月净收支/日期不动），继续跑完第 2 个月；第 2 个月税 ¥180、净 +¥80，月末状态哈希与不暂停对照组相同 |
+| `tests/unit/v0004-fmt.test.ts` | 前端单测 | `formatYuan` 本版显示口径：正数、0、百万级千分位；负数按绝对值向下取整（−1,720 →「-¥17」、−1,799 →「-¥17」、−89,800 →「-¥898」）。测试先行的纯函数契约（`@gecheng/renderer` 具名导出）：`formatMonthLabel(year, month)` →「第 Y 年 M 月」；`selectRecentMonthlyRecords(records)` 把内核升序记录排成倒序并截到最新 12 行 |
+| `tests/e2e/specs/v0004-finance.spec.ts` | 薄桩浏览器 | 验收 6：财政入口默认不出抽屉、开关不发 IPC/不动倍速与日期、340 px 与画布 ≥ 70%；空表提示「还没有月结记录」；注入 ¥123/¥45/+¥999 照原样显示（不自己相减）；14 条注入只显示最新 12 行且倒序；新帧替换表格；顶栏上月净收支 ¥0 / -¥17 / +¥80 照帧显示 |
+| `tests/smoke/v0.0.0.4.md` | 真包冒烟清单 | 运维执行，测试核对 |
+
+### 待补跑（sim-cli 落地、合入 main 后按验收单第 3、4、5 条执行）
+
+以下五项本分支只写好了命令与预期，结果由架构师在 main 上合入后补跑并引用，命令与结果写进迭代记录 §6：
+
+1. **S1 首跑**（只记录，不判达标）：`cargo build --release` 后
+   `target/release/sim-cli run --seed 1 --script opening_standard --months 12`。
+   预期退出码 0；stdout 表头 1 行 + 12 行数据；第 1 行人口 480、净 13600 分，
+   第 2 行人口 800、净 124780 分，第 3–12 行人口 800、净各 136000 分，
+   第 12 行国库 5698380 分；`demand_r` 恒 50，其余 9 列为空值。
+2. **S6 两次运行**：同一条命令改用 `--months 120`（release 构建）跑两次，退出码都 0，
+   CSV 与 stderr 最终 `state_hash=` 完全相同；第 120 行人口 800、国库 20386380 分；
+   记录墙钟用时（不判达标）。
+3. **`tests/golden/s6.json`**：三次运行 `--months 12`、`60`、`120`，从 stderr 取三行
+   `state_hash=`、`engine_rules_version=`、`game_data_hash=`，按接口文档 §6 的字段名组装
+   （`seed`、`script`、`hash_by_month`、`engineRulesVersion`、`gameDataHash`、
+   `scriptSha256` = `opening_standard.json` 字节 SHA-256）；第二次 S6 运行与它一致。
+4. **E2E 实际执行**：前端抽屉落地后 `pnpm exec playwright test tests/e2e/specs/v0004-finance.spec.ts`
+   （1440×760 视口），9 条全绿；本分支因沙箱不能绑端口只做了 `--list` 收集。
+5. **main 基础档**：`pnpm check` 全绿，测试结果引用架构师在 main 上的门禁输出。
+
+月结数值一律由内核用例覆盖，浏览器薄桩只注入不计算（D-T-16）。前端纯函数在 `packages/renderer`
+内实现并经 `@gecheng/renderer` 具名导出；四层用例都已就位。
+
+## v0.0.0.3（历史：住宅区划、倍速与暂停）
 
 | 路径 | 层 | 覆盖 |
 | :--- | :--- | :--- |

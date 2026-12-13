@@ -22,6 +22,15 @@ export interface IpcStats {
   lastCityEpoch: number;
 }
 
+/** 月度收支记录（v0.0.0.4，字段与 MonthRecord 一致）。 */
+export interface MonthRecordLike {
+  year: number;
+  month: number;
+  residential_tax_cents: number;
+  road_upkeep_cents: number;
+  net_cents: number;
+}
+
 export interface TileLike {
   index: number;
   terrain: "plain" | "water" | "mountain";
@@ -205,6 +214,10 @@ export async function emitFrame(
     year?: number;
     month?: number;
     day?: number;
+    /** 顶栏「上月净收支」（分，v0.0.0.4）。 */
+    lastMonthNetCents?: number;
+    /** 财政抽屉的月度表（内核时间升序，v0.0.0.4）。 */
+    monthlyRecords?: MonthRecordLike[];
   } = {},
 ): Promise<void> {
   await page.evaluate((opts) => {
@@ -221,7 +234,8 @@ export async function emitFrame(
         day: opts.day ?? 1,
         speed: opts.speed ?? "paused",
         treasury_cents: opts.treasuryCents ?? 5_000_000,
-        last_month_net_cents: 0,
+        last_month_net_cents: opts.lastMonthNetCents ?? 0,
+        monthly_records: opts.monthlyRecords ?? [],
         population: opts.population ?? 0,
         happiness_avg: null,
         demand_r: 0,
@@ -264,6 +278,7 @@ export async function presetRefundOnNextDispatch(
           speed: "paused",
           treasury_cents: opts.treasuryCents,
           last_month_net_cents: 0,
+          monthly_records: [],
           population: 0,
           happiness_avg: null,
           demand_r: 0,
