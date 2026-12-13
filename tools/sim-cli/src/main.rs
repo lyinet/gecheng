@@ -1,17 +1,22 @@
 //! 格城 sim-cli 跑批工具（P0-09，tech-architecture §6.4，D-V-13）。
 //!
 //! 与桌面端共用同一个 `sim-core` 和同一套指令校验器，不另写规则（T8、D-T-18）。
-//! 本版只做一个子命令：
+//! 本版有两个子命令：
 //!
 //! ```text
 //! sim-cli run --seed <n> --script <名> --months <n> [--out <csv 文件>]
+//! sim-cli bench --seed <n> --script <名> --ticks <n>
 //! ```
 //!
 //! - `--seed <n>`：u64 十进制，编码 `seed[0..8] = n.to_le_bytes()`、其余 24 字节为 0。
 //! - `--script <名>`：在 `tools/sim-cli/scripts/<名>.json` 查找（从仓库根运行）。
 //!   脚本 schema `{"commands":[{"tick":0,"command":{…}}, …]}`，`tick` 必须非递减。
 //! - 逐月在 `state.tick == 300n` 取一行 CSV。列序严格为 sim-rules §14；本版有值的是
-//!   `month`、`treasury`、`net`、`population`、`demand_r`（E1 = 50），其余 9 列输出空值。
+//!   `month`、`treasury`、`net`、`population`、`unemployment_bp`、`demand_r`、`demand_c`、`demand_i`
+//!   （三项需求与失业率取月末当前状态的实时导出，sim-rules §6.2–§6.3），其余 6 列输出空值。
+//! - `bench`：脚本条目必须全部在 tick 0（开局布局，计时开始前全部应用），随后连续 step `<n>` 个 Tick，
+//!   逐 Tick 用单调时钟单独计时；stdout 两行 `avg_tick_us=<整数>`、`max_tick_us=<整数>`
+//!   （微秒，avg = 总和 ÷ ticks 向下取整），stderr 一行 `state_hash=<64 位小写 hex>`。
 //! - 最终状态哈希打到 stderr：`state_hash=<64 位小写 hex>`，另加 `engine_rules_version=<n>`
 //!   和 `game_data_hash=<64 位 hex>`（供生成 `tests/golden/s6.json`）。
 //! - 退出码：成功 0；用法错误 2；脚本找不到/解析失败/不变量破坏 1。
@@ -20,6 +25,7 @@
 
 use std::ffi::OsString;
 use std::process::ExitCode;
+use std::time::Instant;
 
 use sim_core::clock::TICKS_PER_MONTH;
 use sim_core::SimEngine;
@@ -59,9 +65,20 @@ fn main() -> ExitCode {
                 ExitCode::from(EXIT_RUNTIME)
             }
         },
+        Some("bench") => match bench_command(&args[1..]) {
+            Ok(()) => ExitCode::from(EXIT_OK),
+            Err(CliError::Usage(msg)) => {
+                eprintln!("用法错误：{msg}");
+                ExitCode::from(EXIT_USAGE)
+            }
+            Err(CliError::Runtime(msg)) => {
+                eprintln!("运行错误：{msg}");
+                ExitCode::from(EXIT_RUNTIME)
+            }
+        },
         other => {
             eprintln!(
-                "未知子命令：{:?}\n用法：sim-cli run --seed <n> --script <名> --months <n> [--out <csv 文件>]",
+                "未知子命令：{:?}\n用法：sim-cli run --seed <n> --script <名> --months <n> [--out <csv 文件>]\n      sim-cli bench --seed <n> --script <名> --ticks <n>",
                 other
             );
             ExitCode::from(EXIT_USAGE)
@@ -176,7 +193,7 @@ fn month_record(
     Ok(record.clone())
 }
 
-/// CSV 行：month/treasury/net/population/demand_r 有值，其余 9 列为空值。
+/// CSV 行：month/treasury/net/population/unemployment_bp/demand_r/demand_c/demand_i 有值，其余 6 列为空值。
 fn csv_row(month: u64, hud: &HudSnapshot, record: &sim_protocol::types::MonthRecord) -> String {
     // month, treasury, net, population, unemployment_bp, happiness_avg, demand_r,
     // demand_c, demand_i, power_supply, power_demand, water_supply, water_demand, milestone
@@ -185,22 +202,126 @@ fn csv_row(month: u64, hud: &HudSnapshot, record: &sim_protocol::types::MonthRec
         Some(hud.treasury_cents.to_string()),
         Some(record.net_cents.to_string()),
         Some(hud.population.to_string()),
-        None,                           // unemployment_bp
-        None,                           // happiness_avg
-        Some(hud.demand_r.to_string()), // demand_r（E1 = 50）
-        None,                           // demand_c
-        None,                           // demand_i
-        None,                           // power_supply
-        None,                           // power_demand
-        None,                           // water_supply
-        None,                           // water_demand
-        None,                           // milestone
+        Some(hud.unemployment_bp.to_string()), // unemployment_bp（§6.2 实时导出）
+        None,                                  // happiness_avg
+        Some(hud.demand_r.to_string()),        // demand_r（§6.3 公式）
+        Some(hud.demand_c.to_string()),        // demand_c
+        Some(hud.demand_i.to_string()),        // demand_i
+        None,                                  // power_supply
+        None,                                  // power_demand
+        None,                                  // water_supply
+        None,                                  // water_demand
+        None,                                  // milestone
     ];
     fields
         .iter()
         .map(|f| f.clone().unwrap_or_default())
         .collect::<Vec<_>>()
         .join(",")
+}
+
+/// 解析后的 `bench` 参数。
+struct BenchArgs {
+    seed: u64,
+    script: String,
+    ticks: u64,
+}
+
+/// `bench` 子命令：单 Tick 测时（`docs/ipc-v0.0.1.0.md` §6）。
+fn bench_command(args: &[OsString]) -> Result<(), CliError> {
+    let parsed = parse_bench_args(args)?;
+
+    let mut seed = [0u8; 32];
+    seed[..8].copy_from_slice(&parsed.seed.to_le_bytes());
+
+    let script_path = format!("tools/sim-cli/scripts/{}.json", parsed.script);
+    let raw = std::fs::read_to_string(&script_path)
+        .map_err(|e| CliError::Runtime(format!("读取脚本 {script_path} 失败：{e}")))?;
+    let script: Script = serde_json::from_str(&raw)
+        .map_err(|e| CliError::Runtime(format!("解析脚本 {script_path} 失败：{e}")))?;
+    for entry in &script.commands {
+        if entry.tick != 0 {
+            return Err(CliError::Runtime(format!(
+                "bench 只接受 tick 0 的开局布局：遇到 tick {}",
+                entry.tick
+            )));
+        }
+    }
+
+    let mut engine = SimEngine::new_from_seed(seed).map_err(CliError::Runtime)?;
+    for entry in &script.commands {
+        let _ = engine.apply_command(entry.command.clone());
+    }
+
+    // 逐 Tick 单独计时（不含脚本应用、初始化与任何 IO）。
+    let mut total_us: u128 = 0;
+    let mut max_us: u128 = 0;
+    for _ in 0..parsed.ticks {
+        let started = Instant::now();
+        engine.step_ticks(1);
+        let elapsed = started.elapsed().as_micros();
+        total_us += elapsed;
+        if elapsed > max_us {
+            max_us = elapsed;
+        }
+    }
+    let avg_us = total_us / u128::from(parsed.ticks);
+
+    println!("avg_tick_us={avg_us}");
+    println!("max_tick_us={max_us}");
+    eprintln!("state_hash={}", engine.compute_state_hash());
+    Ok(())
+}
+
+fn parse_bench_args(args: &[OsString]) -> Result<BenchArgs, CliError> {
+    let mut seed: Option<u64> = None;
+    let mut script: Option<String> = None;
+    let mut ticks: Option<u64> = None;
+
+    let mut i = 0;
+    while i < args.len() {
+        let flag = args[i]
+            .to_str()
+            .ok_or_else(|| CliError::Usage("参数不是合法 UTF-8".into()))?;
+        let take_value = |idx: usize| -> Result<String, CliError> {
+            args.get(idx + 1)
+                .and_then(|v| v.to_str())
+                .map(|s| s.to_string())
+                .ok_or_else(|| CliError::Usage(format!("{flag} 缺少取值")))
+        };
+        match flag {
+            "--seed" => {
+                let v = take_value(i)?;
+                seed = Some(
+                    v.parse::<u64>()
+                        .map_err(|_| CliError::Usage(format!("--seed 必须是非负整数：{v}")))?,
+                );
+                i += 2;
+            }
+            "--script" => {
+                script = Some(take_value(i)?);
+                i += 2;
+            }
+            "--ticks" => {
+                let v = take_value(i)?;
+                let t = v
+                    .parse::<u64>()
+                    .map_err(|_| CliError::Usage(format!("--ticks 必须是非负整数：{v}")))?;
+                if t < 1 {
+                    return Err(CliError::Usage("--ticks 必须 ≥ 1".into()));
+                }
+                ticks = Some(t);
+                i += 2;
+            }
+            other => return Err(CliError::Usage(format!("未知参数：{other}"))),
+        }
+    }
+
+    Ok(BenchArgs {
+        seed: seed.ok_or_else(|| CliError::Usage("缺少 --seed".into()))?,
+        script: script.ok_or_else(|| CliError::Usage("缺少 --script".into()))?,
+        ticks: ticks.ok_or_else(|| CliError::Usage("缺少 --ticks".into()))?,
+    })
 }
 
 fn parse_run_args(args: &[OsString]) -> Result<RunArgs, CliError> {

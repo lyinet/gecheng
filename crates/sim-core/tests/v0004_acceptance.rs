@@ -1,7 +1,7 @@
 //! 格城 v0.0.0.4 验收用例（测试工程师，内核层）。
 //!
 //! 对应验收单 §2.3 第 1、4、5 条的内核部分：
-//! - 第 1 个月按落成 Tick 计税（13,800 居民·Tick → ¥82.80）、维护 ¥100、净 −¥17.20；
+//! - 第 1 个月按落成 Tick 计税（E1 关闭后每日开工 2 格，13,000 居民·Tick → ¥78.00）、维护 ¥100、净 −¥22.00；
 //! - 第 2 个月整月 100 人 / 50 格路：税 ¥180、维护 ¥100、净 +¥80；
 //! - tick 150 铺 1 格路当月维护 ¥1.00；一格路只存活 1 个 Tick 时当月维护 0 分、余数 20,000 留存；
 //! - 月度表滚动保留最近 12 个月；
@@ -88,8 +88,8 @@ fn item1_first_month_and_second_month_tax() {
     let mut engine = engine();
     build_item1_city(&mut engine);
 
-    // 第 18 天：10 栋住宅全部落成、100 名居民、没有空区划。
-    engine.step_ticks(180);
+    // 第 19 天：10 栋住宅全部落成、100 名居民、没有空区划（E1 关闭后每日开工 2 格）。
+    engine.step_ticks(190);
     assert_eq!(engine.state().population, 100, "第 18 天起 100 名居民");
     for x in 5..=14 {
         assert!(
@@ -98,17 +98,17 @@ fn item1_first_month_and_second_month_tax() {
         );
     }
 
-    // 第 1 个月末（tick 299）：按落成后的 Tick 计税，13,800 居民·Tick → ¥82.80。
-    engine.step_ticks(120);
+    // 第 1 个月末（tick 299）：按落成后的 Tick 计税，13,000 居民·Tick → ¥78.00。
+    engine.step_ticks(110);
     assert_eq!(engine.state().tick, 300);
     assert_eq!(engine.state().monthly_records.len(), 1);
     assert_eq!(
         record_at(&engine, 0),
-        (1, 1, 8_280, 10_000, -1_720),
-        "第 1 个月：税 ¥82.80、维护 ¥100、净 −¥17.20"
+        (1, 1, 7_800, 10_000, -2_200),
+        "第 1 个月：税 ¥78.00、维护 ¥100、净 −¥22.00"
     );
-    assert_eq!(engine.hud_snapshot().last_month_net_cents, -1_720);
-    assert_eq!(engine.state().treasury_cents, 4_448_280, "国库 ¥44,482.80");
+    assert_eq!(engine.hud_snapshot().last_month_net_cents, -2_200);
+    assert_eq!(engine.state().treasury_cents, 4_447_800, "国库 ¥44,478.00");
 
     // 第 2 个月整月 100 人、50 格路：税 ¥180、维护 ¥100、净 +¥80。
     engine.step_ticks(300);
@@ -120,7 +120,7 @@ fn item1_first_month_and_second_month_tax() {
         "第 2 个月：税 ¥180、维护 ¥100、净 +¥80"
     );
     assert_eq!(engine.hud_snapshot().last_month_net_cents, 8_000);
-    assert_eq!(engine.state().treasury_cents, 4_456_280, "国库 ¥44,562.80");
+    assert_eq!(engine.state().treasury_cents, 4_455_800, "国库 ¥44,558.00");
     assert_eq!(engine.state().population, 100);
 }
 

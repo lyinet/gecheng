@@ -24,8 +24,6 @@ use crate::SimEngine;
 pub const MAX_BATCH_TILES: u32 = 4_096;
 /// 本版道路定义 ID（`packages/game-data/buildings.json`）。
 pub const ROAD_BASIC_DEF_ID: &str = "road_basic";
-/// 本版开放的区划类型：只放开住宅（0.0.0.3），商业/工业留到 0.0.1.0。
-pub const OPEN_ZONE: ZoneKind = ZoneKind::Residential;
 
 /// 一条批量指令的中间展开结果。
 struct Expansion {
@@ -176,9 +174,8 @@ impl SimEngine {
         )
     }
 
-    /// 执行 `PlaceZoneRect`：只放开住宅（`OPEN_ZONE`），批量规则同道路。
+    /// 执行 `PlaceZoneRect`：住宅 / 商业 / 工业三类全部生效（v0.0.1.0），批量规则同道路。
     ///
-    /// 商业/工业 → `UnsupportedInVersion { feature: place_zone_commercial / place_zone_industrial }`。
     /// 合法格按 `zone_cost_cents`（5000 分/格）一次校验、一次扣款，冲突格进 `rejected_tiles`。
     pub(crate) fn place_zone_rect(
         &mut self,
@@ -189,18 +186,6 @@ impl SimEngine {
     ) -> (CommandResult, Vec<TileSnapshot>) {
         let seq = self.state_seq();
         let epoch = self.city_epoch();
-
-        if zone != OPEN_ZONE {
-            let feature = match zone {
-                ZoneKind::Residential => "place_zone_residential",
-                ZoneKind::Commercial => "place_zone_commercial",
-                ZoneKind::Industrial => "place_zone_industrial",
-            };
-            return (
-                unsupported_result(command_id, epoch, seq, feature),
-                Vec::new(),
-            );
-        }
 
         let expansion = match expand_rect(start, end) {
             Ok(exp) if exp.raw_count > MAX_BATCH_TILES => {
@@ -318,7 +303,8 @@ impl SimEngine {
     /// 执行 `BulldozeRect`：拆道路、区划、区划建筑。
     ///
     /// - 道路：按实付造价 30% 返还，计入负的 `total_cost_cents`；
-    /// - 区划（空区划 / 施工中 / 已落成住宅）：一律清成空地，不退区划费；已落成住宅人口 −10。
+    /// - 区划（空区划 / 施工中 / 已落成住宅、商业、工业）：一律清成空地，不退区划费；
+    ///   已落成住宅人口按 `buildings.json` 的 `residents` 减少，岗位随建筑消失（现场计数）。
     pub(crate) fn bulldoze_rect(
         &mut self,
         command_id: u64,
@@ -407,13 +393,20 @@ impl SimEngine {
             );
         };
 
+        // 已落成建筑的居民数先按 game-data 查好（避免与 state 的可变借用打架）
+        let zone_residents: Vec<i64> = zones
+            .iter()
+            .map(|&idx| {
+                self.settled_residents_of(self.state().tiles[idx as usize].def_id.as_deref())
+            })
+            .collect();
+
         let state = self.state_mut();
         state.treasury_cents = match finance::credit(state.treasury_cents, refund) {
             Ok(v) => v,
             Err(err) => return (error_result(command_id, epoch, seq, err), Vec::new()),
         };
 
-        let mut population_delta: i64 = 0;
         for &idx in &roads {
             let target = &mut state.tiles[idx as usize];
             target.occupancy = TileOccupancy::Empty;
@@ -424,15 +417,14 @@ impl SimEngine {
             target.zone = None;
             target.flags = 0;
         }
-        for &idx in &zones {
+        for (position, &idx) in zones.iter().enumerate() {
+            let residents = zone_residents[position];
             let target = &mut state.tiles[idx as usize];
-            let result = growth::clear_zone_tile(target);
-            population_delta += result.population_delta;
-            state.res_timers.remove(&idx);
+            let result = growth::clear_zone_tile(target, residents);
+            state.zone_timers.remove(&idx);
             let delta = i32::try_from(result.population_delta).unwrap_or(0);
             state.population = state.population.saturating_add(delta);
         }
-        let _ = population_delta;
 
         let mut changed: Vec<u16> = roads.iter().copied().chain(zones.iter().copied()).collect();
         changed.sort_unstable();

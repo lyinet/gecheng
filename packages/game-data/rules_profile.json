@@ -4,7 +4,7 @@
     "description": "住宅需求固定为 D_R = +50",
     "effectiveAt": "0.0.0.3",
     "removedAt": "0.0.1.0",
-    "enabled": true
+    "enabled": false
   },
   {
     "id": "E2",

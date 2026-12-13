@@ -242,14 +242,6 @@ fn unopened_commands_are_unsupported_in_version() {
             "place_power_line_path",
         ),
         (
-            SimCommand::PlaceZoneRect {
-                zone: sim_protocol::types::ZoneKind::Commercial,
-                start: TileCoord { x: 0, y: 0 },
-                end: TileCoord { x: 0, y: 0 },
-            },
-            "place_zone_commercial",
-        ),
-        (
             SimCommand::PlaceBuilding {
                 def_id: "road_basic".to_string(),
                 anchor: TileCoord { x: 0, y: 0 },
