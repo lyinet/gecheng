@@ -259,11 +259,10 @@ impl SimEngine {
     }
 
     fn construction_balance(&self, cost: i64) -> Result<i64, CommandErrorCode> {
-        let treasury = self.state().treasury_cents;
-        if treasury <= 0 {
+        if self.is_bankrupt() {
             return Err(CommandErrorCode::Bankrupt);
         }
-        finance::debit(treasury, cost)
+        finance::debit(self.state().treasury_cents, cost)
     }
 
     /// expand_path 和 expand_rect 已去重并按 (y, x) 排序，两个结果保留该顺序。

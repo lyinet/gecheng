@@ -141,6 +141,11 @@ pub fn compute_state_hash(state: &SimState, game_data_hash: &str) -> String {
         }
     }
 
+    // 仅在月报和国库无法还原预警时追加标记，其余状态沿用原编码。
+    if state.deficit_warning_held {
+        hasher.update(b"DEFICIT_HELD_V1");
+    }
+
     hex_encode(&hasher.finalize())
 }
 

@@ -24,6 +24,8 @@ use sim_protocol::types::{
 
 /// 开局初始国库余额：¥50,000（5,000,000 分，sim-rules §1）
 pub const INITIAL_TREASURY_CENTS: i64 = 5_000_000;
+/// 国库严格低于 ¥2,000 时立即预警（sim-rules §7.5）。
+const DEFICIT_WARNING_CENTS: i64 = 200_000;
 /// 默认基础税率 9%（sim-rules §7）
 pub const DEFAULT_TAX_RATE: u8 = 9;
 /// 默认水电拨款 100%（P0 只有电力、供水两项，D-G-07）
@@ -55,6 +57,9 @@ pub struct SimState {
     pub rng: RngState,
     pub treasury_cents: i64,
     pub last_month_net_cents: i64,
+    /// 仅记录国库回升后仍须保留、且不能从最近两期月报推导的预警（§15）。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deficit_warning_held: bool,
     /// 住宅税累加器分子（v0.0.0.4；每 Tick 累加，月结除 3,000,000，余数留存）
     pub acc_tax_r: i64,
     /// 商业税累加器分子（v0.0.1.0 新增，D-T-49；每 Tick 按运转商业岗位累加，月结除 3,000,000，余数留存；逻辑由后端实现）
@@ -224,6 +229,7 @@ impl SimEngine {
             rng: rng.snapshot(),
             treasury_cents: INITIAL_TREASURY_CENTS,
             last_month_net_cents: 0,
+            deficit_warning_held: false,
             acc_tax_r: 0,
             acc_tax_c: 0,
             acc_tax_i: 0,
@@ -338,7 +344,7 @@ impl SimEngine {
                 state.water_capacity_dirty = true;
             }
         }
-        Ok(Self {
+        let mut engine = Self {
             game_data,
             state,
             city_epoch: 2,
@@ -348,7 +354,10 @@ impl SimEngine {
             power_topology,
             power_grid_cache,
             water_grid_cache,
-        })
+        };
+        // 读档时也按 §15 核对保留位，清除已满足解除条件或可由当前状态推导的冗余标记。
+        engine.update_deficit_warning(engine.state.deficit_warning_held);
+        Ok(engine)
     }
 
     pub fn game_data(&self) -> &GameData {
@@ -357,6 +366,29 @@ impl SimEngine {
 
     pub fn state(&self) -> &SimState {
         &self.state
+    }
+
+    fn deficit_triggered(&self) -> bool {
+        self.state.treasury_cents < DEFICIT_WARNING_CENTS
+            || matches!(self.state.monthly_records.as_slice(), [.., prev, last]
+                if prev.net_cents < 0 && last.net_cents < 0)
+    }
+
+    /// 拆除退款可能让国库回到门槛以上，但上月仍亏损。只有两项触发条件
+    /// 都消失、却还未满足 §15 解除条件时，才需要记住之前的预警。
+    fn update_deficit_warning(&mut self, was_active: bool) {
+        self.state.deficit_warning_held =
+            was_active && self.state.last_month_net_cents < 0 && !self.deficit_triggered();
+    }
+
+    /// 财政赤字预警（§7.5、§15）。首次月结前上月净额按初值 0 处理。
+    pub fn deficit_warning(&self) -> bool {
+        self.deficit_triggered() || self.state.deficit_warning_held
+    }
+
+    /// 破产仅限制付费建造（§7.5）。
+    pub fn is_bankrupt(&self) -> bool {
+        self.state.treasury_cents <= 0
     }
 
     pub(crate) fn state_mut(&mut self) -> &mut SimState {
@@ -783,10 +815,10 @@ impl SimEngine {
             .unwrap_or(0)
     }
 
-    /// ④ 月结 K2（sim-rules §7.3 第 1、2 步，`docs/ipc-v0.0.1.0.md` §2.3）：
+    /// ④ 月结 K2（sim-rules §7.3 第 1、2、5 步）：
     /// `tax_X = acc_tax_x div_euclid 3_000_000`（X = R / C / I）、`upkeep = acc_upkeep div_euclid 30_000`，
     /// 余数各自留存；`net = tax_R + tax_C + tax_I − upkeep`，国库 += net（**不夹 0**）；
-    /// 写月度记录（滚动 12 条），设 `last_month_net_cents = net`。第 3–5 步本版不做。
+    /// 写月度记录（滚动 12 条），设 `last_month_net_cents = net`。第 3、4 步尚未实现。
     pub(crate) fn run_month_step(&mut self) {
         let tax_r = self.state.acc_tax_r.div_euclid(3_000_000);
         let tax_r_rem = self.state.acc_tax_r.rem_euclid(3_000_000);
@@ -805,6 +837,7 @@ impl SimEngine {
             .saturating_add(tax_c)
             .saturating_add(tax_i)
             .saturating_sub(upkeep);
+        let was_warning = self.deficit_warning();
         self.state.treasury_cents = self.state.treasury_cents.saturating_add(net);
         self.state.last_month_net_cents = net;
 
@@ -823,6 +856,9 @@ impl SimEngine {
         if self.state.monthly_records.len() > 12 {
             self.state.monthly_records.remove(0);
         }
+
+        // 第 5 步：按结算后的余额和本期月报更新预警，破产直接由余额判定。
+        self.update_deficit_warning(was_warning);
     }
 
     /// K1 日结：三类区划成长与落成（sim-rules §5、§6.3，`docs/ipc-v0.0.1.0.md` §2.1–§2.2）。
@@ -1006,7 +1042,8 @@ impl SimEngine {
             command: cmd.clone(),
         });
 
-        match cmd {
+        let was_warning = self.deficit_warning();
+        let (result, dirty) = match cmd {
             SimCommand::PlaceRoadPath { start, end, bend } => {
                 self.place_road_path(command_id, start, end, bend)
             }
@@ -1028,7 +1065,12 @@ impl SimEngine {
                 command::unsupported_result(command_id, epoch, seq, "accept_emergency_aid"),
                 Vec::new(),
             ),
+        };
+        // 月中建造扣款、拆除退款立即生效，暂停时也不等下一 Tick。
+        if result.ok {
+            self.update_deficit_warning(was_warning);
         }
+        (result, dirty)
     }
 
     /// 计算确定性状态哈希（tech-architecture §6.3）。
