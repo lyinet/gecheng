@@ -17,7 +17,7 @@ use crate::map;
 use crate::rng::{DeterministicRng, RngState};
 use sim_protocol::types::{
     AiMode, CommandResult, FullSnapshot, HudSnapshot, MonthRecord, ReplayEntry, SimCommand,
-    SimSpeed, StateFrame, TileOccupancy, TileSnapshot, TILE_FLAG_CONSTRUCTING,
+    SimSpeed, StateFrame, TileInspection, TileOccupancy, TileSnapshot, TILE_FLAG_CONSTRUCTING,
 };
 
 /// 开局初始国库余额：¥50,000（5,000,000 分，sim-rules §1）
@@ -285,6 +285,22 @@ impl SimEngine {
         self.overlay_rev
     }
 
+    /// 越界返回 None。有效格没有已发布的分量时，检查结果的 power 为 None。
+    pub fn inspect_tile(&self, index: u16) -> Option<TileInspection> {
+        let tile = self.state.tiles.get(usize::from(index))?;
+        Some(TileInspection {
+            city_epoch: self.city_epoch,
+            state_seq: self.state_seq,
+            index,
+            power: self.power_grid_cache.inspect(tile, &self.power_topology),
+        })
+    }
+
+    /// 按需读取上次 Tick 发布的电力图层。壳层在同一次读取中附加帧头。
+    pub fn power_overlay(&self) -> [u8; map::COUNT] {
+        self.power_grid_cache.overlay()
+    }
+
     pub fn export_replay(&self) -> &[ReplayEntry] {
         &self.state.replay_log
     }
@@ -314,9 +330,27 @@ impl SimEngine {
     /// → ④ 月结 K2（`t % 300 == 299`，在日结之后）→ ⑤ `tick += 1`，日期取 `tick_to_date`。
     /// 返回全部 Tick 累计的脏地块（电网、日结），按行主序去重。
     pub fn step_ticks(&mut self, ticks: u64) -> Vec<TileSnapshot> {
+        self.step_batch(ticks, false)
+    }
+
+    /// 节拍器每批只发布一帧。即使只有 HUD 时间前进，也需要新的序号。
+    pub fn step_ticks_frame(&mut self, ticks: u64) -> Option<StateFrame> {
+        if ticks == 0 {
+            return None;
+        }
+        let dirty = self.step_batch(ticks, true);
+        Some(self.build_state_frame(dirty))
+    }
+
+    fn step_batch(&mut self, ticks: u64, publish_frame: bool) -> Vec<TileSnapshot> {
         let mut dirty: Vec<TileSnapshot> = Vec::new();
+        let mut changed = false;
         for _ in 0..ticks {
-            self.step_one_tick(&mut dirty);
+            changed |= self.step_one_tick(&mut dirty);
+        }
+        // 内核离线推进仍只对电网、入住或脏格变化计序。合批期间不可跳号。
+        if publish_frame || changed || !dirty.is_empty() {
+            self.state_seq = self.state_seq.saturating_add(1);
         }
         let mut indices = std::collections::BTreeSet::new();
         for tile in dirty {
@@ -329,19 +363,24 @@ impl SimEngine {
     }
 
     /// 推进 1 个 Tick（②–⑤），Tick 执行顺序写死见 `docs/ipc-v0.0.0.4.md` §2.1。
-    fn step_one_tick(&mut self, dirty: &mut Vec<TileSnapshot>) {
+    fn step_one_tick(&mut self, dirty: &mut Vec<TileSnapshot>) -> bool {
         let t = self.state.tick;
 
         // K3：脏标记在 Tick 开头统一消费，之后的人口和计税都使用同一份电网结果。
-        self.refresh_power_if_dirty(dirty);
-        self.sync_resident_occupancy();
+        let power_changed = self.refresh_power_if_dirty(dirty);
+        let occupancy_changed = self.sync_resident_occupancy();
 
         // ② 计税累加：用本 Tick 开始时（指令后、日结前）的运转人口、岗位与设施。
         self.accrue_taxes();
 
         // ③ 日结 K1：tick % 10 == 9 的 Tick 末尾。
-        if clock::is_day_boundary(t) {
+        let day_boundary = clock::is_day_boundary(t);
+        if day_boundary {
             self.run_day_step(dirty);
+        }
+        // 日结和有效电网变化在同一 Tick 最多使图层失效一次（tech-architecture §5.2）。
+        if day_boundary || power_changed {
+            self.overlay_rev = self.overlay_rev.wrapping_add(1);
         }
 
         // ④ 月结 K2：tick % 300 == 299 的 Tick 末尾，在日结之后。
@@ -355,6 +394,7 @@ impl SimEngine {
         self.state.year = date.year;
         self.state.month = date.month;
         self.state.day = date.day;
+        power_changed || occupancy_changed
     }
 
     /// ② 每 Tick 计税累加（sim-rules §7.2，`docs/ipc-v0.0.1.0.md` §2.3）：
@@ -432,26 +472,16 @@ impl SimEngine {
 
     /// 只统计运转住宅的实际入住人口和运转商业、工业的岗位。
     fn city_counts(&self) -> CityCounts {
-        self.city_counts_with_grid(&self.power_grid_cache)
-    }
-
-    fn city_counts_with_grid(&self, grid: &crate::power::PowerGrid) -> CityCounts {
-        let mut counts = CityCounts {
-            population: 0,
-            jobs_commercial: 0,
-            jobs_industrial_raw: 0,
-        };
+        let mut counts = CityCounts::default();
+        let mut completed = BTreeMap::<u16, (u32, CityCounts)>::new();
         let mut seen_buildings = std::collections::BTreeSet::new();
         for tile in &self.state.tiles {
             let Some(id) = tile.building_id else {
                 continue;
             };
             if tile.level < 1
+                || tile.flags & TILE_FLAG_CONSTRUCTING != 0
                 || !seen_buildings.insert(id)
-                || !grid
-                    .buildings
-                    .get(&id)
-                    .is_some_and(|building| !building.is_unpowered_load())
             {
                 continue;
             }
@@ -461,10 +491,26 @@ impl SimEngine {
             let Some(def) = self.game_data.find_building(def_id) else {
                 continue;
             };
+            let target = match self.power_grid_cache.buildings.get(&id) {
+                Some(building) if !building.is_unpowered_load() => &mut counts,
+                // 仅日结后、下一 Tick 前的 HUD 会看到尚未入网的落成区划。
+                // 只确认已发布分量能覆盖的整批新增负荷，涉及并网或切负荷时等待 K3。
+                None if self.state.power_topology_dirty && tile.zone.is_some() => {
+                    let Some(component) =
+                        self.power_grid_cache.single_adjacent_component(tile.index)
+                    else {
+                        continue;
+                    };
+                    let (load, jobs) = completed.entry(component).or_default();
+                    *load = load.saturating_add(def.power_delta.min(0).unsigned_abs());
+                    jobs
+                }
+                _ => continue,
+            };
             let jobs = i64::from(def.jobs);
             match def.category.as_str() {
                 "residential" => {
-                    counts.population += i64::from(
+                    target.population += i64::from(
                         self.state
                             .resident_by_building
                             .get(&id)
@@ -472,17 +518,24 @@ impl SimEngine {
                             .unwrap_or(0),
                     );
                 }
-                "commercial" => counts.jobs_commercial += jobs,
-                "industrial" => counts.jobs_industrial_raw += jobs,
+                "commercial" => target.jobs_commercial += jobs,
+                "industrial" => target.jobs_industrial_raw += jobs,
                 _ => {}
+            }
+        }
+        for (id, (load, jobs)) in completed {
+            let component = self.power_grid_cache.components[&id];
+            if component.supply.saturating_sub(component.demand) >= load {
+                counts.jobs_commercial += jobs.jobs_commercial;
+                counts.jobs_industrial_raw += jobs.jobs_industrial_raw;
             }
         }
         counts
     }
 
-    fn refresh_power_if_dirty(&mut self, dirty: &mut Vec<TileSnapshot>) {
+    fn refresh_power_if_dirty(&mut self, dirty: &mut Vec<TileSnapshot>) -> bool {
         if !self.state.power_topology_dirty && !self.state.power_capacity_dirty {
-            return;
+            return false;
         }
         if self.state.power_topology_dirty {
             self.power_topology = crate::power::build_topology(&self.state, &self.game_data);
@@ -496,14 +549,12 @@ impl SimEngine {
         self.state.power_capacity_dirty = false;
         let grid_changed = self.power_grid_cache != grid;
         self.power_grid_cache = grid;
-        let flags_changed = self.write_power_flags(dirty);
-        if grid_changed || flags_changed {
-            self.state_seq = self.state_seq.saturating_add(1);
-        }
+        let before = dirty.len();
+        self.write_power_flags(dirty);
+        grid_changed || dirty.len() != before
     }
 
-    fn write_power_flags(&mut self, dirty: &mut Vec<TileSnapshot>) -> bool {
-        let before = dirty.len();
+    fn write_power_flags(&mut self, dirty: &mut Vec<TileSnapshot>) {
         for tile in &mut self.state.tiles {
             let flags = self.power_grid_cache.tile_flags(tile);
             if tile.flags != flags {
@@ -511,10 +562,9 @@ impl SimEngine {
                 dirty.push(tile.clone());
             }
         }
-        dirty.len() != before
     }
 
-    fn sync_resident_occupancy(&mut self) {
+    fn sync_resident_occupancy(&mut self) -> bool {
         let mut changed = false;
         for tile in &self.state.tiles {
             let Some((id, capacity)) = completed_residence(tile, &self.game_data) else {
@@ -533,10 +583,11 @@ impl SimEngine {
         }
         let before = self.state.population;
         self.state.population = self.state.resident_population();
-        if changed || self.state.population != before {
-            self.state_seq = self.state_seq.saturating_add(1);
+        changed |= self.state.population != before;
+        if changed {
             self.state.power_capacity_dirty = true;
         }
+        changed
     }
 
     /// `res_lv1` 的居民容量（从 `buildings.json` 读，不写死第二份）。
@@ -633,9 +684,6 @@ impl SimEngine {
             self.state.power_topology_dirty = true;
             self.state.power_capacity_dirty = true;
         }
-        if !outcome.dirty_tiles.is_empty() {
-            self.state_seq = self.state_seq.saturating_add(1);
-        }
         dirty.extend(outcome.dirty_tiles);
     }
 
@@ -655,12 +703,8 @@ impl SimEngine {
     /// 顶栏与全局 HUD 快照。需求与失业率不存状态，由当前人口与现场计数的岗位实时导出
     /// （sim-rules §6.2–§6.3，`docs/ipc-v0.0.1.0.md` §2.1）。
     pub fn hud_snapshot(&self) -> HudSnapshot {
-        // 指令或日结后允许即时查看岗位，其余时间复用 Tick 的电网结果。
-        let counts = if self.state.power_topology_dirty || self.state.power_capacity_dirty {
-            self.city_counts_with_grid(&self.power_grid())
-        } else {
-            self.city_counts()
-        };
+        let counts = self.city_counts();
+        let power_outage = self.power_grid_cache.has_outage;
         let demands = demand::demands(
             &counts,
             i64::from(self.state.tax_r),
@@ -684,13 +728,25 @@ impl SimEngine {
             demand_i: demands.i as i8,
             power_supply: self.power_grid_cache.total_supply,
             power_demand: self.power_grid_cache.total_demand,
+            power_outage,
             water_supply: 0,
             water_demand: 0,
-            alerts_count: 0,
+            alerts_count: u16::from(power_outage),
             milestone_mask: self.state.milestone_mask,
             pending_proposals: self.state.pending_proposals,
             ai_mode: self.state.ai_mode,
         }
+    }
+
+    /// 读档开启新纪元时，电网已重建，脏存档中的旧断电位仍须留到 Tick 写回。
+    /// 仅同步下发副本，保持状态哈希、回放及下一 Tick 的脏格集合不变。
+    fn published_tiles(&self, mut tiles: Vec<TileSnapshot>) -> Vec<TileSnapshot> {
+        if self.state.power_topology_dirty || self.state.power_capacity_dirty {
+            for tile in &mut tiles {
+                tile.flags = self.power_grid_cache.tile_flags(tile);
+            }
+        }
+        tiles
     }
 
     /// 全量快照（`display_version` 由壳层从构建期注入，不入内核状态）。
@@ -704,7 +760,7 @@ impl SimEngine {
             map_width: map::WIDTH,
             map_height: map::HEIGHT,
             hud: self.hud_snapshot(),
-            tiles: self.state.tiles.clone(),
+            tiles: self.published_tiles(self.state.tiles.clone()),
         }
     }
 
@@ -714,7 +770,7 @@ impl SimEngine {
             city_epoch: self.city_epoch,
             state_seq: self.state_seq,
             hud: self.hud_snapshot(),
-            dirty_tiles,
+            dirty_tiles: self.published_tiles(dirty_tiles),
             overlay_rev: self.overlay_rev,
         }
     }

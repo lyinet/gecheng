@@ -76,6 +76,95 @@ fn e2_is_closed_and_new_city_starts_with_a_clean_empty_cache() {
 }
 
 #[test]
+fn unpublished_ticks_only_advance_the_sequence_for_simulation_changes() {
+    let mut engine = SimEngine::new_from_seed(SEED).unwrap();
+    engine.step_ticks(10);
+    assert_eq!(engine.state_seq(), 0, "空城日结没有脏格");
+    apply(&mut engine, road(at(3, 1), at(3, 1)));
+    apply(&mut engine, bulldoze(3, 1));
+    let before = (engine.state_seq(), engine.overlay_rev());
+    engine.step_ticks(1);
+    assert_eq!((engine.state_seq(), engine.overlay_rev()), before);
+
+    let mut city = powered_city();
+    city.step_ticks(150);
+    let seq = city.state_seq();
+    city.step_ticks(1);
+    assert_eq!(city.state_seq(), seq + 1, "电网更新与入住共用一次序号");
+    let rev = city.overlay_rev();
+    city.step_ticks(1);
+    assert_eq!((city.state_seq(), city.overlay_rev()), (seq + 1, rev));
+}
+
+#[test]
+fn existing_jobs_follow_published_power_and_demolished_jobs_disappear_immediately() {
+    let mut engine = powered_city();
+    engine.step_ticks(152);
+    let employment = |engine: &SimEngine| {
+        let hud = engine.hud_snapshot();
+        (
+            hud.population,
+            hud.unemployment_bp,
+            hud.demand_r,
+            hud.demand_c,
+            hud.demand_i,
+        )
+    };
+    let online = (20, 3333, 36, 8, 48);
+    let offline = (20, 10000, 34, 28, 32);
+    assert_eq!(employment(&engine), online);
+    apply(&mut engine, bulldoze(3, 1));
+    assert_eq!(employment(&engine), online);
+    engine.step_ticks(1);
+    assert_eq!(employment(&engine), offline);
+    apply(&mut engine, road(at(3, 1), at(3, 1)));
+    assert_eq!(employment(&engine), offline);
+    engine.step_ticks(1);
+    assert_eq!(employment(&engine), online);
+    apply(&mut engine, bulldoze(4, 2));
+    assert_eq!(employment(&engine), (20, 10000, 28, 40, 48));
+}
+
+#[test]
+fn newly_completed_jobs_wait_for_allocation_when_the_published_margin_is_insufficient() {
+    let mut engine = powered_city();
+    apply(&mut engine, zone(ZoneKind::Industrial, 6, 2));
+    apply(
+        &mut engine,
+        SimCommand::SetBudget {
+            power: Some(1),
+            water: None,
+        },
+    );
+    engine.step_ticks(150);
+    let hud = engine.hud_snapshot();
+    // 两住宅、一商业、一工业同时落成，10 单位产能无法覆盖 11 单位需求。
+    assert_eq!((hud.power_supply, hud.power_demand), (10, 0));
+    assert_eq!((hud.demand_r, hud.demand_c, hud.demand_i), (40, 20, 20));
+    engine.step_ticks(1);
+    let hud = engine.hud_snapshot();
+    assert_eq!((hud.power_supply, hud.power_demand), (10, 11));
+    assert_eq!((hud.demand_r, hud.demand_c, hud.demand_i), (36, 8, 48));
+    assert!(hud.power_outage);
+}
+
+#[test]
+fn newly_completed_jobs_do_not_appear_on_an_unpowered_road() {
+    let mut engine = SimEngine::new_from_seed(SEED).unwrap();
+    apply(&mut engine, road(at(4, 1), at(6, 1)));
+    apply(&mut engine, zone(ZoneKind::Commercial, 4, 2));
+    engine.step_ticks(150);
+    assert_eq!(tile(&engine, 4, 2).level, 1);
+    let hud = engine.hud_snapshot();
+    assert_eq!((hud.demand_r, hud.demand_c), (40, 20));
+    assert!(!hud.power_outage);
+    engine.step_ticks(1);
+    let hud = engine.hud_snapshot();
+    assert_eq!((hud.demand_r, hud.demand_c), (40, 20));
+    assert!(hud.power_outage);
+}
+
+#[test]
 fn outage_flags_change_on_next_tick_and_clear_after_reconnection() {
     let mut engine = powered_city();
     engine.step_ticks(15 * 10 + 1);

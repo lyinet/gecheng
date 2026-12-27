@@ -5,8 +5,8 @@
 use sim_core::save::{decode_state_payload_at_version, encode_state_payload, SAVE_SCHEMA_VERSION};
 use sim_core::SimEngine;
 use sim_protocol::types::{
-    check_safe_u64, CommandResult, FullSnapshot, IpcError, IpcErrorCode, SimCommand, SimSpeed,
-    StateFrame,
+    check_safe_u64, encode_overlay, CommandResult, FullSnapshot, IpcError, IpcErrorCode,
+    OverlayLayer, SimCommand, SimSpeed, StateFrame, TileInspection, TILE_COUNT,
 };
 use std::time::Instant;
 
@@ -59,6 +59,26 @@ impl SimService {
         Ok(snapshot)
     }
 
+    pub fn inspect_tile(&self, index: i32) -> Result<TileInspection, IpcError> {
+        let result = u16::try_from(index)
+            .ok()
+            .and_then(|index| self.engine.inspect_tile(index))
+            .ok_or_else(|| IpcError {
+                code: IpcErrorCode::InvalidArgument,
+                message: format!("地块下标 {index} 超出范围 0..{TILE_COUNT}"),
+            })?;
+        result.validate_safe_integers()?;
+        Ok(result)
+    }
+
+    pub fn get_overlay(&self, layer: OverlayLayer) -> Result<Vec<u8>, IpcError> {
+        let seq = check_safe_u64(self.engine.state_seq())?;
+        let tiles = match layer {
+            OverlayLayer::Power => self.engine.power_overlay(),
+        };
+        Ok(encode_overlay(self.engine.city_epoch(), seq, &tiles))
+    }
+
     /// 提交玩家指令。
     ///
     /// 执行前把指令里所有跨 IPC 整数过一遍 `±(2^53-1)` 边界（D-T-02）：越界直接
@@ -97,29 +117,10 @@ impl SimService {
         self.scheduler.ticks_due()
     }
 
-    /// 推进 `ticks` 个 Tick（壳层节拍循环执行侧）：驱动引擎日结与成长，
-    /// 有脏地块就递增 `state_seq` 并出帧。倍速与节拍都**不写回放流**（tech §5.3）。
-    ///
-    /// 返回 `Ok(Some(frame))` 表示有变化需推送；`Ok(None)` 表示本批 Tick 无状态变化。
+    /// 每批正数 Tick 推送一帧（含只有 HUD 时间变化的帧），0 Tick 不推送。
+    /// 引擎统一分配帧序号，倍速与节拍不写回放流（tech §5.2、§5.3）。
     pub fn advance_ticks(&mut self, ticks: u64) -> Result<Option<StateFrame>, IpcError> {
-        if ticks == 0 {
-            return Ok(None);
-        }
-        let (frame, unchanged) = {
-            let prev_seq = self.engine.state_seq();
-            let dirty = self.engine.step_ticks(ticks);
-            let frame = if self.engine.state_seq() > prev_seq {
-                Some(self.engine.build_state_frame(dirty))
-            } else {
-                // 没有脏地块但 Tick 与日历都变了：也出一帧，让前端日期随帧更新
-                Some(self.engine.build_state_frame(Vec::new()))
-            };
-            let unchanged = frame.is_none();
-            (frame, unchanged)
-        };
-        if unchanged {
-            return Ok(None);
-        }
+        let frame = self.engine.step_ticks_frame(ticks);
         if let Some(f) = &frame {
             f.validate_safe_integers()?;
         }

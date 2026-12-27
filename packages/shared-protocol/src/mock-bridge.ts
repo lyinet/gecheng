@@ -126,6 +126,7 @@ export class MockSimBridge implements SimBridge {
       demand_i: 0,
       power_supply: 0,
       power_demand: 0,
+      power_outage: false,
       water_supply: 0,
       water_demand: 0,
       alerts_count: 0,

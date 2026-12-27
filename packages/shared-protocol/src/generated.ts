@@ -4,10 +4,15 @@
 export const MAP_WIDTH = 64 as const;
 export const MAP_HEIGHT = 64 as const;
 export const TILE_COUNT = 4096 as const;
+export const OVERLAY_HEADER_BYTES = 12 as const;
+export const POWER_OVERLAY_NONE = 0 as const;
+export const POWER_OVERLAY_UNPOWERED = 64 as const;
+export const POWER_OVERLAY_POWERED = 192 as const;
+export const POWER_OVERLAY_SOURCE = 255 as const;
 export const MAX_SAFE_INT = 9007199254740991 as const;
 export const MIN_SAFE_INT = -9007199254740991 as const;
 export const SAVE_SCHEMA_VERSION = 1 as const;
-export const ENGINE_RULES_VERSION = 2 as const;
+export const ENGINE_RULES_VERSION = 3 as const;
 
 export const ROAD_MASK_N = 1 as const;
 export const ROAD_MASK_E = 2 as const;
@@ -34,79 +39,115 @@ export type TileCoord = { x: number, y: number, };
 
 export type BendDirection = "horizontal_first" | "vertical_first";
 
-export type TileSnapshot = { 
+export type TileSnapshot = {
 /**
  * 行主序下标：y * 64 + x（0..4096）
  */
-index: number, terrain: TerrainKind, occupancy: TileOccupancy, zone: ZoneKind | null, def_id: string | null, level: number, building_id: number | null, is_anchor: boolean, 
+index: number, terrain: TerrainKind, occupancy: TileOccupancy, zone: ZoneKind | null, def_id: string | null, level: number, building_id: number | null, is_anchor: boolean,
 /**
  * 道路 4-bit 掩码（N=1, E=2, S=4, W=8）
  */
-road_mask: number, 
+road_mask: number,
 /**
  * 状态位掩码（TILE_FLAG_*）
  */
-flags: number, 
+flags: number,
 /**
  * 朝向（0..=3）
  */
 rotation: number, };
 
-export type MonthRecord = { year: number, 
+export type OverlayLayer = "power";
+
+export type BuildingPowerInspection = { building_id: number, anchor_index: number, is_source: boolean, powered: boolean,
+/**
+ * 只有耗电且未获供电的建筑才置位，与 TILE_FLAG_NO_POWER 同义。
+ */
+is_unpowered_load: boolean, };
+
+export type PowerInspection = {
+/**
+ * 连通分量内的最小地块下标。供需、实际分配量和缺电状态均为分量口径。
+ */
+component_id: number, supply: number, demand: number, allocated: number, has_outage: boolean,
+/**
+ * 分量内有未供电负荷且没有电源设施。含电站但拨款为零属于容量不足。
+ */
+is_island_outage: boolean,
+/**
+ * 道路和高压线只有分量信息。
+ */
+building: BuildingPowerInspection | null, };
+
+export type TileInspection = { city_epoch: number, state_seq: number, index: number,
+/**
+ * 空地、非导体和尚未接入已发布电网的地块为 null。
+ */
+power: PowerInspection | null, };
+
+export type MonthRecord = { year: number,
 /**
  * 月份 1..=12
  */
-month: number, 
+month: number,
 /**
  * 住宅税（单位：分）
  */
-residential_tax_cents: number, 
+residential_tax_cents: number,
 /**
  * 商业税（单位：分；v0.0.1.0 新增）
  */
-commercial_tax_cents: number, 
+commercial_tax_cents: number,
 /**
  * 工业税（单位：分；v0.0.1.0 新增）
  */
-industrial_tax_cents: number, 
+industrial_tax_cents: number,
 /**
  * 道路维护（单位：分）
  */
-road_upkeep_cents: number, 
+road_upkeep_cents: number,
 /**
  * 净收支 = 住宅税 + 商业税 + 工业税 − 道路维护（单位：分，可为负；v0.0.1.0 起含商业、工业税）
  */
 net_cents: number, };
 
-export type HudSnapshot = { tick: number, year: number, month: number, day: number, speed: SimSpeed, 
+export type HudSnapshot = { tick: number, year: number, month: number, day: number, speed: SimSpeed,
 /**
  * 国库余额（单位：分，¥1 = 100 分）
  */
-treasury_cents: number, 
+treasury_cents: number,
 /**
  * 上月净收支（单位：分）
  */
-last_month_net_cents: number, 
+last_month_net_cents: number,
 /**
  * 最近 12 个月的月度收支记录，内核维护为时间升序（最早在前）；前端展示倒序
  */
-monthly_records: Array<MonthRecord>, population: number, 
+monthly_records: Array<MonthRecord>, population: number,
 /**
  * 失业率万分比（0..=10000，sim-rules §6.2；劳动力为 0 时为 0；v0.0.1.0 新增，由当前人口与岗位实时导出）
  */
-unemployment_bp: number, 
+unemployment_bp: number,
 /**
  * 综合满意度（0..=100；人口为 0 时为 None，前端显示“暂无居民”）
  */
-happiness_avg: number | null, demand_r: number, demand_c: number, demand_i: number, power_supply: number, power_demand: number, water_supply: number, water_demand: number, alerts_count: number, milestone_mask: number, pending_proposals: number, ai_mode: AiMode, };
+happiness_avg: number | null, demand_r: number, demand_c: number, demand_i: number, power_supply: number, power_demand: number,
+/**
+ * 已发布电网中存在未获供电的耗电建筑，包括全城产能充足时的孤岛。
+ */
+power_outage: boolean, water_supply: number, water_demand: number,
+/**
+ * 按告警类别计数。当前只有电力告警，缺电时为 1，否则为 0。
+ */
+alerts_count: number, milestone_mask: number, pending_proposals: number, ai_mode: AiMode, };
 
 export type StateFrame = { city_epoch: number, state_seq: number, hud: HudSnapshot, dirty_tiles: Array<TileSnapshot>, overlay_rev: number, };
 
-export type FullSnapshot = { city_id: string, city_epoch: number, state_seq: number, overlay_rev: number, 
+export type FullSnapshot = { city_id: string, city_epoch: number, state_seq: number, overlay_rev: number,
 /**
  * 四段展示版本号（来自构建期注入的 VERSION，如 0.0.0.1）
  */
-display_version: string, map_width: number, map_height: number, hud: HudSnapshot, 
+display_version: string, map_width: number, map_height: number, hud: HudSnapshot,
 /**
  * 全部 4096 格地块快照（按行主序排列）
  */
@@ -120,7 +161,7 @@ export type RejectedTile = { index: number | null, coord: TileCoord, reason: Til
 
 export type CommandErrorCode = { "type": "InsufficientFunds", needed_cents: number, available_cents: number, } | { "type": "Bankrupt" } | { "type": "TooManyTiles", count: number, max: number, } | { "type": "InvalidArgument", message: string, } | { "type": "IntegerOverflow" } | { "type": "UnsafeIntegerRange" } | { "type": "UnsupportedInVersion", feature: string, } | { "type": "InternalError", message: string, };
 
-export type CommandResult = { ok: boolean, command_id: number, city_epoch: number, state_seq: number, accepted_tiles: Array<number>, rejected_tiles: Array<RejectedTile>, 
+export type CommandResult = { ok: boolean, command_id: number, city_epoch: number, state_seq: number, accepted_tiles: Array<number>, rejected_tiles: Array<RejectedTile>,
 /**
  * 本次指令净费用（单位：分；拆除返还为负数）
  */

@@ -3,11 +3,13 @@ use std::path::PathBuf;
 
 use sim_protocol::save::{ENGINE_RULES_VERSION, SAVE_SCHEMA_VERSION};
 use sim_protocol::types::{
-    AiMode, BendDirection, CommandErrorCode, CommandResult, FullSnapshot, HudSnapshot, IpcError,
-    IpcErrorCode, MonthRecord, RejectedTile, ReplayEntry, SimCommand, SimSpeed, StateFrame,
-    TerrainKind, TileCoord, TileOccupancy, TileRejectReason, TileSnapshot, ZoneKind, MAP_HEIGHT,
-    MAP_WIDTH, MAX_SAFE_INT, MIN_SAFE_INT, ROAD_MASK_E, ROAD_MASK_N, ROAD_MASK_S, ROAD_MASK_W,
-    TILE_COUNT, TILE_FLAG_ABANDONED, TILE_FLAG_CONSTRUCTING, TILE_FLAG_NO_POWER,
+    AiMode, BendDirection, BuildingPowerInspection, CommandErrorCode, CommandResult, FullSnapshot,
+    HudSnapshot, IpcError, IpcErrorCode, MonthRecord, OverlayLayer, PowerInspection, RejectedTile,
+    ReplayEntry, SimCommand, SimSpeed, StateFrame, TerrainKind, TileCoord, TileInspection,
+    TileOccupancy, TileRejectReason, TileSnapshot, ZoneKind, MAP_HEIGHT, MAP_WIDTH, MAX_SAFE_INT,
+    MIN_SAFE_INT, OVERLAY_HEADER_BYTES, POWER_OVERLAY_NONE, POWER_OVERLAY_POWERED,
+    POWER_OVERLAY_SOURCE, POWER_OVERLAY_UNPOWERED, ROAD_MASK_E, ROAD_MASK_N, ROAD_MASK_S,
+    ROAD_MASK_W, TILE_COUNT, TILE_FLAG_ABANDONED, TILE_FLAG_CONSTRUCTING, TILE_FLAG_NO_POWER,
     TILE_FLAG_NO_WATER, TILE_FLAG_STALLED,
 };
 use ts_rs::TS;
@@ -23,6 +25,10 @@ fn build_generated_ts() -> String {
         TileCoord::decl(),
         BendDirection::decl(),
         TileSnapshot::decl(),
+        OverlayLayer::decl(),
+        BuildingPowerInspection::decl(),
+        PowerInspection::decl(),
+        TileInspection::decl(),
         MonthRecord::decl(),
         HudSnapshot::decl(),
         StateFrame::decl(),
@@ -47,6 +53,13 @@ fn build_generated_ts() -> String {
     ));
     out.push_str(&format!(
         "export const TILE_COUNT = {TILE_COUNT} as const;\n"
+    ));
+    out.push_str(&format!(
+        "export const OVERLAY_HEADER_BYTES = {OVERLAY_HEADER_BYTES} as const;\n\
+         export const POWER_OVERLAY_NONE = {POWER_OVERLAY_NONE} as const;\n\
+         export const POWER_OVERLAY_UNPOWERED = {POWER_OVERLAY_UNPOWERED} as const;\n\
+         export const POWER_OVERLAY_POWERED = {POWER_OVERLAY_POWERED} as const;\n\
+         export const POWER_OVERLAY_SOURCE = {POWER_OVERLAY_SOURCE} as const;\n"
     ));
     out.push_str(&format!(
         "export const MAX_SAFE_INT = {MAX_SAFE_INT} as const;\n"
@@ -91,7 +104,12 @@ fn build_generated_ts() -> String {
     ));
 
     for decl in decls {
-        let normalized = decl.replace("\r\n", "\n");
+        // ts-rs 会在字段注释前留空格，统一去除行尾空白并使用 LF。
+        let normalized = decl
+            .lines()
+            .map(str::trim_end)
+            .collect::<Vec<_>>()
+            .join("\n");
         let trimmed = normalized.trim();
         if trimmed.starts_with("export ") {
             out.push_str(trimmed);

@@ -9,12 +9,16 @@
 
 use gecheng_desktop_lib::build_app;
 use serde_json::{json, Value};
-use tauri::ipc::{CallbackFn, InvokeBody};
+use tauri::ipc::{CallbackFn, InvokeBody, InvokeResponseBody};
 use tauri::test::{get_ipc_response, mock_builder, mock_context, noop_assets, INVOKE_KEY};
 use tauri::webview::InvokeRequest;
 use tauri::{WebviewWindow, WebviewWindowBuilder};
 
-fn invoke(webview: &WebviewWindow<tauri::test::MockRuntime>, cmd: &str, body: Value) -> Value {
+fn invoke_raw(
+    webview: &WebviewWindow<tauri::test::MockRuntime>,
+    cmd: &str,
+    body: Value,
+) -> Result<InvokeResponseBody, Value> {
     let request = InvokeRequest {
         cmd: cmd.into(),
         callback: CallbackFn(0),
@@ -24,7 +28,11 @@ fn invoke(webview: &WebviewWindow<tauri::test::MockRuntime>, cmd: &str, body: Va
         headers: Default::default(),
         invoke_key: INVOKE_KEY.to_string(),
     };
-    match get_ipc_response(webview, request) {
+    get_ipc_response(webview, request)
+}
+
+fn invoke(webview: &WebviewWindow<tauri::test::MockRuntime>, cmd: &str, body: Value) -> Value {
+    match invoke_raw(webview, cmd, body) {
         Ok(resp) => resp.deserialize::<Value>().expect("响应可反序列化"),
         Err(err) => panic!("IPC 命令 {cmd} 失败：{err}"),
     }
@@ -45,6 +53,20 @@ fn packaged_command_wiring_reaches_sim_state() {
         .as_i64()
         .expect("快照含国库余额");
     assert!(treasury_before > 0, "开局国库应为正");
+
+    assert_eq!(snapshot["hud"]["power_outage"], false);
+    let inspection = invoke(&webview, "sim_inspect_tile", json!({ "index": 4095 }));
+    assert_eq!(inspection["index"], 4095);
+    assert_eq!(inspection["power"], Value::Null);
+    let err = invoke_raw(&webview, "sim_inspect_tile", json!({ "index": -1 })).unwrap_err();
+    assert_eq!(err["code"], "invalid_argument");
+    let overlay = invoke_raw(&webview, "sim_get_overlay", json!({ "layer": "power" })).unwrap();
+    let InvokeResponseBody::Raw(bytes) = overlay else {
+        panic!("图层应通过原始二进制响应返回");
+    };
+    assert_eq!(bytes.len(), 4108);
+    assert_eq!(&bytes[..4], &1u32.to_le_bytes());
+    assert!(bytes[4..].iter().all(|&byte| byte == 0));
 
     // 顶栏倍速
     let frame = invoke(&webview, "sim_set_speed", json!({ "speed": "x2" }));

@@ -4,7 +4,9 @@ use std::collections::{btree_map::Entry, BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use sim_protocol::types::{
-    TileOccupancy, TileSnapshot, TILE_FLAG_CONSTRUCTING, TILE_FLAG_NO_POWER,
+    BuildingPowerInspection, PowerInspection, TileOccupancy, TileSnapshot, POWER_OVERLAY_NONE,
+    POWER_OVERLAY_POWERED, POWER_OVERLAY_SOURCE, POWER_OVERLAY_UNPOWERED, TILE_FLAG_CONSTRUCTING,
+    TILE_FLAG_NO_POWER,
 };
 
 use crate::{
@@ -58,6 +60,71 @@ impl PowerGrid {
         let id = self.tiles.get(usize::from(index))?.component_id?;
         Some((id, *self.components.get(&id)?))
     }
+
+    /// 新落成区划若会合并多个分量，等下一 Tick 的拓扑结果再确认其岗位。
+    pub(crate) fn single_adjacent_component(&self, index: u16) -> Option<u16> {
+        let mut ids = map::cardinal(map::index_to_coord(index))
+            .into_iter()
+            .filter_map(map::coord_to_index)
+            .filter_map(|i| self.tiles[usize::from(i)].component_id);
+        let id = ids.next()?;
+        ids.all(|other| other == id).then_some(id)
+    }
+
+    pub(crate) fn inspect(
+        &self,
+        tile: &TileSnapshot,
+        topology: &PowerTopology,
+    ) -> Option<PowerInspection> {
+        let (component_id, component) = self.component_for_tile(tile.index)?;
+        let cached = &self.tiles[usize::from(tile.index)];
+        // 指令已清空或替换选中格时，不把旧建筑的明细挂到新地块上。
+        if !matches!(
+            tile.occupancy,
+            TileOccupancy::Building | TileOccupancy::Road | TileOccupancy::PowerLine
+        ) || tile.building_id != cached.building_id
+        {
+            return None;
+        }
+        let building = cached.building_id.map(|building_id| {
+            let b = &self.buildings[&building_id];
+            BuildingPowerInspection {
+                building_id,
+                anchor_index: b.anchor_index,
+                is_source: b.is_source,
+                powered: b.powered,
+                is_unpowered_load: b.is_unpowered_load(),
+            }
+        });
+        let has_outage = component.allocated < component.demand;
+        Some(PowerInspection {
+            component_id,
+            supply: component.supply,
+            demand: component.demand,
+            allocated: component.allocated,
+            has_outage,
+            is_island_outage: has_outage && !topology.source_components.contains(&component_id),
+            building,
+        })
+    }
+
+    pub(crate) fn overlay(&self) -> [u8; map::COUNT] {
+        std::array::from_fn(|index| {
+            let Some(id) = self.tiles[index].building_id else {
+                return POWER_OVERLAY_NONE;
+            };
+            let building = &self.buildings[&id];
+            if building.is_source {
+                POWER_OVERLAY_SOURCE
+            } else if building.demand == 0 {
+                POWER_OVERLAY_NONE
+            } else if building.is_unpowered_load() {
+                POWER_OVERLAY_UNPOWERED
+            } else {
+                POWER_OVERLAY_POWERED
+            }
+        })
+    }
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -74,6 +141,8 @@ pub struct BuildingPower {
     pub component_id: u16,
     /// 矩形建筑的左上角，即最小占格下标。
     pub anchor_index: u16,
+    /// 由设施定义决定，拨款降到 0 时仍是源设施。
+    pub is_source: bool,
     pub supply: u32,
     pub demand: u32,
     /// 用户须获全额供给，零需求建筑按分量是否有有效产能标记。
@@ -90,6 +159,8 @@ impl BuildingPower {
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TilePower {
     pub component_id: Option<u16>,
+    /// 记录本次发布时的建筑归属，避免拆建指令让图层提前变化。
+    pub building_id: Option<u64>,
     /// 建筑全部占格沿用整栋结果，道路和高压线看分量产能，非导体为 false。
     pub powered: bool,
 }
@@ -183,6 +254,7 @@ pub fn evaluate_with_topology(
                 .and_then(|building_id| grid.buildings.get(&building_id));
             grid.tiles[pos] = TilePower {
                 component_id: Some(id),
+                building_id: state.tiles[pos].building_id,
                 powered: building.map_or(component.supply > 0, |b| b.powered),
             };
         }
@@ -273,6 +345,7 @@ fn allocate_component(
         entry.insert(BuildingPower {
             component_id,
             anchor_index: index,
+            is_source: def.power_delta > 0,
             supply,
             demand,
             powered: false,

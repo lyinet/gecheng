@@ -8,6 +8,28 @@ pub const MAP_HEIGHT: u16 = 64;
 /// 地图总格数（64 × 64）
 pub const TILE_COUNT: usize = (MAP_WIDTH as usize) * (MAP_HEIGHT as usize);
 
+/// 热力图头为 city_epoch (u32 LE) 和 state_seq (u64 LE)，其后每格一个字节。
+pub const OVERLAY_HEADER_BYTES: usize = 12;
+pub const POWER_OVERLAY_NONE: u8 = 0;
+pub const POWER_OVERLAY_UNPOWERED: u8 = 64;
+pub const POWER_OVERLAY_POWERED: u8 = 192;
+pub const POWER_OVERLAY_SOURCE: u8 = 255;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum OverlayLayer {
+    Power,
+}
+
+/// sim_get_overlay 的原始 IPC 载荷（tech-architecture §5.2、§8.2）。
+pub fn encode_overlay(city_epoch: u32, state_seq: u64, tiles: &[u8; TILE_COUNT]) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(OVERLAY_HEADER_BYTES + TILE_COUNT);
+    bytes.extend_from_slice(&city_epoch.to_le_bytes());
+    bytes.extend_from_slice(&state_seq.to_le_bytes());
+    bytes.extend_from_slice(tiles);
+    bytes
+}
+
 /// JS 安全整数上界：2^53 - 1（D-T-02）
 pub const MAX_SAFE_INT: i64 = 9_007_199_254_740_991;
 /// JS 安全整数下界：-(2^53 - 1)（D-T-02）
@@ -134,6 +156,52 @@ pub struct TileSnapshot {
     pub rotation: u8,
 }
 
+/// 检查器与全量快照共用城市纪元、帧序号和行主序下标。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct TileInspection {
+    pub city_epoch: u32,
+    #[ts(type = "number")]
+    pub state_seq: u64,
+    pub index: u16,
+    /// 空地、非导体和尚未接入已发布电网的地块为 null。
+    pub power: Option<PowerInspection>,
+}
+
+impl TileInspection {
+    pub fn validate_safe_integers(&self) -> Result<(), IpcError> {
+        check_safe_u64(self.state_seq)?;
+        if let Some(building) = self.power.as_ref().and_then(|p| p.building.as_ref()) {
+            check_safe_u64(building.building_id)?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct PowerInspection {
+    /// 连通分量内的最小地块下标。供需、实际分配量和缺电状态均为分量口径。
+    pub component_id: u16,
+    pub supply: u32,
+    pub demand: u32,
+    pub allocated: u32,
+    pub has_outage: bool,
+    /// 分量内有未供电负荷且没有电源设施。含电站但拨款为零属于容量不足。
+    pub is_island_outage: bool,
+    /// 道路和高压线只有分量信息。
+    pub building: Option<BuildingPowerInspection>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct BuildingPowerInspection {
+    #[ts(type = "number")]
+    pub building_id: u64,
+    pub anchor_index: u16,
+    pub is_source: bool,
+    pub powered: bool,
+    /// 只有耗电且未获供电的建筑才置位，与 TILE_FLAG_NO_POWER 同义。
+    pub is_unpowered_load: bool,
+}
+
 /// 单个月的月结收支记录（sim-rules §7.3；v0.0.0.4 起随 HudSnapshot 下发；v0.0.1.0 扩商业、工业税，D-T-49）
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct MonthRecord {
@@ -184,8 +252,11 @@ pub struct HudSnapshot {
     pub demand_i: i8,
     pub power_supply: u32,
     pub power_demand: u32,
+    /// 已发布电网中存在未获供电的耗电建筑，包括全城产能充足时的孤岛。
+    pub power_outage: bool,
     pub water_supply: u32,
     pub water_demand: u32,
+    /// 按告警类别计数。当前只有电力告警，缺电时为 1，否则为 0。
     pub alerts_count: u16,
     pub milestone_mask: u8,
     pub pending_proposals: u8,

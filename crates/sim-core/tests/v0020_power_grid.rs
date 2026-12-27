@@ -110,6 +110,7 @@ fn components_use_minimum_index_without_diagonals_or_row_wrap() {
             grid.tiles[index(x, y)],
             TilePower {
                 component_id: Some(68),
+                building_id: e.state().tiles[index(x, y)].building_id,
                 powered: true
             }
         );

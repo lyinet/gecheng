@@ -12,9 +12,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use sim_protocol::types::{
-    CommandResult, FullSnapshot, IpcError, IpcErrorCode, SimCommand, SimSpeed, StateFrame,
+    CommandResult, FullSnapshot, IpcError, IpcErrorCode, OverlayLayer, SimCommand, SimSpeed,
+    StateFrame, TileInspection,
 };
-use tauri::ipc::Channel;
+use tauri::ipc::{Channel, Response};
 use tauri::State;
 
 use service::{SimService, DEFAULT_CITY_SEED};
@@ -44,7 +45,7 @@ impl ManagedSim {
     }
 
     /// 壳层节拍推进：按 `poll_ticks_due` 拿到期 Tick 数，交引擎推进（日结、成长），
-    /// 有变化就递增 `state_seq` 出帧。切倍速与节拍都不写回放流（tech §5.3）。
+    /// 每批正数 Tick 递增一次 `state_seq` 出帧。切倍速与节拍都不写回放流（tech §5.3）。
     fn pump(&self) -> Option<StateFrame> {
         let mut service = self.service.lock().ok()?;
         let due = service.poll_ticks_due();
@@ -81,6 +82,19 @@ fn lock_err(what: &str) -> IpcError {
 fn sim_get_full_snapshot(state: State<'_, SharedSim>) -> Result<FullSnapshot, IpcError> {
     let service = state.service.lock().map_err(|_| lock_err("模拟核心状态"))?;
     service.full_snapshot(DISPLAY_VERSION)
+}
+
+#[tauri::command]
+fn sim_inspect_tile(index: i32, state: State<'_, SharedSim>) -> Result<TileInspection, IpcError> {
+    let service = state.service.lock().map_err(|_| lock_err("模拟核心状态"))?;
+    service.inspect_tile(index)
+}
+
+/// 直接返回 12 字节帧头和行主序图层，避免 JSON 数组。
+#[tauri::command]
+fn sim_get_overlay(layer: OverlayLayer, state: State<'_, SharedSim>) -> Result<Response, IpcError> {
+    let service = state.service.lock().map_err(|_| lock_err("模拟核心状态"))?;
+    service.get_overlay(layer).map(Response::new)
 }
 
 /// 提交玩家指令，状态变更时向已订阅通道推送一帧。
@@ -178,6 +192,8 @@ pub fn build_app<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         })
         .invoke_handler(tauri::generate_handler![
             sim_get_full_snapshot,
+            sim_inspect_tile,
+            sim_get_overlay,
             sim_dispatch,
             sim_set_speed,
             sim_subscribe_state,
