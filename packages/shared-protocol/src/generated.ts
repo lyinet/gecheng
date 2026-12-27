@@ -12,7 +12,7 @@ export const POWER_OVERLAY_SOURCE = 255 as const;
 export const MAX_SAFE_INT = 9007199254740991 as const;
 export const MIN_SAFE_INT = -9007199254740991 as const;
 export const SAVE_SCHEMA_VERSION = 1 as const;
-export const ENGINE_RULES_VERSION = 3 as const;
+export const ENGINE_RULES_VERSION = 4 as const;
 
 export const ROAD_MASK_N = 1 as const;
 export const ROAD_MASK_E = 2 as const;

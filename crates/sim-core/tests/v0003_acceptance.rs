@@ -17,7 +17,7 @@
 
 mod common;
 
-use common::coal_plant;
+use common::{coal_plant, water_tower};
 use sim_core::SimEngine;
 use sim_protocol::types::{
     BendDirection, CommandErrorCode, CommandResult, SimCommand, SimSpeed, TileCoord, TileOccupancy,
@@ -110,6 +110,7 @@ fn setup_single_zone() -> SimEngine {
     assert!(apply(&mut engine, coal_plant(10, 8)).ok);
     let road_result = apply(&mut engine, road(10, 10, 10, 10));
     assert!(road_result.ok);
+    assert!(apply(&mut engine, water_tower(9, 10)).ok);
     let zone_result = apply(&mut engine, zone(10, 11, 10, 11));
     assert!(zone_result.ok);
     assert_eq!(zone_result.total_cost_cents, ZONE_COST);
@@ -127,7 +128,7 @@ fn set_speed_does_not_write_replay_stream() {
     assert_eq!(engine.hud_snapshot().speed, SimSpeed::X4);
 }
 
-/// 验收 1：路边 1 格区划，第 5 次日结开工、第 14 次仍施工、第 15 次落成，下一 Tick 供电入住。
+/// 验收 1：路边 1 格区划，第 5 次日结开工、第 14 次仍施工、第 15 次落成，下一 Tick 水电接通后入住。
 #[test]
 fn single_zone_grows_on_day_fifteen() {
     let mut engine = setup_single_zone();
@@ -150,10 +151,14 @@ fn single_zone_grows_on_day_fifteen() {
     assert_eq!(tile.occupancy, TileOccupancy::Building);
     assert_eq!(tile.def_id.as_deref(), Some("res_lv1"));
     assert_eq!(tile.level, 1);
-    assert_eq!(engine.hud_snapshot().population, 0, "落成后等待电网重算");
+    assert_eq!(engine.hud_snapshot().population, 0, "落成后等待水电重算");
     engine.step_ticks(1);
-    assert_eq!(engine.hud_snapshot().population, 10, "供电后入住 10 人");
-    assert_eq!(engine.export_replay().len(), 3, "电站、铺路与画区各 1 条");
+    assert_eq!(engine.hud_snapshot().population, 10, "水电接通后入住 10 人");
+    assert_eq!(
+        engine.export_replay().len(),
+        4,
+        "电站、铺路、水塔与画区各 1 条"
+    );
 }
 
 /// 验收 1（E4）：落成后再跑 60 日，不升级、不荒废、人口不变。
@@ -216,6 +221,7 @@ fn daily_start_quota_is_two_after_e1() {
     let mut engine = engine();
     assert!(apply(&mut engine, coal_plant(11, 8)).ok);
     assert!(apply(&mut engine, road(11, 10, 16, 10)).ok);
+    assert!(apply(&mut engine, water_tower(17, 10)).ok);
     let placed = apply(&mut engine, zone(11, 11, 16, 16));
     assert!(placed.ok);
     assert_eq!(placed.accepted_tiles.len(), 36);

@@ -1,8 +1,8 @@
 //! 格城 v0.0.0.4 验收用例（测试工程师，内核层）。
 //!
-//! 对应验收单 §2.3 第 1、4、5 条的内核部分，E2 关闭后由一座燃煤电站接入 50 格道路。
-//! - 第 1 个月按运转 Tick 计税（每日开工 2 格，13,000 居民·Tick → ¥78）、维护 ¥500、净 −¥422；
-//! - 第 2 个月整月 100 人：税 ¥180、维护 ¥500、净 −¥320；
+//! 对应验收单 §2.3 第 1、4、5 条的内核部分，由燃煤电站和水塔接入 50 格道路。
+//! - 第 1 个月按运转 Tick 计税（每日开工 2 格，13,000 居民·Tick → ¥78）、维护 ¥600、净 −¥522；
+//! - 第 2 个月整月 100 人：税 ¥180、维护 ¥600、净 −¥420；
 //! - tick 150 铺 1 格路当月维护 ¥1.00；一格路只存活 1 个 Tick 时当月维护 0 分、余数 20,000 留存；
 //! - 月度表滚动保留最近 12 个月；
 //! - 国库可为负：铺 499 格路 → 月结 −¥898 → 建造 Bankrupt → 拆 10 格返 ¥300 → −¥598；
@@ -15,7 +15,7 @@
 
 mod common;
 
-use common::coal_plant;
+use common::{coal_plant, water_tower};
 use sim_core::save::{decode_state_payload, encode_state_payload};
 use sim_core::SimEngine;
 use sim_protocol::types::{
@@ -70,12 +70,15 @@ fn build_item1_city(engine: &mut SimEngine) {
     let roads = apply(engine, road(5, 10, 54, 10));
     assert!(roads.ok, "50 格路应铺成功：{:?}", roads.error);
     assert_eq!(roads.total_cost_cents, 50 * ROAD_COST);
+    let tower = apply(engine, water_tower(55, 10));
+    assert!(tower.ok);
+    assert_eq!(tower.total_cost_cents, 200_000);
 
     let zones = apply(engine, zone(5, 11, 14, 11));
     assert!(zones.ok, "10 格住宅区应画成功：{:?}", zones.error);
     assert_eq!(zones.total_cost_cents, 10 * ZONE_COST);
 
-    assert_eq!(engine.state().treasury_cents, 3_650_000, "国库 ¥36,500");
+    assert_eq!(engine.state().treasury_cents, 3_450_000, "国库 ¥34,500");
 }
 
 fn record_at(engine: &SimEngine, index: usize) -> (u32, u8, i64, i64, i64, i64, i64) {
@@ -96,7 +99,7 @@ fn item1_first_month_and_second_month_tax() {
     let mut engine = engine();
     build_item1_city(&mut engine);
 
-    // 第 19 次日结最后两栋落成，下一 Tick 供电后入住。
+    // 第 19 次日结最后两栋落成，下一 Tick 水电接通后入住。
     engine.step_ticks(190);
     assert_eq!(engine.state().population, 80);
     for x in 5..=14 {
@@ -115,23 +118,23 @@ fn item1_first_month_and_second_month_tax() {
     assert_eq!(engine.state().monthly_records.len(), 1);
     assert_eq!(
         record_at(&engine, 0),
-        (1, 1, 7_800, 0, 0, 50_000, -42_200),
-        "第 1 个月：住宅税 ¥78.00、商业/工业 ¥0、维护 ¥500、净 −¥422.00"
+        (1, 1, 7_800, 0, 0, 60_000, -52_200),
+        "第 1 个月：住宅税 ¥78.00、商业/工业 ¥0、维护 ¥600、净 −¥522.00"
     );
-    assert_eq!(engine.hud_snapshot().last_month_net_cents, -42_200);
-    assert_eq!(engine.state().treasury_cents, 3_607_800, "国库 ¥36,078.00");
+    assert_eq!(engine.hud_snapshot().last_month_net_cents, -52_200);
+    assert_eq!(engine.state().treasury_cents, 3_397_800, "国库 ¥33,978.00");
 
-    // 第 2 个月整月 100 人、50 格路：税 ¥180、维护 ¥500、净 −¥320。
+    // 第 2 个月整月 100 人、50 格路：税 ¥180、维护 ¥600、净 −¥420。
     engine.step_ticks(300);
     assert_eq!(engine.state().tick, 600);
     assert_eq!(engine.state().monthly_records.len(), 2);
     assert_eq!(
         record_at(&engine, 1),
-        (1, 2, 18_000, 0, 0, 50_000, -32_000),
-        "第 2 个月：住宅税 ¥180、维护 ¥500、净 −¥320"
+        (1, 2, 18_000, 0, 0, 60_000, -42_000),
+        "第 2 个月：住宅税 ¥180、维护 ¥600、净 −¥420"
     );
-    assert_eq!(engine.hud_snapshot().last_month_net_cents, -32_000);
-    assert_eq!(engine.state().treasury_cents, 3_575_800, "国库 ¥35,758.00");
+    assert_eq!(engine.hud_snapshot().last_month_net_cents, -42_000);
+    assert_eq!(engine.state().treasury_cents, 3_355_800, "国库 ¥33,558.00");
     assert_eq!(engine.state().population, 100);
 }
 

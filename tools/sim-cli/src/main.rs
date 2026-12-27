@@ -11,9 +11,8 @@
 //! - `--seed <n>`：u64 十进制，编码 `seed[0..8] = n.to_le_bytes()`、其余 24 字节为 0。
 //! - `--script <名>`：在 `tools/sim-cli/scripts/<名>.json` 查找（从仓库根运行）。
 //!   脚本 schema `{"commands":[{"tick":0,"command":{…}}, …]}`，`tick` 必须非递减。
-//! - 逐月在 `state.tick == 300n` 取一行 CSV。列序严格为 sim-rules §14；本版有值的是
-//!   `month`、`treasury`、`net`、`population`、`unemployment_bp`、`demand_r`、`demand_c`、`demand_i`
-//!   （三项需求与失业率取月末当前状态的实时导出，sim-rules §6.2–§6.3），其余 6 列输出空值。
+//! - 逐月在 `state.tick == 300n` 取一行 CSV。列序严格为 sim-rules §14，
+//!   水电供需取月末值，仅 `happiness_avg`、`milestone` 留空。
 //! - `bench`：脚本条目必须全部在 tick 0（开局布局，计时开始前全部应用），随后连续 step `<n>` 个 Tick，
 //!   逐 Tick 用单调时钟单独计时；stdout 两行 `avg_tick_us=<整数>`、`max_tick_us=<整数>`
 //!   （微秒，avg = 总和 ÷ ticks 向下取整），stderr 一行 `state_hash=<64 位小写 hex>`。
@@ -30,7 +29,7 @@ use std::time::Instant;
 use sim_core::clock::TICKS_PER_MONTH;
 use sim_core::SimEngine;
 use sim_protocol::save::ENGINE_RULES_VERSION;
-use sim_protocol::types::{HudSnapshot, SimCommand};
+use sim_protocol::types::{MonthRecord, SimCommand};
 
 const EXIT_OK: u8 = 0;
 const EXIT_USAGE: u8 = 2;
@@ -143,11 +142,8 @@ fn run_command(args: &[OsString]) -> Result<(), CliError> {
         let tick = engine.state().tick;
         if tick > 0 && tick % TICKS_PER_MONTH == 0 {
             let month = tick / TICKS_PER_MONTH;
-            let hud = engine.hud_snapshot();
             let record = month_record(&engine, month)?;
-            // 人口为 u32（已从内核 i32 clamp），这里不可能为负；保留取值以确保逐月读取。
-            let _population = hud.population;
-            rows.push(csv_row(month, &hud, &record));
+            rows.push(csv_row(month, &engine, &record));
         }
     }
 
@@ -175,10 +171,7 @@ fn run_command(args: &[OsString]) -> Result<(), CliError> {
 ///
 /// 月度表滚动保留最近 12 条（时间升序），第 `month` 月的记录就在表的最后一条：
 /// 跑到 `tick == 300·month` 时，最新一次月结正是第 `month` 月。
-fn month_record(
-    engine: &SimEngine,
-    month: u64,
-) -> Result<sim_protocol::types::MonthRecord, CliError> {
+fn month_record(engine: &SimEngine, month: u64) -> Result<MonthRecord, CliError> {
     let records = &engine.state().monthly_records;
     let Some(record) = records.last() else {
         return Err(CliError::Runtime(format!("第 {month} 月没有月度记录")));
@@ -194,7 +187,9 @@ fn month_record(
 }
 
 /// CSV 行：月末已实现字段全部输出，供需字段沿用现有协议占位列。
-fn csv_row(month: u64, hud: &HudSnapshot, record: &sim_protocol::types::MonthRecord) -> String {
+fn csv_row(month: u64, engine: &SimEngine, record: &MonthRecord) -> String {
+    let hud = engine.hud_snapshot();
+    let water = engine.water_grid();
     // month, treasury, net, population, unemployment_bp, happiness_avg, demand_r,
     // demand_c, demand_i, power_supply, power_demand, water_supply, water_demand, milestone
     let fields: [Option<String>; 14] = [
@@ -209,8 +204,8 @@ fn csv_row(month: u64, hud: &HudSnapshot, record: &sim_protocol::types::MonthRec
         Some(hud.demand_i.to_string()),        // demand_i
         Some(hud.power_supply.to_string()),    // power_supply
         Some(hud.power_demand.to_string()),    // power_demand
-        None,                                  // water_supply
-        None,                                  // water_demand
+        Some(water.water_supply.to_string()),  // water_supply
+        Some(water.water_demand.to_string()),  // water_demand
         None,                                  // milestone
     ];
     fields

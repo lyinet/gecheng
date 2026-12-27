@@ -1,5 +1,8 @@
 //! 0.0.2.0 切片 3：电网 K3、运转口径、断电标志和 D-T-30。
 
+mod common;
+
+use common::{coal_plant as plant, water_tower};
 use sim_core::{coord_to_index, save, SimEngine};
 use sim_protocol::types::{
     BendDirection::HorizontalFirst, SimCommand, TileCoord, ZoneKind, TILE_FLAG_CONSTRUCTING,
@@ -28,14 +31,6 @@ fn zone(kind: ZoneKind, x: i32, y: i32) -> SimCommand {
     }
 }
 
-fn plant(x: i32, y: i32) -> SimCommand {
-    SimCommand::PlaceBuilding {
-        def_id: "power_coal_s".to_string(),
-        anchor: at(x, y),
-        rotation: 0,
-    }
-}
-
 fn bulldoze(x: i32, y: i32) -> SimCommand {
     SimCommand::BulldozeRect {
         start: at(x, y),
@@ -56,6 +51,9 @@ fn powered_city() -> SimEngine {
     let mut engine = SimEngine::new_from_seed(SEED).unwrap();
     apply(&mut engine, plant(0, 0));
     apply(&mut engine, road(at(2, 1), at(6, 1)));
+    // 拆除 (3,1) 后两侧各自有水，停摆只由断电导致。
+    apply(&mut engine, water_tower(2, 2));
+    apply(&mut engine, water_tower(7, 1));
     apply(&mut engine, zone(ZoneKind::Residential, 2, 0));
     apply(&mut engine, zone(ZoneKind::Residential, 5, 0));
     apply(&mut engine, zone(ZoneKind::Commercial, 4, 2));
@@ -152,6 +150,7 @@ fn newly_completed_jobs_wait_for_allocation_when_the_published_margin_is_insuffi
 fn newly_completed_jobs_do_not_appear_on_an_unpowered_road() {
     let mut engine = SimEngine::new_from_seed(SEED).unwrap();
     apply(&mut engine, road(at(4, 1), at(6, 1)));
+    apply(&mut engine, water_tower(7, 1));
     apply(&mut engine, zone(ZoneKind::Commercial, 4, 2));
     engine.step_ticks(150);
     assert_eq!(tile(&engine, 4, 2).level, 1);
@@ -178,6 +177,7 @@ fn outage_flags_change_on_next_tick_and_clear_after_reconnection() {
         .iter()
         .any(|tile| tile.index == coord_to_index(at(5, 0)).unwrap()));
     assert_ne!(tile(&engine, 5, 0).flags & TILE_FLAG_NO_POWER, 0);
+    assert!(!engine.water_grid().water_outage);
     // 断电保留常住人口，只有仍在供电的另一栋住宅参与需求和计税。
     assert_eq!(engine.hud_snapshot().population, 20);
     assert_eq!(engine.hud_snapshot().demand_r, 34);
@@ -243,6 +243,7 @@ fn legacy_population_backfill_skips_constructing_homes_with_building_ids() {
 fn unpowered_new_homes_do_not_move_in_and_grace_period_stops_new_starts() {
     let mut engine = SimEngine::new_from_seed(SEED).unwrap();
     apply(&mut engine, road(at(10, 10), at(12, 10)));
+    apply(&mut engine, water_tower(13, 10));
     apply(&mut engine, zone(ZoneKind::Residential, 11, 9));
     engine.step_ticks(15 * 10 + 1);
     assert!(tile(&engine, 11, 9).building_id.is_some());

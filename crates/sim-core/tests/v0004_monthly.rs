@@ -6,7 +6,7 @@
 
 mod common;
 
-use common::coal_plant;
+use common::{coal_plant, water_tower};
 use sim_core::save::{decode_state_payload, encode_state_payload};
 use sim_core::SimEngine;
 use sim_protocol::types::{BendDirection, CommandErrorCode, SimCommand, TileCoord, ZoneKind};
@@ -37,11 +37,12 @@ fn zone(x0: i32, y0: i32, x1: i32, y1: i32) -> SimCommand {
 fn build_100_residents_city(engine: &mut SimEngine) {
     assert!(engine.apply_command(coal_plant(5, 8)).0.ok);
     assert!(engine.apply_command(road(5, 10, 54, 10)).0.ok, "50 格直路");
+    assert!(engine.apply_command(water_tower(55, 10)).0.ok);
     assert!(
         engine.apply_command(zone(5, 11, 14, 11)).0.ok,
         "10 格住宅区"
     );
-    engine.step_ticks(191); // 第 19 次日结后供电入住
+    engine.step_ticks(191); // 第 19 次日结后水电接通入住
     assert_eq!(engine.state().population, 100);
 }
 
@@ -49,29 +50,29 @@ fn build_100_residents_city(engine: &mut SimEngine) {
 fn month_one_and_two_taxes_match_acceptance_numbers() {
     let mut e = engine();
     build_100_residents_city(&mut e);
-    assert_eq!(e.state().treasury_cents, 3_650_000);
+    assert_eq!(e.state().treasury_cents, 3_450_000);
 
-    // 第 1 个月（E1 关闭后每日开工 2 格）：13,000 居民·Tick → 税 ¥78.00、维护 ¥500、净 −¥422.00。
+    // 第 1 个月（E1 关闭后每日开工 2 格）：13,000 居民·Tick → 税 ¥78.00、维护 ¥600、净 −¥522.00。
     e.step_ticks(109);
     assert_eq!(e.state().tick, 300);
     let r0 = &e.state().monthly_records[0];
     assert_eq!((r0.year, r0.month), (1, 1), "第 1 个月记录为第 1 年 1 月");
     assert_eq!(
         (r0.residential_tax_cents, r0.road_upkeep_cents, r0.net_cents),
-        (7_800, 50_000, -42_200)
+        (7_800, 60_000, -52_200)
     );
-    assert_eq!(e.hud_snapshot().last_month_net_cents, -42_200);
-    assert_eq!(e.state().treasury_cents, 3_607_800);
+    assert_eq!(e.hud_snapshot().last_month_net_cents, -52_200);
+    assert_eq!(e.state().treasury_cents, 3_397_800);
 
-    // 第 2 个月：整月 100 人 → 税 ¥180、维护 ¥500、净 −¥320。
+    // 第 2 个月：整月 100 人 → 税 ¥180、维护 ¥600、净 −¥420。
     e.step_ticks(300);
     let r1 = &e.state().monthly_records[1];
     assert_eq!((r1.year, r1.month), (1, 2));
     assert_eq!(
         (r1.residential_tax_cents, r1.road_upkeep_cents, r1.net_cents),
-        (18_000, 50_000, -32_000)
+        (18_000, 60_000, -42_000)
     );
-    assert_eq!(e.state().treasury_cents, 3_575_800);
+    assert_eq!(e.state().treasury_cents, 3_355_800);
 }
 
 #[test]
@@ -155,14 +156,14 @@ fn negative_treasury_rejects_build_but_allows_bulldoze() {
 
 #[test]
 fn replay_across_two_months_matches_hash() {
-    // 同一命令流（电站、铺路、画区都发生在 tick 0）跑两遍，逐 Tick 哈希一致；再跨两个月月结，
+    // 同一命令流（电站、铺路、水塔、画区都发生在 tick 0）跑两遍，逐 Tick 哈希一致；再跨两个月月结，
     // 每个月结 Tick 上的哈希与一次性长跑一致（回放确定性，D-T-27、`docs/ipc-v0.0.1.0.md` §5）。
     let mut a = engine();
     build_100_residents_city(&mut a);
     a.step_ticks(600);
 
     let entries = a.export_replay().to_vec();
-    assert_eq!(entries.len(), 3);
+    assert_eq!(entries.len(), 4);
     let mut fresh = engine();
     build_100_residents_city(&mut fresh);
     let mut r = SimEngine::replay_from_seed(SEED, CITY, &entries).unwrap();

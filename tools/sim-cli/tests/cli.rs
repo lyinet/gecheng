@@ -52,11 +52,14 @@ fn twelve_months_csv_has_header_and_twelve_rows_with_expected_values() {
         lines[0],
         "month,treasury,net,population,unemployment_bp,happiness_avg,demand_r,demand_c,demand_i,power_supply,power_demand,water_supply,water_demand,milestone"
     );
-    // 第 1 行：开局电站已接入，电力总量和实际需求来自城市缓存。
+    for line in &lines[1..] {
+        assert_eq!(line.split(',').count(), 14, "月报列数应与表头一致");
+    }
+    // 第 1 行：新增 31 格道路连通两片区，一座水塔供水。建造多扣 510000 分，月维护多扣 16200 分。
     let row1: Vec<&str> = lines[1].split(',').collect();
     assert_eq!(row1[0], "1");
-    assert_eq!(row1[1], "2927168", "第 1 月国库");
-    assert_eq!(row1[2], "-17832", "第 1 月净收支");
+    assert_eq!(row1[1], "2400968", "第 1 月国库");
+    assert_eq!(row1[2], "-34032", "第 1 月净收支");
     assert_eq!(row1[3], "360", "第 1 月人口");
     assert_eq!(row1[4], "0", "第 1 月失业率");
     assert_eq!(row1[6], "45", "demand_r");
@@ -64,30 +67,34 @@ fn twelve_months_csv_has_header_and_twelve_rows_with_expected_values() {
     assert_eq!(row1[8], "15", "demand_i");
     assert_eq!(row1[9], "1000", "power_supply");
     assert_eq!(row1[10], "152", "power_demand");
-    for idx in [5, 11, 12, 13] {
+    assert_eq!(row1[11], "600", "water_supply");
+    assert_eq!(row1[12], "114", "water_demand");
+    for idx in [5, 13] {
         assert_eq!(row1[idx], "", "未实现列 {idx} 为空值");
     }
-    // 第 2 行起城市已稳定在 800 名常住人口和 300 电力需求。
+    // 第 2 行起城市已稳定在 800 名常住人口、300 电力需求和 220 用水需求。
     let row2: Vec<&str> = lines[2].split(',').collect();
-    assert_eq!(row2[1], "3093032");
-    assert_eq!(row2[2], "165864");
+    assert_eq!(row2[1], "2550632");
+    assert_eq!(row2[2], "149664");
     assert_eq!(row2[3], "800");
     assert_eq!(row2[4], "1666", "第 2 月失业率 16.66%");
     assert_eq!((row2[6], row2[7], row2[8]), ("23", "40", "34"));
+    assert_eq!(&row2[9..13], &["1000", "300", "600", "220"]);
     let row3: Vec<&str> = lines[3].split(',').collect();
-    assert_eq!(row3[2], "198900", "第 3 月起含设施维护费");
+    assert_eq!(row3[2], "182700", "第 3 月起含设施维护费");
     // 第 3–12 行：月净收支和人口保持稳定。
     for line in &lines[3..=12] {
         let row: Vec<&str> = line.split(',').collect();
-        assert_eq!(row[2], "198900");
+        assert_eq!(row[2], "182700");
         assert_eq!(row[3], "800");
+        assert_eq!(&row[9..13], &["1000", "300", "600", "220"]);
     }
     let row12: Vec<&str> = lines[12].split(',').collect();
-    assert_eq!(row12[1], "5082032", "第 12 月国库");
+    assert_eq!(row12[1], "4377632", "第 12 月国库");
     let hash = stderr_hash(&out).expect("stderr 有 state_hash");
     assert_eq!(hash.len(), 64);
     let err = String::from_utf8_lossy(&out.stderr);
-    assert!(err.contains("engine_rules_version=3"));
+    assert!(err.lines().any(|line| line == "engine_rules_version=4"));
     assert!(err.contains("game_data_hash="));
 }
 
@@ -134,9 +141,10 @@ fn ten_year_run_twice_is_identical() {
     assert_eq!(lines.len(), 121, "表头 + 120 行");
     let last: Vec<&str> = lines[120].split(',').collect();
     assert_eq!(last[0], "120");
-    assert_eq!(last[1], "26563232", "S6 第 120 月国库");
-    assert_eq!(last[2], "198900", "第 120 月净收支");
+    assert_eq!(last[1], "24109232", "S6 第 120 月国库");
+    assert_eq!(last[2], "182700", "第 120 月净收支");
     assert_eq!(last[3], "800", "第 120 月人口");
+    assert_eq!(&last[9..13], &["1000", "300", "600", "220"]);
     eprintln!("120 个月跑批墙钟（调试构建）: {elapsed:?}；release ≤10s 由 check.mjs 判定");
 }
 

@@ -5,18 +5,18 @@
 //! - 住宅需求逐日数字（第 5–14 日每天开工 2 格、第 15–24 日每天落成 2 栋、第 24 日后 −60）；
 //! - 30 格变体在第 19 日后不再开工、只落成 26 栋；
 //! - 三类开工名额各算各的（空城 40/20/20 → 2/1/1）；
-//! - 商业/工业成长、岗位、需求与商业税/工业税月结（第 1 月 ¥10.80/¥16.20/净 −¥394.00、第 2 月 ¥21.60/¥32.40/净 −¥367.00）；
+//! - 商业/工业成长、岗位、需求与商业税/工业税月结（第 1 月 ¥10.80/¥16.20/净 −¥494.00、第 2 月 ¥21.60/¥32.40/净 −¥467.00）；
 //! - 商业税累加器余数跨月留存、入哈希、存档往返；
 //! - 三区划工具全生效（¥50/格、4×4 扣 ¥800、冲突跳过、资金边界）；
 //! - 拆商业/工业后岗位与需求回落、当月两税为 0；
 //! - 三类计时器与三累加器的回放确定性、内存往返。
 //!
 //! 口径来源：`docs/ipc-v0.0.1.0.md` §2（写死公式与时点）、§4、§5（哈希编码）。
-//! E2 关闭后，入住和计税场景通过燃煤电站、高压线和道路供电，维护费包含电力设施。
+//! 入住和计税场景由燃煤电站、高压线、道路和水塔供给水电，维护费包含这些设施。
 
 mod common;
 
-use common::coal_plant;
+use common::{coal_plant, water_tower};
 use sim_core::SimEngine;
 use sim_protocol::types::{
     BendDirection, CommandErrorCode, CommandResult, SimCommand, TileCoord, TileOccupancy,
@@ -70,7 +70,7 @@ fn apply(engine: &mut SimEngine, cmd: SimCommand) -> CommandResult {
     engine.apply_command(cmd).0
 }
 
-fn connect_standard_power(engine: &mut SimEngine) {
+fn build_serviced_road(engine: &mut SimEngine, end_x: i32) {
     assert!(apply(engine, coal_plant(8, 8)).ok);
     assert!(
         apply(
@@ -83,6 +83,10 @@ fn connect_standard_power(engine: &mut SimEngine) {
         )
         .ok
     );
+    let roads = apply(engine, road(10, 10, end_x, 10));
+    assert!(roads.ok);
+    assert_eq!(roads.accepted_tiles.len(), (end_x - 10 + 1) as usize);
+    assert!(apply(engine, water_tower(end_x + 1, 10)).ok);
 }
 
 fn advance_days(engine: &mut SimEngine, days: u64) {
@@ -202,8 +206,7 @@ fn daily_start_quota_is_per_category() {
 #[test]
 fn residential_demand_progression_day_by_day() {
     let mut engine = engine();
-    connect_standard_power(&mut engine);
-    assert!(apply(&mut engine, road(10, 10, 29, 10)).ok);
+    build_serviced_road(&mut engine, 29);
     assert!(apply(&mut engine, res(10, 9, 29, 9)).ok, "20 格沿路住宅");
 
     advance_days(&mut engine, 4);
@@ -266,8 +269,7 @@ fn residential_demand_progression_day_by_day() {
 #[test]
 fn thirty_zone_variant_stops_growth_at_twenty_six() {
     let mut engine = engine();
-    connect_standard_power(&mut engine);
-    assert!(apply(&mut engine, road(10, 10, 29, 10)).ok);
+    build_serviced_road(&mut engine, 29);
     assert!(apply(&mut engine, res(10, 9, 29, 9)).ok, "沿路 20 格");
     assert!(apply(&mut engine, res(10, 11, 19, 11)).ok, "路南再 10 格");
 
@@ -310,11 +312,10 @@ fn thirty_zone_variant_stops_growth_at_twenty_six() {
 #[test]
 fn commercial_industrial_growth_and_monthly_taxes() {
     let mut engine = engine();
-    connect_standard_power(&mut engine);
-    assert!(apply(&mut engine, road(10, 10, 19, 10)).ok, "10 格路");
+    build_serviced_road(&mut engine, 19);
     assert!(apply(&mut engine, com(10, 11, 10, 11)).ok);
     assert!(apply(&mut engine, ind(12, 11, 12, 11)).ok);
-    assert_eq!(engine.state().treasury_cents, 4_085_000);
+    assert_eq!(engine.state().treasury_cents, 3_885_000);
 
     advance_days(&mut engine, 5);
     assert!(constructing(&engine, 10, 11), "商业区第 5 日开工");
@@ -338,33 +339,29 @@ fn commercial_industrial_growth_and_monthly_taxes() {
     engine.step_ticks(300 - engine.state().tick);
     assert_eq!(
         record_at(&engine, 0),
-        (1, 1, 0, 1_080, 1_620, 42_100, -39_400),
-        "第 1 月：住宅 ¥0、商业 ¥10.80、工业 ¥16.20、维护含电力设施 ¥421、净 −¥394.00"
+        (1, 1, 0, 1_080, 1_620, 52_100, -49_400),
+        "第 1 月：住宅 ¥0、商业 ¥10.80、工业 ¥16.20、维护含水电设施 ¥521、净 −¥494.00"
     );
-    assert_eq!(engine.hud_snapshot().last_month_net_cents, -39_400);
-    assert_eq!(engine.state().treasury_cents, 4_045_600);
+    assert_eq!(engine.hud_snapshot().last_month_net_cents, -49_400);
+    assert_eq!(engine.state().treasury_cents, 3_835_600);
 
     advance_days(&mut engine, 30);
     assert_eq!(
         record_at(&engine, 1),
-        (1, 2, 0, 2_160, 3_240, 42_100, -36_700),
-        "第 2 月：商业 ¥21.60、工业 ¥32.40、维护含电力设施 ¥421、净 −¥367.00"
+        (1, 2, 0, 2_160, 3_240, 52_100, -46_700),
+        "第 2 月：商业 ¥21.60、工业 ¥32.40、维护含水电设施 ¥521、净 −¥467.00"
     );
-    assert_eq!(engine.state().treasury_cents, 4_008_900);
+    assert_eq!(engine.state().treasury_cents, 3_788_900);
 }
 
 /// 验收 3/5：商业税累加器整除后余数留存跨月，且入哈希、随存档往返。
 #[test]
 fn commercial_tax_remainder_carries_across_months_and_hashes() {
     let mut engine = engine();
-    connect_standard_power(&mut engine);
-    assert!(
-        apply(&mut engine, road(10, 10, 14, 10)).ok,
-        "5 格路 → 维护 ¥10/月"
-    );
+    build_serviced_road(&mut engine, 14);
     assert!(apply(&mut engine, com(10, 11, 10, 11)).ok);
-    // 燃煤电站和 1 格高压线共 805,000 分，另扣 5 格道路和 1 格商业区。
-    assert_eq!(engine.state().treasury_cents, 4_140_000);
+    // 燃煤电站、水塔和 1 格高压线共 1,005,000 分，另扣 5 格道路和 1 格商业区。
+    assert_eq!(engine.state().treasury_cents, 3_940_000);
 
     // 商业第 15 日落成（tick 149 日结），计税从 tick 150 起；跑 37 Tick 后拆掉。
     advance_to_day(&mut engine, 15);
@@ -378,17 +375,17 @@ fn commercial_tax_remainder_carries_across_months_and_hashes() {
 
     assert_eq!(
         record_at(&engine, 0),
-        (1, 1, 0, 266, 0, 41_100, -40_834),
+        (1, 1, 0, 266, 0, 51_100, -50_834),
         "799,200,000 ÷ 3,000,000 = 266 分，余 1,200,000"
     );
     assert_eq!(engine.state().acc_tax_c, 1_200_000, "余数留存，不清零");
-    assert_eq!(engine.state().treasury_cents, 4_099_166);
+    assert_eq!(engine.state().treasury_cents, 3_889_166);
 
     // 余数仍不足 3,000,000，第 2 月商业税为 0，余数继续留存。
     advance_days(&mut engine, 30);
-    assert_eq!(record_at(&engine, 1), (1, 2, 0, 0, 0, 41_100, -41_100));
+    assert_eq!(record_at(&engine, 1), (1, 2, 0, 0, 0, 51_100, -51_100));
     assert_eq!(engine.state().acc_tax_c, 1_200_000);
-    assert_eq!(engine.state().treasury_cents, 4_058_066);
+    assert_eq!(engine.state().treasury_cents, 3_838_066);
 
     // 哈希覆盖两个新累加器（整 3,000,000 的可见差值）。
     let hash = engine.compute_state_hash();
@@ -487,8 +484,7 @@ fn commercial_zone_funds_boundaries() {
 #[test]
 fn bulldoze_commercial_and_industrial_removes_jobs_and_taxes() {
     let mut engine = engine();
-    connect_standard_power(&mut engine);
-    assert!(apply(&mut engine, road(10, 10, 19, 10)).ok);
+    build_serviced_road(&mut engine, 19);
     assert!(apply(&mut engine, com(10, 11, 10, 11)).ok);
     assert!(apply(&mut engine, ind(12, 11, 12, 11)).ok);
     advance_days(&mut engine, 15);
@@ -511,23 +507,22 @@ fn bulldoze_commercial_and_industrial_removes_jobs_and_taxes() {
     engine.step_ticks(300 - engine.state().tick);
     assert_eq!(
         record_at(&engine, 0),
-        (1, 1, 0, 0, 0, 42_100, -42_100),
+        (1, 1, 0, 0, 0, 52_100, -52_100),
         "落成当 Tick 不计税，拆掉后两税均为 0"
     );
-    assert_eq!(engine.state().treasury_cents, 4_085_000 - 42_100);
+    assert_eq!(engine.state().treasury_cents, 3_885_000 - 52_100);
 }
 
 /// 验收 1：失业率万分比整体 floor——4 栋住宅 + 1 商业 + 1 工业（L=24、岗位 20 → 1666bp）。
 #[test]
 fn unemployment_bp_is_floored_to_basis_points() {
     let mut engine = engine();
-    connect_standard_power(&mut engine);
-    assert!(apply(&mut engine, road(10, 10, 15, 10)).ok);
+    build_serviced_road(&mut engine, 15);
     assert!(apply(&mut engine, res(10, 9, 13, 9)).ok);
     assert!(apply(&mut engine, com(14, 9, 14, 9)).ok);
     assert!(apply(&mut engine, ind(15, 9, 15, 9)).ok);
     advance_days(&mut engine, 16);
-    engine.step_ticks(1); // 第二批住宅供电后入住
+    engine.step_ticks(1); // 第二批住宅水电接通后入住
 
     let hud = engine.hud_snapshot();
     assert_eq!(hud.population, 40);
@@ -543,8 +538,7 @@ fn unemployment_bp_is_floored_to_basis_points() {
 #[test]
 fn three_class_city_is_deterministic_replayable_and_roundtrips() {
     let setup = |engine: &mut SimEngine| {
-        connect_standard_power(engine);
-        assert!(apply(engine, road(10, 10, 29, 10)).ok);
+        build_serviced_road(engine, 29);
         assert!(apply(engine, res(10, 9, 19, 9)).ok);
         assert!(apply(engine, com(10, 11, 14, 11)).ok);
         assert!(apply(engine, ind(15, 11, 19, 11)).ok);
@@ -587,12 +581,12 @@ fn three_class_city_is_deterministic_replayable_and_roundtrips() {
     }
     assert_eq!(mid.compute_state_hash(), hash_after_day_60);
 
-    // 回放流含电站、高压线、铺路与三条区划，两次回放 60 日终态与直跑一致。
+    // 回放流含电站、高压线、铺路、水塔与三条区划，两次回放 60 日终态与直跑一致。
     let stream = a.export_replay().to_vec();
     assert_eq!(
         stream.len(),
-        6,
-        "电站 + 高压线 + 铺路 + 商业/工业/住宅三条区划"
+        7,
+        "电站 + 高压线 + 铺路 + 水塔 + 商业/工业/住宅三条区划"
     );
     let mut r1 = SimEngine::replay_from_seed(SEED, CITY, &stream).expect("回放 1");
     let mut r2 = SimEngine::replay_from_seed(SEED, CITY, &stream).expect("回放 2");

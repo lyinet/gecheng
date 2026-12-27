@@ -6,9 +6,9 @@ pub const SAVE_MAGIC: [u8; 8] = *b"GECHENG\0";
 /// 当前存档结构版本（V6，首版为 1，与展示版本号相互独立）
 pub const SAVE_SCHEMA_VERSION: u32 = 1;
 /// 当前模拟内核规则版本（tech-architecture §6.3，§9.1）
-/// v0.0.2.0 由 2 升至 3：关闭 E2，电网接入 Tick、成长、入住与按运行 Tick 计税；
+/// v0.0.3.0 由 3 升至 4（D-T-49）：关闭 E3，供水参与成长、运转与计税，宽容期后累计断供天数。
 /// 此后每次修改模拟规则即加 1。本版无磁盘存档（0.0.6.0 才上线），无拒读旧档影响。
-pub const ENGINE_RULES_VERSION: u32 = 3;
+pub const ENGINE_RULES_VERSION: u32 = 4;
 /// 未压缩 payload 体积上限：32 MiB（tech-architecture §9.5）
 pub const MAX_SAVE_PAYLOAD_BYTES: usize = 32 * 1024 * 1024;
 

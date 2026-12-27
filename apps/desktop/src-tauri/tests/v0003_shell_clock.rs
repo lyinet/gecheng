@@ -126,7 +126,7 @@ fn run_ten_seconds_after(tick_before: u64, service: &mut SimService, clock: &Fak
 fn zone_grows_through_shell_clock_and_population_updates() {
     let clock = FakeClock::default();
     let mut service = service_with_clock(clock.clone());
-    // 暂停时建电站，沿道路给住宅供电。
+    // 暂停时建电站和水塔，沿道路给住宅供水供电。
     let plant = service
         .dispatch(SimCommand::PlaceBuilding {
             def_id: "power_coal_s".into(),
@@ -142,6 +142,14 @@ fn zone_grows_through_shell_clock_and_population_updates() {
             bend: BendDirection::HorizontalFirst,
         })
         .unwrap();
+    let tower = service
+        .dispatch(SimCommand::PlaceBuilding {
+            def_id: "water_tower_s".into(),
+            anchor: TileCoord { x: 13, y: 10 },
+            rotation: 0,
+        })
+        .unwrap();
+    assert!(tower.result.ok);
     service
         .dispatch(SimCommand::PlaceZoneRect {
             zone: ZoneKind::Residential,
@@ -163,12 +171,12 @@ fn zone_grows_through_shell_clock_and_population_updates() {
     }
     let hud = service.full_snapshot("0.0.0.3").unwrap().hud;
     assert_eq!(hud.tick, 150, "1x 共走 150 Tick");
-    assert_eq!(hud.population, 0, "日结落成后等待电网重算");
+    assert_eq!(hud.population, 0, "日结落成后等待水电重算");
     clock.advance_ms(100);
     let due = service.poll_ticks_due();
     assert_eq!(due, 1);
     service.advance_ticks(due).unwrap();
     let hud = service.full_snapshot("0.0.0.3").unwrap().hud;
     assert_eq!(hud.tick, 151);
-    assert_eq!(hud.population, 10, "下一 Tick 供电后入住 10 人");
+    assert_eq!(hud.population, 10, "下一 Tick 水电接通后入住 10 人");
 }

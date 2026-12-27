@@ -1,5 +1,9 @@
 //! P0-11 电网连通、负荷分配、断电停产与 S6 回放。
 
+mod common;
+
+use common::{coal_plant as plant, water_tower};
+use sha2::{Digest, Sha256};
 use sim_core::{
     clock::{TICKS_PER_DAY, TICKS_PER_MONTH},
     coord_to_index, map,
@@ -30,14 +34,6 @@ fn index(x: i32, y: i32) -> usize {
 fn apply(engine: &mut SimEngine, command: SimCommand) {
     let (result, _) = engine.apply_command(command);
     assert!(result.ok && result.rejected_tiles.is_empty(), "{result:?}");
-}
-
-fn plant(x: i32, y: i32) -> SimCommand {
-    SimCommand::PlaceBuilding {
-        def_id: "power_coal_s".into(),
-        anchor: at(x, y),
-        rotation: 0,
-    }
 }
 
 fn road(start: TileCoord, end: TileCoord) -> SimCommand {
@@ -280,19 +276,29 @@ fn saturated_totals_do_not_hide_an_unserved_load() {
 #[test]
 fn roadmap_overload_sheds_only_the_new_industry_then_all_industry_at_sixty_percent() {
     let mut e = fresh();
-    apply(&mut e, plant(0, 1));
+    apply(&mut e, plant(0, 11));
     apply(&mut e, road(at(0, 0), at(0, 0)));
-    // 四排路各带两排区划，每排 50 格，先让 100 工业、300 住宅自然落成。
+    // 纵路接通四排区划，两塔覆盖 800 单位用水及后续新增工业。
+    apply(&mut e, road(at(1, 1), at(1, 10)));
+    apply(&mut e, water_tower(0, 1));
+    apply(&mut e, water_tower(0, 10));
     for y in [1, 4, 7, 10] {
         apply(&mut e, road(at(2, y), at(51, y)));
+        if y == 10 {
+            // 开局资金先建水电和 300 格区划，第四排的区划费由前四个月的税收支付。
+            e.step_ticks(4 * TICKS_PER_MONTH);
+        }
         let kind = if y == 1 { Industrial } else { Residential };
         for row in [y - 1, y + 1] {
             apply(&mut e, zone(kind, at(2, row), at(51, row)));
         }
     }
-    e.step_ticks(12 * TICKS_PER_MONTH);
+    e.step_ticks(12 * TICKS_PER_MONTH - e.state().tick);
+    let water = e.water_grid();
+    assert_eq!((water.water_supply, water.water_demand), (1200, 800));
+    assert!(!water.water_outage);
     let full = e.power_grid();
-    assert_eq!(full.buildings.len(), 401);
+    assert_eq!(full.buildings.len(), 403); // 电站、两座水塔、400 栋用电建筑
     assert_eq!(e.state().population, 3000);
     assert_eq!(full.components.len(), 1);
     assert_eq!((full.total_supply, full.total_demand), (1000, 1000));
@@ -303,6 +309,7 @@ fn roadmap_overload_sheds_only_the_new_industry_then_all_industry_at_sixty_perce
     apply(&mut e, zone(Industrial, at(1, 0), at(1, 0)));
     e.step_ticks(15 * TICKS_PER_DAY);
     let newest = e.state().tiles[1].building_id.unwrap();
+    assert!(!e.water_grid().water_outage);
     let over = e.power_grid();
     assert_eq!((over.total_supply, over.total_demand), (1000, 1004));
     assert_eq!(over.components[&0].allocated, 1000);
@@ -341,6 +348,7 @@ fn removing_the_only_road_or_line_stops_tax_despite_city_surplus() {
         apply(&mut e, plant(0, 0));
         apply(&mut e, bridge(at(2, 1), at(4, 1)));
         apply(&mut e, road(at(5, 1), at(5, 1)));
+        apply(&mut e, water_tower(5, 2));
         apply(&mut e, zone(Residential, at(6, 1), at(6, 1)));
         e.step_ticks(15 * TICKS_PER_DAY + 1);
         assert!(!e.power_grid().has_outage);
@@ -372,6 +380,7 @@ fn removing_the_only_road_or_line_stops_tax_despite_city_surplus() {
         assert_eq!(e.state_seq(), seq);
         assert_ne!(state.tiles[index(6, 1)].flags & TILE_FLAG_NO_POWER, 0);
         assert_eq!(state.population, 10);
+        assert!(!e.water_grid().water_outage);
         assert_eq!(state.acc_tax_r, tax_before, "断电保留常住人口，暂停住宅税");
         apply(&mut e, bridge(at(3, 1), at(3, 1)));
         assert!(!e.power_grid().has_outage);
@@ -388,6 +397,7 @@ fn restoring_between_disconnection_and_next_tick_preserves_dirty_state() {
     let mut engine = fresh();
     apply(&mut engine, plant(0, 0));
     apply(&mut engine, road(at(2, 1), at(5, 1)));
+    apply(&mut engine, water_tower(5, 2));
     apply(&mut engine, zone(Residential, at(6, 1), at(6, 1)));
     engine.step_ticks(15 * TICKS_PER_DAY + 2);
     apply(&mut engine, bulldoze(at(3, 1), at(3, 1)));
@@ -530,6 +540,7 @@ fn six_homes() -> SimEngine {
     let mut e = fresh();
     apply(&mut e, plant(0, 0));
     apply(&mut e, road(at(2, 1), at(7, 1)));
+    apply(&mut e, water_tower(2, 2));
     apply(&mut e, zone(Residential, at(2, 0), at(7, 0)));
     e.step_ticks(14 * TICKS_PER_DAY);
     e
@@ -540,6 +551,7 @@ fn surplus_cannot_cross_between_two_live_grids_until_connected() {
     let mut e = six_homes();
     apply(&mut e, plant(10, 0));
     apply(&mut e, road(at(12, 1), at(12, 1)));
+    apply(&mut e, water_tower(12, 2));
     apply(&mut e, zone(Residential, at(12, 0), at(12, 0)));
     e.step_ticks(15 * TICKS_PER_DAY);
     let split = with_budget(&e, 1);
@@ -580,9 +592,9 @@ fn a_shared_terminal_binds_once_to_the_lowest_component_even_when_it_has_no_supp
 #[test]
 fn same_day_completions_are_row_major_and_rebuilding_a_low_id_sheds_it_first() {
     let mut e = six_homes();
-    assert_eq!(e.state().building_order.last_seq, 1);
+    assert_eq!(e.state().building_order.last_seq, 2);
     let legacy_seq = e.state().built_seq;
-    for first_seq in [2, 4, 6] {
+    for first_seq in [3, 5, 7] {
         let completed = e.step_ticks(TICKS_PER_DAY);
         assert_eq!(completed.len(), 2);
         assert!(completed[0].index < completed[1].index);
@@ -599,7 +611,7 @@ fn same_day_completions_are_row_major_and_rebuilding_a_low_id_sheds_it_first() {
     let rebuilt_id = e.state().tiles[2].building_id.unwrap();
     assert!(before.buildings[&rebuilt_id].powered);
     for (&id, b) in &before.buildings {
-        assert_eq!(b.powered, e.state().building_order.by_id[&id] != 7);
+        assert_eq!(b.powered, e.state().building_order.by_id[&id] != 8);
     }
 
     apply(&mut e, bulldoze(at(2, 0), at(2, 0)));
@@ -607,7 +619,7 @@ fn same_day_completions_are_row_major_and_rebuilding_a_low_id_sheds_it_first() {
     apply(&mut e, zone(Residential, at(2, 0), at(2, 0)));
     e.step_ticks(15 * TICKS_PER_DAY);
     assert_eq!(e.state().tiles[2].building_id, Some(rebuilt_id));
-    assert_eq!(e.state().building_order.by_id[&rebuilt_id], 8);
+    assert_eq!(e.state().building_order.by_id[&rebuilt_id], 9);
     let after = with_budget(&e, 1);
     for (&id, b) in &after.buildings {
         assert_eq!(b.powered, id != rebuilt_id);
@@ -621,7 +633,7 @@ fn rebuilding_all_homes_preserves_sequence_and_shedding_after_json_roundtrip() {
     let old_last = e.state().building_order.last_seq;
     apply(&mut e, bulldoze(at(2, 0), at(7, 0)));
     assert_eq!(e.state().building_order.last_seq, old_last);
-    assert_eq!(e.state().building_order.by_id.len(), 1); // 仅保留电站
+    assert_eq!(e.state().building_order.by_id.len(), 2); // 仅保留电站与水塔
 
     // 先重建五栋，再补回 ID 最小的一栋。全部住宅都复用原坐标 ID。
     apply(&mut e, zone(Residential, at(3, 0), at(7, 0)));
@@ -660,15 +672,17 @@ fn rebuilding_all_homes_preserves_sequence_and_shedding_after_json_roundtrip() {
 fn save_after_demolition_keeps_the_counter_and_replay_matches_after_rebuilding() {
     let mut e = six_homes();
     e.step_ticks(3 * TICKS_PER_DAY);
-    // 命中电站非锚点及全部住宅，保留路。即使没有在册建筑也要保留计数器。
+    // 拆除水塔，命中电站非锚点及全部住宅，保留路。即使没有在册建筑也要保留计数器。
+    apply(&mut e, bulldoze(at(2, 2), at(2, 2)));
     apply(&mut e, bulldoze(at(1, 0), at(7, 0)));
     assert!(e.state().building_order.by_id.is_empty());
-    assert_eq!(e.state().building_order.last_seq, 7);
+    assert_eq!(e.state().building_order.last_seq, 8);
     let payload = save::encode_state_payload(e.state()).unwrap();
     let decoded: SimState = save::decode_state_payload(&payload).unwrap();
     let mut loaded = SimEngine::from_state(decoded).unwrap();
     for city in [&mut e, &mut loaded] {
         apply(city, plant(0, 0));
+        apply(city, water_tower(2, 2));
         apply(city, zone(Residential, at(2, 0), at(7, 0)));
         city.step_ticks(17 * TICKS_PER_DAY);
     }
@@ -678,7 +692,7 @@ fn save_after_demolition_keeps_the_counter_and_replay_matches_after_rebuilding()
     replay.step_ticks(e.state().tick - replay.state().tick);
     let payload = save::encode_state_payload(e.state()).unwrap();
     let restored = SimEngine::from_state(save::decode_state_payload(&payload).unwrap()).unwrap();
-    assert_eq!(e.state().building_order.last_seq, 14);
+    assert_eq!(e.state().building_order.last_seq, 16);
     for city in [&loaded, &restored, &replay] {
         assert_eq!(city.state(), e.state());
         assert_eq!(city.compute_state_hash(), e.compute_state_hash());
@@ -713,11 +727,13 @@ fn legacy_payload_without_building_order_changes_hash_and_breaks_ties_by_id() {
 fn powered_opening_standard_matches_all_s6_checkpoints() {
     let golden: serde_json::Value =
         serde_json::from_str(include_str!("../../../tests/golden/s6.json")).unwrap();
-    let script: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../tools/sim-cli/scripts/opening_standard.json"
-    ))
-    .unwrap();
+    let source = include_bytes!("../../../tools/sim-cli/scripts/opening_standard.json");
+    let script: serde_json::Value = serde_json::from_slice(source).unwrap();
     assert_eq!(golden["script"], "opening_standard");
+    assert_eq!(
+        golden["scriptSha256"],
+        format!("{:x}", Sha256::digest(source))
+    );
     let mut seed = [0; 32];
     seed[..8].copy_from_slice(&golden["seed"].as_u64().unwrap().to_le_bytes());
     let mut e = SimEngine::new_from_seed(seed).unwrap();
@@ -726,6 +742,7 @@ fn powered_opening_standard_matches_all_s6_checkpoints() {
         .rules_profile
         .iter()
         .any(|r| r.id == "E2" && !r.enabled));
+    assert!(!e.game_data().e3_enabled());
     assert_eq!(golden["gameDataHash"], e.game_data().game_data_hash);
     assert_eq!(golden["engineRulesVersion"], save::ENGINE_RULES_VERSION);
     for entry in script["commands"].as_array().unwrap() {
@@ -740,6 +757,9 @@ fn powered_opening_standard_matches_all_s6_checkpoints() {
         let grid = e.power_grid();
         assert_eq!((grid.total_supply, grid.total_demand), (1_000, 300));
         assert!(!grid.has_outage, "第 {month} 月应全城供电");
+        let water = e.water_grid();
+        assert_eq!((water.water_supply, water.water_demand), (600, 220));
+        assert!(!water.water_outage, "第 {month} 月应全城供水");
         assert_eq!(
             e.compute_state_hash(),
             golden["hash_by_month"][month.to_string()],

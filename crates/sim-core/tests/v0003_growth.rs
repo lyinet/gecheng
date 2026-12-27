@@ -5,7 +5,7 @@
 
 mod common;
 
-use common::coal_plant;
+use common::{coal_plant, water_tower};
 use sim_core::{coord_to_index, SimEngine, INITIAL_TREASURY_CENTS};
 use sim_protocol::types::{
     BendDirection, CommandErrorCode, SimCommand, TileCoord, TileOccupancy, ZoneKind,
@@ -162,6 +162,7 @@ fn powered_roadside_zone() -> SimEngine {
     let mut engine = new_city();
     assert!(engine.apply_command(coal_plant(9, 8)).0.ok);
     assert!(engine.apply_command(road_line(10, 12, 10)).0.ok);
+    assert!(engine.apply_command(water_tower(13, 10)).0.ok);
     assert!(engine.apply_command(zone(11, 9, 11, 9)).0.ok);
     engine
 }
@@ -192,7 +193,7 @@ fn roadside_residential_finishes_on_fifteenth_day() {
     assert!(t.building_id.is_none());
     assert_eq!(population(&engine), 0);
 
-    // 第 15 次日结落成 Lv1，下一 Tick 电网重算后入住 10 人。
+    // 第 15 次日结落成 Lv1，下一 Tick 水电重算后入住 10 人。
     engine.step_ticks(10);
     let t = tile(&engine, 11, 9);
     assert_eq!(t.flags & TILE_FLAG_CONSTRUCTING, 0);
@@ -255,6 +256,7 @@ fn quota_growth_population_20_40_60() {
     let mut engine = new_city();
     assert!(engine.apply_command(coal_plant(11, 8)).0.ok);
     assert!(engine.apply_command(road_line(11, 16, 10)).0.ok);
+    assert!(engine.apply_command(water_tower(17, 10)).0.ok);
     assert!(engine.apply_command(zone(11, 11, 16, 16)).0.ok);
 
     for (day, expected) in [(15, 20), (16, 40), (17, 60)] {
@@ -265,7 +267,7 @@ fn quota_growth_population_20_40_60() {
             "第 {day} 日结时尚未入住"
         );
         engine.step_ticks(1);
-        assert_eq!(population(&engine), expected, "第 {day} 日结后供电入住");
+        assert_eq!(population(&engine), expected, "第 {day} 日结后水电接通入住");
     }
 }
 

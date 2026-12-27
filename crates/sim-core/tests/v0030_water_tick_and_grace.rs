@@ -1,4 +1,4 @@
-//! P0-13 切片 3a：供水 K3、开工、宽容期、运转与确定性。
+//! P0-13 供水 K3、开工、宽容期、运转、确定性与旧 E3 兼容性。
 mod common;
 
 use sha2::{Digest, Sha256};
@@ -11,13 +11,17 @@ use sim_protocol::types::{
 const SEED: [u8; 32] = [0x31; 32];
 const CITY: &str = "water-tick";
 
-const WATER_RULES: RuleOverrides = RuleOverrides { e3: Some(false) };
+const LEGACY_E3: RuleOverrides = RuleOverrides { e3: Some(true) };
 const HOME: TileCoord = TileCoord { x: 3, y: 0 };
 const TOWER: TileCoord = TileCoord { x: 8, y: 0 };
 const OUTAGE: u8 = TILE_FLAG_NO_WATER | TILE_FLAG_NO_POWER;
 
 fn fresh() -> SimEngine {
-    SimEngine::new_with_rules(SEED, CITY, WATER_RULES).unwrap()
+    SimEngine::new_with_seed(SEED, CITY).unwrap()
+}
+
+fn legacy_e3() -> SimEngine {
+    SimEngine::new_with_rules(SEED, CITY, LEGACY_E3).unwrap()
 }
 
 fn tile(engine: &SimEngine, pos: TileCoord) -> &TileSnapshot {
@@ -87,14 +91,28 @@ fn play_to_dirty_save(engine: &mut SimEngine) {
 }
 
 #[test]
-fn default_e3_matches_ede5023_state_and_payload() {
-    let mut engine = SimEngine::new_with_seed(SEED, CITY).unwrap();
+fn legacy_e3_preserves_ede5023_payload_and_versioned_state_hash() {
+    let mut engine = legacy_e3();
+    assert!(engine.game_data().e3_enabled());
+    assert_ne!(
+        engine.game_data().game_data_hash,
+        fresh().game_data().game_data_hash
+    );
     play_to_dirty_save(&mut engine);
     let payload = save::encode_state_payload(engine.state()).unwrap();
-    // 在 ede5023 上执行相同指令流取得，覆盖落成、计税和待重算的存档。
+    let restored =
+        SimEngine::from_state_with_rules(save::decode_state_payload(&payload).unwrap(), LEGACY_E3)
+            .unwrap();
+    let replay =
+        SimEngine::replay_with_rules(SEED, CITY, engine.export_replay(), LEGACY_E3).unwrap();
+    for city in [restored, replay] {
+        assert!(city.game_data().e3_enabled());
+        assert_eq!(city.compute_state_hash(), engine.compute_state_hash());
+    }
+    // 状态哈希含规则版本，按 v4 固定。存档摘要仍与 ede5023 的相同指令流逐字节一致。
     assert_eq!(
         engine.compute_state_hash(),
-        "acacf759812f676e218a0adaf3dcdee04204d3c67d51a006a0835953653d2b0c"
+        "371617be8573935b4ef701311aa5ac408b209bf739a6bb5e70f2b79f87275338"
     );
     assert_eq!(
         format!("{:x}", Sha256::digest(payload)),
@@ -323,7 +341,7 @@ fn only_running_ticks_count_toward_labor_jobs_and_monthly_taxes() {
 fn roundtrip(engine: &SimEngine) -> SimEngine {
     let payload = save::encode_state_payload(engine.state()).unwrap();
     let decoded = save::decode_state_payload(&payload).unwrap();
-    let restored = SimEngine::from_state_with_rules(decoded, WATER_RULES).unwrap();
+    let restored = SimEngine::from_state(decoded).unwrap();
     assert_eq!(
         restored.game_data().game_data_hash,
         engine.game_data().game_data_hash
@@ -337,10 +355,11 @@ fn roundtrip(engine: &SimEngine) -> SimEngine {
 fn dirty_saves_and_replay_preserve_water_rules_counters_and_continuation() {
     let mut engine = fresh();
     assert!(!engine.game_data().e3_enabled());
-    let default = SimEngine::new_with_seed(SEED, CITY).unwrap();
-    assert_ne!(
+    assert_eq!(
         engine.game_data().game_data_hash,
-        default.game_data().game_data_hash
+        sim_core::game_data::GameData::load_embedded()
+            .unwrap()
+            .game_data_hash
     );
     play_to_dirty_save(&mut engine);
     assert!(engine.state().water_topology_dirty && engine.state().water_capacity_dirty);
@@ -351,8 +370,9 @@ fn dirty_saves_and_replay_preserve_water_rules_counters_and_continuation() {
         assert_district(city, TILE_FLAG_NO_WATER, 3);
         apply(city, budget(100));
     }
-    let mut replay =
-        SimEngine::replay_with_rules(SEED, CITY, engine.export_replay(), WATER_RULES).unwrap();
+    let mut replay = SimEngine::replay_from_seed(SEED, CITY, engine.export_replay()).unwrap();
+    assert!(!replay.state().water_topology_dirty && replay.state().water_capacity_dirty);
+    assert_district(&replay, TILE_FLAG_NO_WATER, 3);
     assert_eq!(
         replay.game_data().game_data_hash,
         engine.game_data().game_data_hash
@@ -411,7 +431,7 @@ fn loading_a_clean_grid_with_stale_flags_schedules_repairs_for_k3() {
     let road = usize::from(coord_to_index(at(3, 1)).unwrap());
     state.tiles[home].flags &= !TILE_FLAG_NO_WATER;
     state.tiles[road].flags |= TILE_FLAG_NO_WATER;
-    let mut restored = SimEngine::from_state_with_rules(state, WATER_RULES).unwrap();
+    let mut restored = SimEngine::from_state(state).unwrap();
     assert!(!restored.state().water_topology_dirty && restored.state().water_capacity_dirty);
     assert_eq!(restored.state().tiles[home].flags, TILE_FLAG_NO_POWER);
     let dirty = restored.step_ticks(1);
@@ -488,8 +508,7 @@ fn day_boundary_uses_supply_after_that_ticks_k3_even_when_move_in_marks_capacity
 
 #[test]
 fn paused_plant_and_line_edits_only_schedule_water_when_e3_is_off() {
-    for mut engine in [fresh(), SimEngine::new_with_seed(SEED, CITY).unwrap()] {
-        let enabled = !engine.game_data().e3_enabled();
+    for (mut engine, enabled) in [(fresh(), true), (legacy_e3(), false)] {
         for command in [
             common::coal_plant(0, 0),
             SimCommand::PlacePowerLinePath {
@@ -524,7 +543,7 @@ fn dirty_load_publishes_independent_bits_and_preserves_other_flags_until_k3() {
     for (water, expected) in [(None, OUTAGE), (Some(100), TILE_FLAG_NO_POWER)] {
         let mut state = engine.state().clone();
         state.tiles[index].flags |= TILE_FLAG_STALLED;
-        let mut city = SimEngine::from_state_with_rules(state, WATER_RULES).unwrap();
+        let mut city = SimEngine::from_state(state).unwrap();
         apply(
             &mut city,
             SimCommand::SetBudget {
@@ -557,7 +576,7 @@ fn restoring_discards_counters_for_demolished_zones_and_non_zone_facilities() {
     let mut state = engine.state().clone();
     state.bad_days_by_building.insert(home_id, 1);
     state.bad_days_by_building.insert(tower_id, 1);
-    let restored = SimEngine::from_state_with_rules(state, WATER_RULES).unwrap();
+    let restored = SimEngine::from_state(state).unwrap();
     assert_eq!(
         restored.state().bad_days_by_building,
         engine.state().bad_days_by_building
