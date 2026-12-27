@@ -1,4 +1,5 @@
 import { expect, type Page } from "@playwright/test";
+import type { PowerInspection } from "../../packages/shared-protocol/src";
 
 /**
  * v0.0.0.2 浏览器用例共用工具。
@@ -13,6 +14,7 @@ export interface CapturedCoord {
 
 export interface IpcStats {
   mode: string;
+  powerOverlayCount: number;
   invokeCount: number;
   dispatchCount: number;
   fullSnapshotCount: number;
@@ -210,6 +212,24 @@ export async function dragAndCancel(
   await page.mouse.up();
 }
 
+export async function setPowerOverlay(page: Page, entries: [number, number][]): Promise<void> {
+  await page.evaluate((values) => {
+    const debug = (window as Record<string, any>).__SIMCITY_DEBUG__;
+    const { lastCityEpoch, lastStateSeq } = debug.getIpcStats();
+    const cells = new Uint8Array(64 * 64);
+    for (const [index, value] of values) cells[index] = value;
+    debug.mock.setPowerOverlay({ city_epoch: lastCityEpoch, state_seq: lastStateSeq, cells });
+  }, entries);
+}
+
+export async function setTileInspection(page: Page, index: number, power: PowerInspection | null): Promise<void> {
+  await page.evaluate(({ index, power }) => {
+    const debug = (window as Record<string, any>).__SIMCITY_DEBUG__;
+    const { lastCityEpoch, lastStateSeq } = debug.getIpcStats();
+    debug.mock.setTileInspection({ city_epoch: lastCityEpoch, state_seq: lastStateSeq, index, power });
+  }, { index, power });
+}
+
 /** 注入一帧：国库、地块、人口、日期与倍速都可按需指定（v0.0.0.3 起）。 */
 export async function emitFrame(
   page: Page,
@@ -232,6 +252,10 @@ export async function emitFrame(
     demandR?: number;
     demandC?: number;
     demandI?: number;
+    powerSupply?: number;
+    powerDemand?: number;
+    powerOutage?: boolean;
+    overlayRev?: number;
   } = {},
 ): Promise<void> {
   await page.evaluate((opts) => {
@@ -256,8 +280,9 @@ export async function emitFrame(
         demand_r: opts.demandR ?? 0,
         demand_c: opts.demandC ?? 0,
         demand_i: opts.demandI ?? 0,
-        power_supply: 0,
-        power_demand: 0,
+        power_supply: opts.powerSupply ?? 0,
+        power_demand: opts.powerDemand ?? 0,
+        power_outage: opts.powerOutage ?? false,
         water_supply: 0,
         water_demand: 0,
         alerts_count: 0,
@@ -266,7 +291,7 @@ export async function emitFrame(
         ai_mode: "local_rule",
       },
       dirty_tiles: opts.tiles ?? [],
-      overlay_rev: 0,
+      overlay_rev: opts.overlayRev ?? 0,
     });
   }, options);
 }
@@ -302,6 +327,7 @@ export async function presetRefundOnNextDispatch(
           demand_i: 0,
           power_supply: 0,
           power_demand: 0,
+          power_outage: false,
           water_supply: 0,
           water_demand: 0,
           alerts_count: 0,

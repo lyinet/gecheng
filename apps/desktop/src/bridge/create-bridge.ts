@@ -70,8 +70,9 @@ export function createSimBridge(): BridgeBundle {
   }
 
   const mock = new MockSimBridge(parseMockOptionsFromUrl());
-  const stats: IpcStats = {
+  const stats: IpcStats & { powerOverlayCount: number } = {
     mode: "mock",
+    powerOverlayCount: 0,
     invokeCount: 0,
     dispatchCount: 0,
     fullSnapshotCount: 0,
@@ -98,6 +99,7 @@ export function createSimBridge(): BridgeBundle {
     async getOverlay(layer) {
       assertOverlayLayer(layer);
       stats.invokeCount += 1;
+      stats.powerOverlayCount += 1;
       return mock.getOverlay(layer);
     },
     async dispatch(command) {

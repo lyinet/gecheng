@@ -1,4 +1,71 @@
-import type { HudSnapshot, SimBridge, TileInspection, TileSnapshot } from "@gecheng/shared-protocol";
+import type {
+  HudSnapshot,
+  PowerOverlay,
+  SimBridge,
+  StateFrame,
+  TileInspection,
+  TileSnapshot,
+} from "@gecheng/shared-protocol";
+
+/** 快照和帧共用同一版本记录。重置保留开关偏好，等新城市的快照到达再取图。 */
+export function createPowerOverlayController(
+  bridge: Pick<SimBridge, "getOverlay">,
+  publish: (cells: Uint8Array | null) => void,
+) {
+  let enabled = false;
+  let epoch: number | null = null;
+  let revision: number | null = null;
+  let request = 0;
+
+  function clear() {
+    request += 1;
+    publish(null);
+  }
+
+  async function pull() {
+    if (!enabled || epoch === null) return;
+    const id = ++request;
+    const city = epoch;
+    let overlay: PowerOverlay;
+    try {
+      overlay = await bridge.getOverlay("power");
+    } catch {
+      // 查询失败时移除旧着色，等版本变化或重新开启再试。
+      if (id === request) publish(null);
+      return;
+    }
+    if (id === request && city === epoch && overlay.city_epoch === city) {
+      publish(overlay.cells);
+    }
+  }
+
+  return {
+    get enabled() {
+      return enabled;
+    },
+    get revision() {
+      return revision;
+    },
+    setEnabled(next: boolean) {
+      if (next === enabled) return;
+      enabled = next;
+      if (enabled) return pull();
+      clear();
+    },
+    sync({ city_epoch, overlay_rev }: Pick<StateFrame, "city_epoch" | "overlay_rev">) {
+      if (epoch === city_epoch && revision === overlay_rev) return;
+      if (epoch !== null && epoch !== city_epoch) clear();
+      epoch = city_epoch;
+      revision = overlay_rev;
+      if (enabled) return pull();
+    },
+    reset() {
+      epoch = null;
+      revision = null;
+      clear();
+    },
+  };
+}
 
 export function powerHud(hud: HudSnapshot | null) {
   return {

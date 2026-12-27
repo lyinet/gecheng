@@ -24,6 +24,7 @@ import {
   MAP_WIDTH,
   type BendDirection,
   type FpsStats,
+  type FullSnapshot,
   type HudSnapshot,
   type SimSpeed,
   type SimcityDebugApi,
@@ -52,7 +53,7 @@ import {
   type PowerTool,
   type ToastMessage,
 } from "./build-tools";
-import { createTileInspector, powerHud, type InspectionView } from "./power-ui";
+import { createPowerOverlayController, createTileInspector, powerHud, type InspectionView } from "./power-ui";
 
 declare global {
   interface Window {
@@ -350,6 +351,8 @@ export function App() {
   const activeToolRef = useRef<ActiveTool>("road");
   const inspectorRef = useRef<ReturnType<typeof createTileInspector> | null>(null);
   const [inspection, setInspection] = useState<InspectionView | null>(null);
+  const powerOverlayRef = useRef<ReturnType<typeof createPowerOverlayController> | null>(null);
+  const [powerOverlayEnabled, setPowerOverlayEnabled] = useState(false);
   const rotationRef = useRef(0);
   const hudRef = useRef<HudSnapshot | null>(null);
   const tileCacheRef = useRef<Map<number, TileSnapshot>>(new Map());
@@ -665,7 +668,10 @@ export function App() {
     bridgeBundleRef.current = bundle;
     const inspector = createTileInspector(bundle.bridge, () => syncStateRef.current.cityEpoch, setInspection);
     inspectorRef.current = inspector;
-    let overlayRev = 0;
+    const powerOverlay = createPowerOverlayController(bundle.bridge, (cells) => {
+      viewportRef.current?.setPowerOverlay(cells);
+    });
+    powerOverlayRef.current = powerOverlay;
 
     window.__SIMCITY_DEBUG__ = {
       getFpsStats: (options?: { windowSec?: number }) =>
@@ -681,7 +687,7 @@ export function App() {
       for (const tile of tiles) {
         tileCacheRef.current.set(tile.index, tile);
       }
-      viewportRef.current?.applyTiles(tiles);
+      viewportRef.current?.applyTiles(tiles, replaceAll);
       refreshHoverPreview(hoveredCoordRef.current, activeToolRef.current);
       if (dragSessionRef.current) {
         syncDragPreview(dragSessionRef.current);
@@ -700,21 +706,25 @@ export function App() {
       }
     };
 
+    const applyFullSnapshot = (snapshot: FullSnapshot) => {
+      if (disposed) return;
+      const sync = syncStateRef.current;
+      if (sync.cityEpoch !== snapshot.city_epoch) inspector.clear();
+      sync.cityEpoch = snapshot.city_epoch;
+      sync.stateSeq = snapshot.state_seq;
+      setDisplayVersion(snapshot.display_version);
+      updateHudFromKernel(snapshot.hud);
+      applySnapshotTiles(snapshot.tiles, true);
+      void powerOverlay.sync(snapshot);
+      void inspector.refresh(snapshot.tiles);
+    };
+
     const requestFullResync = async () => {
       if (syncStateRef.current.resyncing || disposed) return;
       syncStateRef.current.resyncing = true;
       try {
         bundle.recordResync();
-        const snapshot = await bundle.bridge.getFullSnapshot();
-        if (disposed) return;
-        if (syncStateRef.current.cityEpoch !== snapshot.city_epoch) inspector.clear();
-        syncStateRef.current.cityEpoch = snapshot.city_epoch;
-        overlayRev = snapshot.overlay_rev;
-        syncStateRef.current.stateSeq = snapshot.state_seq;
-        setDisplayVersion(snapshot.display_version);
-        updateHudFromKernel(snapshot.hud);
-        applySnapshotTiles(snapshot.tiles, true);
-        void inspector.refresh(snapshot.tiles);
+        applyFullSnapshot(await bundle.bridge.getFullSnapshot());
       } finally {
         syncStateRef.current.resyncing = false;
       }
@@ -725,6 +735,9 @@ export function App() {
       const sync = syncStateRef.current;
       // 城市纪元切换或状态帧跳号时触发全量快照兜底（tech-architecture §5.2）
       if (frame.city_epoch !== sync.cityEpoch) {
+        powerOverlay.reset();
+        // 旧城断电图标独立于图层开关，在等待新快照时一并清空。
+        viewportRef.current?.applyTiles([], true);
         inspector.clear();
         if (pendingConfirmRef.current) finishPendingConfirm();
         void requestFullResync();
@@ -743,8 +756,10 @@ export function App() {
         applySnapshotTiles(frame.dirty_tiles, false);
       }
       // 纯时间帧不重查。电网可能在下一 Tick 才发布，且没有可见地块变化。
-      if (frame.dirty_tiles.length > 0 || frame.overlay_rev !== overlayRev) {
-        overlayRev = frame.overlay_rev;
+      const revisionChanged = frame.overlay_rev !== powerOverlay.revision;
+      // 跨城重同步期间可能还有旧城市的帧，图层等全量快照确认城市与版本。
+      if (revisionChanged && !sync.resyncing) void powerOverlay.sync(frame);
+      if (frame.dirty_tiles.length > 0 || revisionChanged) {
         void inspector.refresh(frame.dirty_tiles);
       }
     };
@@ -964,21 +979,15 @@ export function App() {
 
     const bootstrap = async () => {
       unsubscribe = await bundle.bridge.subscribeState(handleStateFrame);
-      const snapshot = await bundle.bridge.getFullSnapshot();
-      if (disposed) return;
-      syncStateRef.current.cityEpoch = snapshot.city_epoch;
-      syncStateRef.current.stateSeq = snapshot.state_seq;
-      overlayRev = snapshot.overlay_rev;
-      setDisplayVersion(snapshot.display_version);
-      updateHudFromKernel(snapshot.hud);
-      applySnapshotTiles(snapshot.tiles, true);
-      void inspector.refresh(snapshot.tiles);
+      applyFullSnapshot(await bundle.bridge.getFullSnapshot());
     };
 
     void bootstrap();
 
     return () => {
       disposed = true;
+      powerOverlay.reset();
+      powerOverlayRef.current = null;
       inspector.clear();
       inspectorRef.current = null;
       handleStateFrameRef.current = null;
@@ -1304,6 +1313,23 @@ export function App() {
               {meta.label}
             </button>
           ))}
+          <button
+            type="button"
+            className="tool-button tool-button-power"
+            data-testid="toggle-power-overlay"
+            data-active={powerOverlayEnabled}
+            aria-pressed={powerOverlayEnabled}
+            title="缺电为橙红，已供电为青绿，电源为金黄"
+            onClick={(event) => {
+              event.currentTarget.blur();
+              const controller = powerOverlayRef.current;
+              if (!controller) return;
+              void controller.setEnabled(!controller.enabled);
+              setPowerOverlayEnabled(controller.enabled);
+            }}
+          >
+            电力图层
+          </button>
           <span className="island-hint">
             {activeTool === "power_coal_s" ? "单击放置 · R 旋转 · Esc 取消"
               : activeTool === "none" ? "单击地块查看供电 · H 回正"

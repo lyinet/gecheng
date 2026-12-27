@@ -1,3 +1,10 @@
+import {
+  POWER_OVERLAY_NONE,
+  POWER_OVERLAY_POWERED,
+  POWER_OVERLAY_SOURCE,
+  POWER_OVERLAY_UNPOWERED,
+} from "@gecheng/shared-protocol";
+
 /**
  * 程序化几何渲染扁平色板（tech-architecture §8.1，T4）
  * 覆盖 packages/game-data/buildings.json 中全部 color 键，保持低饱和度城市沙盘观感。
@@ -46,7 +53,20 @@ export const SCENE_COLORS = {
   scaffoldBase: 0xcbd5e1,
   scaffoldBeam: 0xd97706,
   scaffoldPost: 0x92400e,
+  outageBadge: "#c62419",
 } as const;
+
+const POWER_STYLES: Readonly<Record<number, { color: number; opacity: number } | null>> = {
+  [POWER_OVERLAY_NONE]: null,
+  [POWER_OVERLAY_UNPOWERED]: { color: 0xff411c, opacity: 0.72 },
+  [POWER_OVERLAY_POWERED]: { color: 0x00dcc2, opacity: 0.56 },
+  [POWER_OVERLAY_SOURCE]: { color: 0xffd21a, opacity: 0.86 },
+};
+
+/** 编码是枚举，保留值和空格都不着色。 */
+export function powerOverlayStyle(value: number) {
+  return POWER_STYLES[value] ?? null;
+}
 
 /**
  * 解析颜色键为 24-bit Hex 数值；兼容直接传入 `#rrggbb` 或未知键回退。

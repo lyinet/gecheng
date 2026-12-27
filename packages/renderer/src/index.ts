@@ -59,9 +59,11 @@ import {
   createZoneTileGeometry,
 } from "./geometry-builder";
 import { SCENE_COLORS } from "./palette";
+import { PowerVisuals } from "./power-visuals";
 
 export type { ViewportInteractionMode } from "./camera-controller";
-export { VISUAL_COLOR_PALETTE, SCENE_COLORS, resolvePaletteColor } from "./palette";
+export { VISUAL_COLOR_PALETTE, SCENE_COLORS, powerOverlayStyle, resolvePaletteColor } from "./palette";
+export { collectOutageIcons } from "./power-visuals";
 export {
   FALLBACK_COM_LV1_VISUAL_SPEC,
   FALLBACK_IND_LV1_VISUAL_SPEC,
@@ -202,6 +204,7 @@ export class CityViewport {
   private readonly container: HTMLElement;
   private readonly renderer: WebGLRenderer;
   private readonly scene: Scene;
+  private readonly powerVisuals: PowerVisuals;
   private readonly camera: OrthographicCamera;
   // 保留 raycaster 与 groundPlane 字段名以兼容单测原型注入
   private readonly raycaster = new Raycaster();
@@ -378,6 +381,7 @@ export class CityViewport {
       TILE_COUNT,
     );
     this.zoneInstancedMesh.count = 0;
+    this.zoneInstancedMesh.renderOrder = -2;
     this.zoneInstancedMesh.visible = false;
     this.zoneInstancedMesh.frustumCulled = false;
     this.scene.add(this.zoneInstancedMesh);
@@ -399,6 +403,10 @@ export class CityViewport {
 
     // 按 buildings.json visualSpec 初始化成品建筑实例化桶（保证 res_lv1 始终可用）
     this.initBuildingBuckets(options.buildings);
+    this.powerVisuals = new PowerVisuals(this.scene, (defId) => {
+      const key = resolveBuildingBucketKey(defId, this.buildingBuckets);
+      return this.buildingBuckets.get(key)?.geometry.boundingBox?.max.y ?? 1;
+    });
 
     // 悬停预览填充面与边框（本地实时红绿反馈）
     this.hoverFillGeo = new PlaneGeometry(0.96, 0.96);
@@ -596,8 +604,13 @@ export class CityViewport {
     this.cameraController.resetView();
   }
 
+  public setPowerOverlay(cells: Uint8Array | null): void {
+    this.powerVisuals.setOverlay(cells);
+  }
+
   /** 应用全量或增量地块快照并刷新道路 / 区划 / 施工脚手架 / 建筑 InstancedMesh 缓冲 */
-  public applyTiles(tiles: TileSnapshot[]): void {
+  public applyTiles(tiles: TileSnapshot[], replaceAll = false): void {
+    this.powerVisuals.applyTiles(tiles, replaceAll);
     let roadDirty = false;
     let zoneDirty = false;
     let constructingDirty = false;
@@ -771,6 +784,7 @@ export class CityViewport {
     this.renderer.domElement.removeEventListener("pointerleave", this.handlePointerLeave);
     window.removeEventListener("resize", this.handleResize);
     this.resizeObserver?.disconnect();
+    this.powerVisuals.dispose();
 
     this.groundTexture?.dispose();
     this.groundGeometry.dispose();
@@ -879,6 +893,7 @@ export class CityViewport {
       if (merged.body && merged.accent) {
         merged.accent.dispose();
       }
+      geometry.computeBoundingBox();
       const material = new MeshLambertMaterial({ vertexColors: true });
       const mesh = new InstancedMesh(geometry, material, TILE_COUNT);
       mesh.count = 0;
@@ -1074,6 +1089,7 @@ export class CityViewport {
     this.frameSamples.push({ timeMs: nowMs, dtMs });
 
     this.cameraController.update(dtMs / 1000);
+    this.powerVisuals.animate(nowMs);
 
     this.renderer.render(this.scene, this.camera);
     this.lastDrawCalls = this.renderer.info.render.calls;
