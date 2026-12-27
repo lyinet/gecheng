@@ -2,13 +2,24 @@ import type {
   CommandResult,
   FullSnapshot,
   HudSnapshot,
+  OverlayLayer,
+  TileInspection,
   SimCommand,
   SimSpeed,
   StateFrame,
   TileSnapshot,
 } from "./generated";
 import { MAP_HEIGHT, MAP_WIDTH, TILE_COUNT } from "./generated";
-import type { MockSimBridgeController, SimBridge, Unsubscribe } from "./bridge";
+import {
+  assertOverlayLayer,
+  assertSafeInteger,
+  assertTileIndex,
+  validateTileInspection,
+  type MockSimBridgeController,
+  type PowerOverlay,
+  type SimBridge,
+  type Unsubscribe,
+} from "./bridge";
 
 /** 默认开局国库：¥50,000（单位：分，仅用于场景初始快照注入） */
 const DEFAULT_TREASURY_CENTS = 5_000_000;
@@ -73,6 +84,8 @@ export class MockSimBridge implements SimBridge {
   private treasuryCents: number;
   private tiles: TileSnapshot[];
   private listeners = new Set<(frame: StateFrame) => void>();
+  private inspection: TileInspection | null = null;
+  private overlay: PowerOverlay | null = null;
   private nextOverride:
     | CommandResult
     | ((command: SimCommand, current: FullSnapshot) => CommandResult)
@@ -90,6 +103,19 @@ export class MockSimBridge implements SimBridge {
       setNextCommandResult: (override) => {
         this.nextOverride = override;
       },
+      setTileInspection: (value) => {
+        this.inspection = structuredClone(value);
+      },
+      setPowerOverlay: (value) => {
+        if (value && !(value.cells instanceof Uint8Array)) {
+          throw new TypeError("电力图层 cells 必须是 Uint8Array");
+        }
+        if (value && value.cells.length !== TILE_COUNT) {
+          throw new RangeError(`电力图层需要 ${TILE_COUNT} 格`);
+        }
+        if (value) assertSafeInteger(value.state_seq, "PowerOverlay.state_seq");
+        this.overlay = structuredClone(value);
+      },
       emitStateFrame: (frame) => {
         this.emitFrame(frame);
       },
@@ -102,6 +128,8 @@ export class MockSimBridge implements SimBridge {
         this.treasuryCents = resetOpts?.treasuryCents ?? DEFAULT_TREASURY_CENTS;
         this.tiles = createInitialTiles();
         this.nextOverride = null;
+        this.inspection = null;
+        this.overlay = null;
       },
     };
   }
@@ -158,6 +186,18 @@ export class MockSimBridge implements SimBridge {
 
   async getFullSnapshot(): Promise<FullSnapshot> {
     return this.buildFullSnapshotSync();
+  }
+
+  async inspectTile(index: number): Promise<TileInspection> {
+    assertTileIndex(index);
+    if (this.inspection?.index === index) return structuredClone(validateTileInspection(this.inspection));
+    return { city_epoch: this.cityEpoch, state_seq: this.stateSeq, index, power: null };
+  }
+
+  async getOverlay(layer: OverlayLayer): Promise<PowerOverlay> {
+    assertOverlayLayer(layer);
+    if (this.overlay) return { ...this.overlay, cells: this.overlay.cells.slice() };
+    return { city_epoch: this.cityEpoch, state_seq: this.stateSeq, cells: new Uint8Array(TILE_COUNT) };
   }
 
   async setSpeed(speed: SimSpeed): Promise<StateFrame> {

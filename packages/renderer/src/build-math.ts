@@ -128,6 +128,9 @@ export interface RoadCostPreview {
 export interface BulldozeConfirmOptions {
   /** 单格道路实付造价（分，默认 10_000） */
   unitRoadCostCents?: number;
+  /** 高压线每格和整座电站的配置造价（分），旧调用未传的项目不计返款。 */
+  unitLineCostCents?: number;
+  plantCostCents?: number;
   /** 触发轻确认的可拆格数阈值（默认 5） */
   threshold?: number;
   /** 地图宽度（默认 64） */
@@ -155,13 +158,13 @@ export interface SpaceToggleSpeedResult {
 export interface BulldozeConfirmResult {
   /** 是否需要弹出轻确认框 */
   needsConfirm: boolean;
-  /** 框内可拆除格数（空地不计） */
+  /** 可拆除格数（含命中电站的框外格，空地不计） */
   removableCount: number;
   /** 框内是否包含 2×2 核心设施 */
   hasCore2x2: boolean;
   /** 预计拆除返还金额（分，向下取整） */
   refundCents: number;
-  /** 框内所有可拆除地块的坐标 */
+  /** 所有可拆除地块的坐标 */
   removableTiles: TileCoord[];
 }
 
@@ -204,27 +207,21 @@ function createTileResolver(
   tiles: TileSnapshotLookup,
   mapWidth: number = MAP_WIDTH,
 ): (coord: TileCoord) => TileSnapshot | undefined {
-  if (tiles instanceof Map) {
+  if ("get" in tiles) {
     return (coord) => tiles.get(coordToTileIndex(coord, mapWidth));
   }
-  const arr = tiles as ReadonlyArray<TileSnapshot>;
-  // 检查是否已按 index 稠密排列，避免每次构造 O(N) Map
-  const isDense =
-    arr.length > 0 &&
-    arr[0]?.index === 0 &&
-    arr[arr.length - 1]?.index === arr.length - 1;
-  if (isDense) {
-    return (coord) => {
-      const idx = coordToTileIndex(coord, mapWidth);
-      const tile = arr[idx];
-      return tile && tile.index === idx ? tile : undefined;
-    };
-  }
-  const indexMap = new Map<number, TileSnapshot>();
-  for (const tile of arr) {
-    indexMap.set(tile.index, tile);
-  }
-  return (coord) => indexMap.get(coordToTileIndex(coord, mapWidth));
+  // 稠密快照按下标直取。首次遇到空槽或乱序时再索引，避免只凭首尾误判。
+  let indexMap: Map<number, TileSnapshot> | undefined;
+  return (coord) => {
+    const idx = coordToTileIndex(coord, mapWidth);
+    if (indexMap) return indexMap.get(idx);
+    if (tiles[idx]?.index === idx) return tiles[idx];
+    indexMap = new Map();
+    for (const tile of tiles) {
+      if (tile) indexMap.set(tile.index, tile);
+    }
+    return indexMap.get(idx);
+  };
 }
 
 /**
@@ -456,7 +453,8 @@ export function needsBulldozeConfirm(
 
   const resolveTile = createTileResolver(tiles, mapWidth);
   const rectCoords = expandRectTiles(start, end);
-  const roadRefundPerTile = Math.floor((unitRoadCostCents * ROAD_REFUND_RATE_PERCENT) / 100);
+  const refund = (cost = 0) => Math.floor((cost * ROAD_REFUND_RATE_PERCENT) / 100);
+  const plantIds = new Set<number>();
 
   const removableTiles: TileCoord[] = [];
   let hasCore2x2 = false;
@@ -473,8 +471,23 @@ export function needsBulldozeConfirm(
 
     if (tile.occupancy !== "empty" || tile.zone !== null) {
       removableTiles.push(coord);
-      if (tile.occupancy === "road") {
-        refundCents += roadRefundPerTile;
+      if (tile.occupancy === "road") refundCents += refund(unitRoadCostCents);
+      if (tile.occupancy === "power_line") refundCents += refund(options.unitLineCostCents);
+      if (tile.def_id === "power_coal_s" && tile.building_id !== null) {
+        plantIds.add(tile.building_id);
+      }
+    }
+  }
+
+  // 内核命中任一格时拆整座。按建筑 ID 补齐框外格，返款只计一次。
+  if (plantIds.size > 0) {
+    refundCents += plantIds.size * refund(options.plantCostCents);
+    const selected = new Set(removableTiles.map((coord) => coordToTileIndex(coord, mapWidth)));
+    for (const tile of tiles.values()) {
+      if (!tile || tile.def_id !== "power_coal_s" || tile.building_id === null) continue;
+      if (plantIds.has(tile.building_id) && !selected.has(tile.index)) {
+        selected.add(tile.index);
+        removableTiles.push({ x: tile.index % mapWidth, y: Math.floor(tile.index / mapWidth) });
       }
     }
   }

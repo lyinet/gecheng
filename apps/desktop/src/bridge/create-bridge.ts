@@ -1,5 +1,7 @@
 import {
   MockSimBridge,
+  assertOverlayLayer,
+  assertTileIndex,
   type IpcStats,
   type MockSimBridgeController,
   type MockSimBridgeOptions,
@@ -87,6 +89,16 @@ export function createSimBridge(): BridgeBundle {
       stats.lastCityEpoch = snapshot.city_epoch;
       stats.lastStateSeq = snapshot.state_seq;
       return snapshot;
+    },
+    async inspectTile(index) {
+      assertTileIndex(index);
+      stats.invokeCount += 1;
+      return mock.inspectTile(index);
+    },
+    async getOverlay(layer) {
+      assertOverlayLayer(layer);
+      stats.invokeCount += 1;
+      return mock.getOverlay(layer);
     },
     async dispatch(command) {
       stats.invokeCount += 1;

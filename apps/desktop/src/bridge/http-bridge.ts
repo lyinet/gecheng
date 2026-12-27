@@ -2,6 +2,13 @@ import {
   type CommandResult,
   type FullSnapshot,
   type IpcStats,
+  type OverlayLayer,
+  type PowerOverlay,
+  type TileInspection,
+  assertOverlayLayer,
+  assertTileIndex,
+  parsePowerOverlay,
+  validateTileInspection,
   type SimBridge,
   type SimCommand,
   type SimSpeed,
@@ -11,6 +18,7 @@ import {
   validateFullSnapshotSafeIntegers,
   validateStateFrameSafeIntegers,
 } from "@gecheng/shared-protocol";
+import { queryError } from "./query-error";
 
 /** 帧轮询间隔（毫秒）：桌面端走 Tauri Channel 直推，浏览器模式靠轮询补齐，100 ms 足够验收手感 */
 const FRAME_POLL_INTERVAL_MS = 100;
@@ -59,6 +67,20 @@ export class HttpSimBridge implements SimBridge {
     this.stats.lastCityEpoch = snapshot.city_epoch;
     this.stats.lastStateSeq = snapshot.state_seq;
     return snapshot;
+  }
+
+  public async inspectTile(index: number): Promise<TileInspection> {
+    assertTileIndex(index);
+    this.stats.invokeCount += 1;
+    const response = await this.query("/api/sim_inspect_tile", { index }, "application/json");
+    return validateTileInspection(await response.json());
+  }
+
+  public async getOverlay(layer: OverlayLayer): Promise<PowerOverlay> {
+    assertOverlayLayer(layer);
+    this.stats.invokeCount += 1;
+    const response = await this.query("/api/sim_get_overlay", { layer }, "application/octet-stream");
+    return parsePowerOverlay(await response.arrayBuffer());
   }
 
   public async dispatch(command: SimCommand): Promise<CommandResult> {
@@ -122,27 +144,35 @@ export class HttpSimBridge implements SimBridge {
   }
 
   private async get<T>(path: string): Promise<T> {
-    let response: Response;
-    try {
-      response = await fetch(path, { headers: { Accept: "application/json" } });
-    } catch {
-      throw new Error("连不上真内核服务（sim_http）：请确认已用 pnpm dev:browser 启动浏览器模式");
-    }
+    const response = await this.request(path, { headers: { Accept: "application/json" } });
     return this.readJson<T>(response);
   }
 
   private async post<T>(path: string, body: unknown): Promise<T> {
-    let response: Response;
+    const response = await this.postResponse(path, body, "application/json");
+    return this.readJson<T>(response);
+  }
+
+  private async query(path: string, body: unknown, accept: string): Promise<Response> {
+    const response = await this.postResponse(path, body, accept);
+    if (!response.ok) throw queryError(await response.json());
+    return response;
+  }
+
+  private postResponse(path: string, body: unknown, accept: string): Promise<Response> {
+    return this.request(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: accept },
+      body: JSON.stringify(body),
+    });
+  }
+
+  private async request(path: string, init: RequestInit): Promise<Response> {
     try {
-      response = await fetch(path, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify(body),
-      });
+      return await fetch(path, init);
     } catch {
       throw new Error("连不上真内核服务（sim_http）：请确认已用 pnpm dev:browser 启动浏览器模式");
     }
-    return this.readJson<T>(response);
   }
 
   private async readJson<T>(response: Response): Promise<T> {

@@ -21,7 +21,7 @@ use std::time::Duration;
 use gecheng_desktop_lib::service::{SimService, DEFAULT_CITY_SEED};
 use gecheng_desktop_lib::DISPLAY_VERSION;
 use serde_json::{json, Map, Value};
-use sim_protocol::types::{SimCommand, SimSpeed};
+use sim_protocol::types::{IpcErrorCode, OverlayLayer, SimCommand, SimSpeed};
 
 /// 帧环形缓冲上限（每帧只有脏地块与 HUD，2048 帧足够覆盖轮询间隙；溢出时前端跳号自愈）
 const MAX_BUFFERED_FRAMES: usize = 2048;
@@ -118,8 +118,40 @@ fn handle_connection(mut stream: TcpStream, state: Arc<ServerState>) {
         respond(&mut stream, 204, Value::Null);
         return;
     }
-    let (status, payload) = route(&state, &method, &path, &body);
-    respond(&mut stream, status, payload);
+    respond_to_request(&mut stream, &state, &method, &path, &body);
+}
+
+#[derive(serde::Deserialize)]
+struct OverlayRequest {
+    layer: OverlayLayer,
+}
+
+#[derive(serde::Deserialize)]
+struct InspectRequest {
+    index: i32,
+}
+
+fn respond_to_request(
+    stream: &mut impl Write,
+    state: &ServerState,
+    method: &str,
+    path: &str,
+    body: &[u8],
+) {
+    // 仅图层成功响应走原始字节，所有失败仍沿用 JSON 错误体。
+    let (status, payload) =
+        if method == "POST" && path.split('?').next() == Some("/api/sim_get_overlay") {
+            let result = serde_json::from_slice::<OverlayRequest>(body)
+                .map_err(|e| bad_request(&format!("layer 字段不合法: {e}")))
+                .and_then(|req| with_service(state, |service| service.get_overlay(req.layer)));
+            match result {
+                Ok(bytes) => return respond_bytes(stream, 200, "application/octet-stream", &bytes),
+                Err(error) => error,
+            }
+        } else {
+            route(state, method, path, body)
+        };
+    respond(stream, status, payload);
 }
 
 fn route(state: &ServerState, method: &str, raw_path: &str, body: &[u8]) -> (u16, Value) {
@@ -150,6 +182,20 @@ fn route(state: &ServerState, method: &str, raw_path: &str, body: &[u8]) -> (u16
             Ok(v) => (200, v),
             Err(e) => e,
         },
+        ("POST", "/api/sim_inspect_tile") => {
+            let req = match serde_json::from_slice::<InspectRequest>(body) {
+                Ok(req) => req,
+                Err(e) => return bad_request(&format!("index 字段不合法: {e}")),
+            };
+            let Ok(service) = state.service.lock() else {
+                return lock_error();
+            };
+            match service.inspect_tile(req.index) {
+                Ok(inspection) => (200, json!(inspection)),
+                Err(e) if matches!(e.code, IpcErrorCode::InvalidArgument) => (400, json!(e)),
+                Err(e) => service_error(e),
+            }
+        }
         ("POST", "/api/sim_dispatch") => {
             let value = match json_body(true) {
                 Ok(v) => v,
@@ -420,12 +466,16 @@ fn read_request(stream: &mut TcpStream) -> Result<(String, String, Vec<u8>), Str
     Ok((method, path, body))
 }
 
-fn respond(stream: &mut TcpStream, status: u16, payload: Value) {
+fn respond(stream: &mut impl Write, status: u16, payload: Value) {
     let body = if status == 204 {
         Vec::new()
     } else {
         serde_json::to_vec(&payload).unwrap_or_default()
     };
+    respond_bytes(stream, status, "application/json", &body);
+}
+
+fn respond_bytes(stream: &mut impl Write, status: u16, content_type: &str, body: &[u8]) {
     let reason = match status {
         200 => "OK",
         204 => "No Content",
@@ -435,11 +485,11 @@ fn respond(stream: &mut TcpStream, status: u16, payload: Value) {
         _ => "Error",
     };
     let headers = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\nConnection: close\r\n\r\n",
         body.len()
     );
     let _ = stream.write_all(headers.as_bytes());
-    let _ = stream.write_all(&body);
+    let _ = stream.write_all(body);
     let _ = stream.flush();
 }
 
@@ -447,4 +497,84 @@ fn find_subsequence(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack
         .windows(needle.len())
         .position(|window| window == needle)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request(state: &ServerState, path: &str, json: &[u8]) -> (String, Vec<u8>) {
+        let mut response = Vec::new();
+        respond_to_request(&mut response, state, "POST", path, json);
+        let split = find_subsequence(&response, b"\r\n\r\n").unwrap();
+        let body = response.split_off(split + 4);
+        (String::from_utf8(response).unwrap(), body)
+    }
+
+    #[test]
+    fn existing_service_errors_keep_their_status() {
+        let (status, body) = service_error(sim_protocol::types::IpcError {
+            code: IpcErrorCode::InvalidArgument,
+            message: "bad input".into(),
+        });
+        assert_eq!(status, 500);
+        assert_eq!(body["code"], "invalid_argument");
+    }
+
+    #[test]
+    fn power_queries_preserve_json_and_binary_contracts() {
+        let state = ServerState {
+            service: Mutex::new(SimService::new(DEFAULT_CITY_SEED, "http-test").unwrap()),
+            frames: Mutex::new(VecDeque::new()),
+        };
+        let inspect = "/api/sim_inspect_tile";
+        let overlay = "/api/sim_get_overlay";
+        let (headers, body) = request(&state, inspect, br#"{"index":4095}"#);
+        assert!(headers.starts_with("HTTP/1.1 200"));
+        assert!(headers.contains("Content-Type: application/json"));
+        let tile: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(tile["index"], 4095);
+        assert_eq!(tile.get("power"), Some(&Value::Null));
+
+        let (headers, body) = request(&state, overlay, br#"{"layer":"power"}"#);
+        assert!(headers.starts_with("HTTP/1.1 200"));
+        assert!(headers.contains("Content-Type: application/octet-stream"));
+        assert!(headers.contains("Content-Length: 4108\r\n"));
+        assert!(headers.contains("Connection: close\r\n"));
+        assert_eq!(body.len(), 4108);
+        let with_query = request(
+            &state,
+            "/api/sim_get_overlay?rev=1",
+            br#"{"layer":"power"}"#,
+        );
+        assert_eq!(with_query.0, headers);
+        assert_eq!(with_query.1, body);
+        assert_eq!(
+            body,
+            state
+                .service
+                .lock()
+                .unwrap()
+                .get_overlay(OverlayLayer::Power)
+                .unwrap()
+        );
+
+        for (path, input, code) in [
+            (inspect, r#"{"index":4096}"#, "invalid_argument"),
+            (inspect, r#"{"index":0.5}"#, "BadRequest"),
+            (overlay, "", "BadRequest"),
+            (overlay, "{}", "BadRequest"),
+            (overlay, r#"{"layer":null}"#, "BadRequest"),
+            (overlay, r#"{"layer":"other"}"#, "BadRequest"),
+        ] {
+            let (headers, body) = request(&state, path, input.as_bytes());
+            assert!(headers.starts_with("HTTP/1.1 400"));
+            assert!(headers.contains("Content-Type: application/json"));
+            assert_eq!(
+                serde_json::from_slice::<Value>(&body).unwrap()["code"],
+                code
+            );
+        }
+        assert!(state.frames.lock().unwrap().is_empty());
+    }
 }

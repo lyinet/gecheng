@@ -3,6 +3,14 @@ import {
   type CommandResult,
   type FullSnapshot,
   type IpcStats,
+  type OverlayBytes,
+  type OverlayLayer,
+  type PowerOverlay,
+  type TileInspection,
+  assertOverlayLayer,
+  assertTileIndex,
+  parsePowerOverlay,
+  validateTileInspection,
   type SimBridge,
   type SimCommand,
   type SimSpeed,
@@ -12,6 +20,7 @@ import {
   validateFullSnapshotSafeIntegers,
   validateStateFrameSafeIntegers,
 } from "@gecheng/shared-protocol";
+import { queryError } from "./query-error";
 
 /**
  * Tauri 桌面端真实桥接（全前端唯一允许导入 @tauri-apps/api/core 的模块，D-T-01）
@@ -44,6 +53,26 @@ export class TauriSimBridge implements SimBridge {
     this.stats.lastCityEpoch = snapshot.city_epoch;
     this.stats.lastStateSeq = snapshot.state_seq;
     return snapshot;
+  }
+
+  public async inspectTile(index: number): Promise<TileInspection> {
+    assertTileIndex(index);
+    this.stats.invokeCount += 1;
+    try {
+      return validateTileInspection(await invoke<TileInspection>("sim_inspect_tile", { index }));
+    } catch (error) {
+      throw queryError(error);
+    }
+  }
+
+  public async getOverlay(layer: OverlayLayer): Promise<PowerOverlay> {
+    assertOverlayLayer(layer);
+    this.stats.invokeCount += 1;
+    try {
+      return parsePowerOverlay(await invoke<OverlayBytes>("sim_get_overlay", { layer }));
+    } catch (error) {
+      throw queryError(error);
+    }
   }
 
   public async dispatch(command: SimCommand): Promise<CommandResult> {

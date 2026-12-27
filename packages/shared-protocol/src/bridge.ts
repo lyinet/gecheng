@@ -1,11 +1,13 @@
 import type {
   CommandResult,
   FullSnapshot,
+  OverlayLayer,
+  TileInspection,
   SimCommand,
   SimSpeed,
   StateFrame,
 } from "./generated";
-import { MAX_SAFE_INT, MIN_SAFE_INT } from "./generated";
+import { MAX_SAFE_INT, MIN_SAFE_INT, OVERLAY_HEADER_BYTES, TILE_COUNT } from "./generated";
 
 /**
  * 状态帧取消订阅函数
@@ -18,6 +20,8 @@ export type Unsubscribe = () => void;
  */
 export interface SimBridge {
   getFullSnapshot(): Promise<FullSnapshot>;
+  inspectTile(index: number): Promise<TileInspection>;
+  getOverlay(layer: OverlayLayer): Promise<PowerOverlay>;
   dispatch(command: SimCommand): Promise<CommandResult>;
   setSpeed(speed: SimSpeed): Promise<StateFrame>;
   subscribeState(onFrame: (frame: StateFrame) => void): Promise<Unsubscribe>;
@@ -88,6 +92,9 @@ export interface MockSimBridgeController {
       | ((command: SimCommand, current: FullSnapshot) => CommandResult)
       | null,
   ): void;
+  /** 设置只读查询的预置结果，传 null 恢复空结果。 */
+  setTileInspection(value: TileInspection | null): void;
+  setPowerOverlay(value: PowerOverlay | null): void;
   /** 手动推送一帧状态（用于验证 state_seq 跳号全量兜底或断流恢复） */
   emitStateFrame(frame: StateFrame): void;
   /** 重置 Mock 城市状态并可选指定初始国库（单位：分） */
@@ -102,6 +109,59 @@ export function assertSafeInteger(value: number, fieldName: string): number {
     throw new RangeError(`字段 ${fieldName} 的值 ${String(value)} 超出安全整数范围`);
   }
   return value;
+}
+
+export interface PowerOverlay {
+  city_epoch: number;
+  state_seq: number;
+  cells: Uint8Array;
+}
+
+export function assertTileIndex(index: number): void {
+  if (!Number.isInteger(index) || index < 0 || index >= TILE_COUNT) {
+    throw new RangeError(`地块 index 必须是 0..${TILE_COUNT - 1} 的整数`);
+  }
+}
+
+export function assertOverlayLayer(layer: OverlayLayer): void {
+  if (layer !== "power") throw new RangeError('图层 layer 只支持 "power"');
+}
+
+export function validateTileInspection(value: TileInspection): TileInspection {
+  assertSafeInteger(value.state_seq, "TileInspection.state_seq");
+  if (value.power?.building) {
+    assertSafeInteger(value.power.building.building_id, "BuildingPowerInspection.building_id");
+  }
+  return value;
+}
+
+export type OverlayBytes = ArrayBuffer | Uint8Array | number[];
+
+/** 保留视图偏移，按小端读取头部。城市纪元由使用结果的调用方核对。 */
+export function parsePowerOverlay(raw: OverlayBytes): PowerOverlay {
+  if (!(raw instanceof ArrayBuffer) && !(raw instanceof Uint8Array) && !Array.isArray(raw)) {
+    throw new TypeError("电力图层必须是 ArrayBuffer、Uint8Array 或字节数组");
+  }
+  const expected = OVERLAY_HEADER_BYTES + TILE_COUNT;
+  const length = Array.isArray(raw) ? raw.length : raw.byteLength;
+  if (length !== expected) {
+    throw new RangeError(`电力图层长度应为 ${expected} 字节，收到 ${length} 字节`);
+  }
+  // Uint8Array 构造器会静默截断小数、回绕越界值并把空槽填零。
+  if (Array.isArray(raw)) {
+    for (const byte of raw) {
+      if (!Number.isInteger(byte) || byte < 0 || byte > 255) {
+        throw new TypeError("电力图层数组包含无效字节");
+      }
+    }
+  }
+  const bytes = raw instanceof Uint8Array ? raw : new Uint8Array(raw);
+  const header = new DataView(bytes.buffer, bytes.byteOffset, OVERLAY_HEADER_BYTES);
+  return {
+    city_epoch: header.getUint32(0, true),
+    state_seq: assertSafeInteger(Number(header.getBigUint64(4, true)), "PowerOverlay.state_seq"),
+    cells: bytes.subarray(OVERLAY_HEADER_BYTES),
+  };
 }
 
 /**
