@@ -62,6 +62,8 @@ pub fn compute_state_hash(state: &SimState, game_data_hash: &str) -> String {
         state.budget_power,
         state.budget_water,
     ]);
+    // E2 开启时 building_order 仅供电网查询。切片 3 关闭 E2 并升级规则版本时，
+    // 将 last_seq 和按 building_id 升序的逐栋序号一并纳入哈希。
     hasher.update(state.built_seq.to_le_bytes());
     hasher.update(state.next_entity_id.to_le_bytes());
     hasher.update(state.proposal_seq.to_le_bytes());

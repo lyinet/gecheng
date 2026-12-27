@@ -53,6 +53,8 @@ pub struct ZoneTimer {
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct GrowthOutcome {
     pub dirty_tiles: Vec<TileSnapshot>,
+    /// 当日新落成的建筑，按施工格行主序提交，与候选开工的随机排序无关。
+    pub completed_building_ids: Vec<u64>,
     pub population_delta: i64,
 }
 
@@ -129,7 +131,8 @@ pub fn zone_day_step(
         timer.zone = zone;
         timer.construct_days = timer.construct_days.saturating_add(1);
         if timer.construct_days >= CONSTRUCT_DAYS {
-            provide_lv1(&mut tiles[position], idx, zone);
+            let id = provide_lv1(&mut tiles[position], idx, zone);
+            outcome.completed_building_ids.push(id);
             if zone == ZoneKind::Residential {
                 outcome.population_delta += residents_lv1;
             }
@@ -201,13 +204,15 @@ pub fn zone_day_step(
 }
 
 /// 把某格变成落成的 Lv1 建筑（按区划类别取 `def_id`）。
-fn provide_lv1(tile: &mut TileSnapshot, idx: u16, zone: ZoneKind) {
+fn provide_lv1(tile: &mut TileSnapshot, idx: u16, zone: ZoneKind) -> u64 {
+    let id = u64::from(idx) + 1;
     tile.flags &= !TILE_FLAG_CONSTRUCTING;
     tile.occupancy = TileOccupancy::Building;
     tile.def_id = Some(lv1_def_id(zone).to_string());
     tile.level = 1;
-    tile.building_id = Some(u64::from(idx) + 1);
+    tile.building_id = Some(id);
     tile.is_anchor = true;
+    id
 }
 
 /// 拆除一格区划（含已落成建筑 / 施工中 / 空区划）后的地块复位。

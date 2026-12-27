@@ -4,6 +4,8 @@
 //! `city_epoch`/`state_seq`/`overlay_rev` 是前端渲染序号，不进状态哈希（§6.3），
 //! 因此放在 `SimEngine` 的独立字段上，不做进 `SimState`。
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::clock;
@@ -24,6 +26,20 @@ pub const INITIAL_TREASURY_CENTS: i64 = 5_000_000;
 pub const DEFAULT_TAX_RATE: u8 = 9;
 /// 默认水电拨款 100%（P0 只有电力、供水两项，D-G-07）
 pub const DEFAULT_BUDGET_PERCENT: u8 = 100;
+
+/// 实体建筑的落成顺序（sim-rules §1.3）。拆除只清理实体记录，序号不回收。
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BuildingOrder {
+    pub last_seq: u64,
+    pub by_id: BTreeMap<u64, u64>,
+}
+
+impl BuildingOrder {
+    pub(crate) fn record(&mut self, building_id: u64) {
+        self.last_seq = self.last_seq.saturating_add(1);
+        self.by_id.insert(building_id, self.last_seq);
+    }
+}
 
 /// 可完整序列化的城市模拟核心状态。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,8 +70,11 @@ pub struct SimState {
     pub budget_water: u8,
     /// 已分配的最大 `command_seq`（指令流水镜像，供哈希与回放校验）
     pub command_seq: u64,
-    /// 落成建筑时分配的单调序号（sim-rules §1.3 排序键）
+    /// 旧规则的建造计数（道路、高压线按格，单体建筑按座），保持原哈希口径。
     pub built_seq: u64,
+    /// 区划建筑与单体建筑共用的落成序号。切片 2 之前的载荷没有此字段。
+    #[serde(default)]
+    pub building_order: BuildingOrder,
     /// 下一个实体 ID
     pub next_entity_id: u64,
     pub proposal_seq: u64,
@@ -65,7 +84,7 @@ pub struct SimState {
     pub ai_mode: AiMode,
     pub tiles: Vec<TileSnapshot>,
     /// 三类区划成长计时器（按地块下标，全部入档并纳入状态哈希，sim-rules §5.2）
-    pub zone_timers: std::collections::BTreeMap<u16, crate::growth::ZoneTimer>,
+    pub zone_timers: BTreeMap<u16, crate::growth::ZoneTimer>,
     /// 当前人口（住宅入住合计，顶栏 `HudSnapshot.population`）
     pub population: i32,
     /// 回放流：按 `command_seq` 顺序记录指令所在 Tick 与全文（§5.3）
@@ -129,6 +148,7 @@ impl SimEngine {
             budget_water: DEFAULT_BUDGET_PERCENT,
             command_seq: 0,
             built_seq: 0,
+            building_order: BuildingOrder::default(),
             next_entity_id: 1,
             proposal_seq: 0,
             last_proposal_tick: 0,
@@ -136,7 +156,7 @@ impl SimEngine {
             pending_proposals: 0,
             ai_mode: AiMode::LocalRule,
             tiles: map::empty_map(),
-            zone_timers: std::collections::BTreeMap::new(),
+            zone_timers: BTreeMap::new(),
             population: 0,
             replay_log: Vec::new(),
         };
@@ -415,6 +435,9 @@ impl SimEngine {
             demands.as_array(),
             residents_lv1,
         );
+        for id in outcome.completed_building_ids {
+            self.state.building_order.record(id);
+        }
         self.state.population = self
             .state
             .population

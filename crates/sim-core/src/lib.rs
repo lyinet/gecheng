@@ -15,6 +15,7 @@ pub mod game_data;
 pub mod growth;
 pub mod hash;
 pub mod map;
+pub mod power;
 pub mod rng;
 pub mod save;
 pub mod state;

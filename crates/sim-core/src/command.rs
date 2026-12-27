@@ -230,6 +230,7 @@ impl SimEngine {
         state.treasury_cents = next_treasury;
         state.next_entity_id = id + 1;
         state.built_seq = state.built_seq.saturating_add(1);
+        state.building_order.record(id);
         for &idx in &accepted {
             let target = &mut state.tiles[idx as usize];
             target.occupancy = TileOccupancy::Building;
@@ -367,6 +368,9 @@ impl SimEngine {
             Err(err) => return (error_result(command_id, epoch, seq, err), Vec::new()),
         };
 
+        for id in plant_ids {
+            state.building_order.by_id.remove(&id);
+        }
         for &idx in &facilities {
             let target = &mut state.tiles[idx as usize];
             *target = TileSnapshot {
@@ -376,7 +380,11 @@ impl SimEngine {
         }
         let mut changed = facilities;
         for (idx, residents) in zones {
-            let result = growth::clear_zone_tile(&mut state.tiles[idx as usize], residents);
+            let tile = &mut state.tiles[idx as usize];
+            if let Some(id) = tile.building_id {
+                state.building_order.by_id.remove(&id);
+            }
+            let result = growth::clear_zone_tile(tile, residents);
             state.zone_timers.remove(&idx);
             let delta = i32::try_from(result.population_delta).unwrap_or(0);
             state.population = state.population.saturating_add(delta);
