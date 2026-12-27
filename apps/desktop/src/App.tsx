@@ -26,6 +26,7 @@ import {
   type FpsStats,
   type FullSnapshot,
   type HudSnapshot,
+  type OverlayLayer,
   type SimCommand,
   type SimSpeed,
   type SimcityDebugApi,
@@ -59,7 +60,7 @@ import {
   type ToastMessage,
   type ZoneTool,
 } from "./build-tools";
-import { createPowerOverlayController, createTileInspector, type InspectionView } from "./power-ui";
+import { createUtilityOverlayController, createTileInspector, type InspectionView } from "./power-ui";
 import { TileInspectorPanel, UtilityHud } from "./utility-panels";
 
 declare global {
@@ -355,8 +356,8 @@ export function App() {
   const activeToolRef = useRef<ActiveTool>("road");
   const inspectorRef = useRef<ReturnType<typeof createTileInspector> | null>(null);
   const [inspection, setInspection] = useState<InspectionView | null>(null);
-  const powerOverlayRef = useRef<ReturnType<typeof createPowerOverlayController> | null>(null);
-  const [powerOverlayEnabled, setPowerOverlayEnabled] = useState(false);
+  const overlayRef = useRef<ReturnType<typeof createUtilityOverlayController> | null>(null);
+  const [activeOverlay, setActiveOverlay] = useState<OverlayLayer | null>(null);
   const [buildInput] = useState(createBuildInput);
   const hudRef = useRef<HudSnapshot | null>(null);
   const tileCacheRef = useRef<Map<number, TileSnapshot>>(new Map());
@@ -649,10 +650,11 @@ export function App() {
     bridgeBundleRef.current = bundle;
     const inspector = createTileInspector(bundle.bridge, () => syncStateRef.current.cityEpoch, setInspection);
     inspectorRef.current = inspector;
-    const powerOverlay = createPowerOverlayController(bundle.bridge, (cells) => {
-      viewportRef.current?.setPowerOverlay(cells);
+    const overlay = createUtilityOverlayController(bundle.bridge, (layer, cells) => {
+      if (layer === "water") viewportRef.current?.setWaterOverlay(cells);
+      else viewportRef.current?.setPowerOverlay(cells);
     });
-    powerOverlayRef.current = powerOverlay;
+    overlayRef.current = overlay;
 
     window.__SIMCITY_DEBUG__ = {
       getFpsStats: (options?: { windowSec?: number }) =>
@@ -684,8 +686,8 @@ export function App() {
     };
 
     const applyFullSnapshot = (snapshot: FullSnapshot) => {
-      if (disposed) return;
       const sync = syncStateRef.current;
+      if (disposed || sync.resyncing) return;
       if (sync.cityEpoch !== snapshot.city_epoch) {
         inspector.clear();
         resetBuildInput();
@@ -695,19 +697,21 @@ export function App() {
       setDisplayVersion(snapshot.display_version);
       updateHudFromKernel(snapshot.hud);
       applySnapshotTiles(snapshot.tiles, true);
-      void powerOverlay.sync(snapshot);
+      void overlay.sync(snapshot);
       void inspector.refresh(snapshot.tiles);
     };
 
     const requestFullResync = async () => {
       if (syncStateRef.current.resyncing || disposed) return;
       syncStateRef.current.resyncing = true;
+      let snapshot: FullSnapshot;
       try {
         bundle.recordResync();
-        applyFullSnapshot(await bundle.bridge.getFullSnapshot());
+        snapshot = await bundle.bridge.getFullSnapshot();
       } finally {
         syncStateRef.current.resyncing = false;
       }
+      applyFullSnapshot(snapshot);
     };
 
     const handleStateFrame = (frame: StateFrame) => {
@@ -715,8 +719,8 @@ export function App() {
       const sync = syncStateRef.current;
       // 城市纪元切换或状态帧跳号时触发全量快照兜底（tech-architecture §5.2）
       if (frame.city_epoch !== sync.cityEpoch) {
-        powerOverlay.reset();
-        // 旧城断电图标独立于图层开关，在等待新快照时一并清空。
+        overlay.reset();
+        // 旧城缺电、缺水图标独立于图层开关，在等待新快照时一并清空。
         viewportRef.current?.applyTiles([], true);
         inspector.clear();
         resetBuildInput();
@@ -736,9 +740,9 @@ export function App() {
         applySnapshotTiles(frame.dirty_tiles, false);
       }
       // 纯时间帧不重查。电网或供水网可能在下一 Tick 才发布，且没有可见地块变化。
-      const revisionChanged = frame.overlay_rev !== powerOverlay.revision;
+      const revisionChanged = frame.overlay_rev !== overlay.revision;
       // 跨城重同步期间可能还有旧城市的帧，图层等全量快照确认城市与版本。
-      if (revisionChanged && !sync.resyncing) void powerOverlay.sync(frame);
+      if (revisionChanged && !sync.resyncing) void overlay.sync(frame);
       if (frame.dirty_tiles.length > 0 || revisionChanged) {
         void inspector.refresh(frame.dirty_tiles);
       }
@@ -940,8 +944,8 @@ export function App() {
 
     return () => {
       disposed = true;
-      powerOverlay.reset();
-      powerOverlayRef.current = null;
+      overlay.reset();
+      overlayRef.current = null;
       inspector.clear();
       inspectorRef.current = null;
       handleStateFrameRef.current = null;
@@ -1239,23 +1243,30 @@ export function App() {
               {meta.label}
             </button>
           ))}
-          <button
-            type="button"
-            className="tool-button tool-button-power"
-            data-testid="toggle-power-overlay"
-            data-active={powerOverlayEnabled}
-            aria-pressed={powerOverlayEnabled}
-            title="缺电为橙红，已供电为青绿，电源为金黄"
-            onClick={(event) => {
-              event.currentTarget.blur();
-              const controller = powerOverlayRef.current;
-              if (!controller) return;
-              void controller.setEnabled(!controller.enabled);
-              setPowerOverlayEnabled(controller.enabled);
-            }}
-          >
-            电力图层
-          </button>
+          {(["power", "water"] as const).map((layer) => (
+            <button
+              key={layer}
+              type="button"
+              className={`tool-button tool-button-${layer}`}
+              data-testid={`toggle-${layer}-overlay`}
+              data-active={activeOverlay === layer}
+              aria-pressed={activeOverlay === layer}
+              title={layer === "power"
+                ? "缺电为橙红，已供电为青绿，电源为金黄"
+                : "容量不足为橙红，已供水为蓝色，源设施水塔为深蓝"}
+              onClick={(event) => {
+                event.currentTarget.blur();
+                const controller = overlayRef.current;
+                if (!controller) return;
+                void controller.select(controller.activeLayer === layer ? null : layer, {
+                  deferUntilSnapshot: syncStateRef.current.resyncing,
+                });
+                setActiveOverlay(controller.activeLayer);
+              }}
+            >
+              {layer === "power" ? "电力图层" : "供水图层"}
+            </button>
+          ))}
           <span className="island-hint">
             {isFacilityTool(activeTool) ? "单击放置 · R 旋转 · Esc 取消"
               : activeTool === "none" ? "单击地块查看供电与供水 · H 回正"

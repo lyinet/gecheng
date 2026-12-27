@@ -1,7 +1,8 @@
 import type {
   HudSnapshot,
+  OverlayLayer,
+  OverlaySnapshot,
   PowerInspection,
-  PowerOverlay,
   SimBridge,
   StateFrame,
   TileInspection,
@@ -10,62 +11,89 @@ import type {
 } from "@gecheng/shared-protocol";
 
 /** 快照和帧共用同一版本记录。重置保留开关偏好，等新城市的快照到达再取图。 */
-export function createPowerOverlayController(
+export function createUtilityOverlayController(
   bridge: Pick<SimBridge, "getOverlay">,
-  publish: (cells: Uint8Array | null) => void,
+  publish: (layer: OverlayLayer, cells: Uint8Array | null) => void,
+  clearLayer: (layer: OverlayLayer | null) => void = (layer) => {
+    if (layer) publish(layer, null);
+  },
 ) {
-  let enabled = false;
+  let activeLayer: OverlayLayer | null = null;
   let epoch: number | null = null;
   let revision: number | null = null;
   let request = 0;
 
-  function clear() {
+  function clear(layer = activeLayer) {
     request += 1;
-    publish(null);
+    clearLayer(layer);
   }
 
   async function pull() {
-    if (!enabled || epoch === null) return;
+    const layer = activeLayer;
+    if (!layer || epoch === null) return;
     const id = ++request;
     const city = epoch;
-    let overlay: PowerOverlay;
+    let overlay: OverlaySnapshot;
     try {
-      overlay = await bridge.getOverlay("power");
+      overlay = await bridge.getOverlay(layer);
     } catch {
       // 查询失败时移除旧着色，等版本变化或重新开启再试。
-      if (id === request) publish(null);
+      if (id === request) clearLayer(layer);
       return;
     }
     if (id === request && city === epoch && overlay.city_epoch === city) {
-      publish(overlay.cells);
+      publish(layer, overlay.cells);
     }
   }
 
   return {
-    get enabled() {
-      return enabled;
+    get activeLayer() {
+      return activeLayer;
     },
     get revision() {
       return revision;
     },
-    setEnabled(next: boolean) {
-      if (next === enabled) return;
-      enabled = next;
-      if (enabled) return pull();
-      clear();
+    select(next: OverlayLayer | null, { deferUntilSnapshot = false } = {}) {
+      const previous = activeLayer;
+      if (next === previous) return;
+      activeLayer = next;
+      if (previous) clear(previous);
+      if (!next) return;
+      if (deferUntilSnapshot) {
+        // 跳帧重同步时只记选择。即使快照版本不变，新选择也需要首次拉取。
+        revision = null;
+        return;
+      }
+      return pull();
     },
     sync({ city_epoch, overlay_rev }: Pick<StateFrame, "city_epoch" | "overlay_rev">) {
       if (epoch === city_epoch && revision === overlay_rev) return;
       if (epoch !== null && epoch !== city_epoch) clear();
       epoch = city_epoch;
       revision = overlay_rev;
-      if (enabled) return pull();
+      if (activeLayer) return pull();
     },
     reset() {
       epoch = null;
       revision = null;
       clear();
     },
+  };
+}
+
+/** 保留原电力开关接口，沿用同一套请求与纪元校验。 */
+export function createPowerOverlayController(
+  bridge: Pick<SimBridge, "getOverlay">,
+  publish: (cells: Uint8Array | null) => void,
+) {
+  // 旧接口在关闭状态下重置或换城也会通知清空。
+  const controller = createUtilityOverlayController(bridge, (_, cells) => publish(cells), () => publish(null));
+  return {
+    get enabled() { return controller.activeLayer === "power"; },
+    get revision() { return controller.revision; },
+    setEnabled: (enabled: boolean) => controller.select(enabled ? "power" : null),
+    sync: controller.sync,
+    reset: controller.reset,
   };
 }
 

@@ -1,5 +1,5 @@
 import { expect, type Page } from "@playwright/test";
-import type { PowerInspection } from "../../packages/shared-protocol/src";
+import type { OverlayLayer, PowerInspection, WaterInspection } from "../../packages/shared-protocol/src";
 
 /**
  * v0.0.0.2 浏览器用例共用工具。
@@ -15,6 +15,7 @@ export interface CapturedCoord {
 export interface IpcStats {
   mode: string;
   powerOverlayCount: number;
+  waterOverlayCount: number;
   invokeCount: number;
   dispatchCount: number;
   fullSnapshotCount: number;
@@ -212,22 +213,34 @@ export async function dragAndCancel(
   await page.mouse.up();
 }
 
-export async function setPowerOverlay(page: Page, entries: [number, number][]): Promise<void> {
-  await page.evaluate((values) => {
+async function setOverlay(page: Page, layer: OverlayLayer, entries: [number, number][]): Promise<void> {
+  await page.evaluate(({ layer, entries }) => {
     const debug = (window as Record<string, any>).__SIMCITY_DEBUG__;
     const { lastCityEpoch, lastStateSeq } = debug.getIpcStats();
     const cells = new Uint8Array(64 * 64);
-    for (const [index, value] of values) cells[index] = value;
-    debug.mock.setPowerOverlay({ city_epoch: lastCityEpoch, state_seq: lastStateSeq, cells });
-  }, entries);
+    for (const [index, value] of entries) cells[index] = value;
+    const snapshot = { city_epoch: lastCityEpoch, state_seq: lastStateSeq, cells };
+    if (layer === "water") debug.mock.setWaterOverlay(snapshot);
+    else debug.mock.setPowerOverlay(snapshot);
+  }, { layer, entries });
 }
 
-export async function setTileInspection(page: Page, index: number, power: PowerInspection | null): Promise<void> {
-  await page.evaluate(({ index, power }) => {
+export function setPowerOverlay(page: Page, entries: [number, number][]): Promise<void> {
+  return setOverlay(page, "power", entries);
+}
+
+export function setWaterOverlay(page: Page, entries: [number, number][]): Promise<void> {
+  return setOverlay(page, "water", entries);
+}
+
+export async function setTileInspection(
+  page: Page, index: number, power: PowerInspection | null, water: WaterInspection | null = null,
+): Promise<void> {
+  await page.evaluate(({ index, power, water }) => {
     const debug = (window as Record<string, any>).__SIMCITY_DEBUG__;
     const { lastCityEpoch, lastStateSeq } = debug.getIpcStats();
-    debug.mock.setTileInspection({ city_epoch: lastCityEpoch, state_seq: lastStateSeq, index, power });
-  }, { index, power });
+    debug.mock.setTileInspection({ city_epoch: lastCityEpoch, state_seq: lastStateSeq, index, power, water });
+  }, { index, power, water });
 }
 
 /** 注入一帧：国库、地块、人口、日期与倍速都可按需指定（v0.0.0.3 起）。 */
@@ -255,6 +268,9 @@ export async function emitFrame(
     powerSupply?: number;
     powerDemand?: number;
     powerOutage?: boolean;
+    waterSupply?: number;
+    waterDemand?: number;
+    waterOutage?: boolean;
     overlayRev?: number;
   } = {},
 ): Promise<void> {
@@ -283,8 +299,9 @@ export async function emitFrame(
         power_supply: opts.powerSupply ?? 0,
         power_demand: opts.powerDemand ?? 0,
         power_outage: opts.powerOutage ?? false,
-        water_supply: 0,
-        water_demand: 0,
+        water_supply: opts.waterSupply ?? 0,
+        water_demand: opts.waterDemand ?? 0,
+        water_outage: opts.waterOutage ?? false,
         alerts_count: 0,
         milestone_mask: 0,
         pending_proposals: 0,

@@ -3,6 +3,10 @@ import {
   POWER_OVERLAY_POWERED,
   POWER_OVERLAY_SOURCE,
   POWER_OVERLAY_UNPOWERED,
+  WATER_OVERLAY_NONE,
+  WATER_OVERLAY_SOURCE,
+  WATER_OVERLAY_UNWATERED,
+  WATER_OVERLAY_WATERED,
 } from "@gecheng/shared-protocol";
 
 /**
@@ -54,6 +58,7 @@ export const SCENE_COLORS = {
   scaffoldBeam: 0xd97706,
   scaffoldPost: 0x92400e,
   outageBadge: "#c62419",
+  waterOutageBadge: "#0369a1",
 } as const;
 
 const POWER_STYLES: Readonly<Record<number, { color: number; opacity: number } | null>> = {
@@ -62,6 +67,17 @@ const POWER_STYLES: Readonly<Record<number, { color: number; opacity: number } |
   [POWER_OVERLAY_POWERED]: { color: 0x00dcc2, opacity: 0.56 },
   [POWER_OVERLAY_SOURCE]: { color: 0xffd21a, opacity: 0.86 },
 };
+
+const WATER_STYLES: typeof POWER_STYLES = {
+  [WATER_OVERLAY_NONE]: null,
+  [WATER_OVERLAY_UNWATERED]: { color: 0xff411c, opacity: 0.72 },
+  [WATER_OVERLAY_WATERED]: { color: 0x2196f3, opacity: 0.56 },
+  [WATER_OVERLAY_SOURCE]: { color: 0x0d47a1, opacity: 0.86 },
+};
+
+export function waterOverlayStyle(value: number) {
+  return WATER_STYLES[value] ?? null;
+}
 
 /** 编码是枚举，保留值和空格都不着色。 */
 export function powerOverlayStyle(value: number) {

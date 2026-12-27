@@ -59,10 +59,10 @@ import {
   createZoneTileGeometry,
 } from "./geometry-builder";
 import { SCENE_COLORS } from "./palette";
-import { PowerVisuals } from "./power-visuals";
+import { UtilityVisuals } from "./power-visuals";
 
 export type { ViewportInteractionMode } from "./camera-controller";
-export { VISUAL_COLOR_PALETTE, SCENE_COLORS, powerOverlayStyle, resolvePaletteColor } from "./palette";
+export { VISUAL_COLOR_PALETTE, SCENE_COLORS, powerOverlayStyle, waterOverlayStyle, resolvePaletteColor } from "./palette";
 export { collectOutageIcons } from "./power-visuals";
 export {
   FALLBACK_COM_LV1_VISUAL_SPEC,
@@ -204,7 +204,7 @@ export class CityViewport {
   private readonly container: HTMLElement;
   private readonly renderer: WebGLRenderer;
   private readonly scene: Scene;
-  private readonly powerVisuals: PowerVisuals;
+  private readonly utilityVisuals: UtilityVisuals;
   private readonly camera: OrthographicCamera;
   // 保留 raycaster 与 groundPlane 字段名以兼容单测原型注入
   private readonly raycaster = new Raycaster();
@@ -403,7 +403,7 @@ export class CityViewport {
 
     // 按 buildings.json visualSpec 初始化成品建筑实例化桶（保证 res_lv1 始终可用）
     this.initBuildingBuckets(options.buildings);
-    this.powerVisuals = new PowerVisuals(this.scene, (defId) => {
+    this.utilityVisuals = new UtilityVisuals(this.scene, (defId) => {
       const key = resolveBuildingBucketKey(defId, this.buildingBuckets);
       return this.buildingBuckets.get(key)?.geometry.boundingBox?.max.y ?? 1;
     });
@@ -605,12 +605,16 @@ export class CityViewport {
   }
 
   public setPowerOverlay(cells: Uint8Array | null): void {
-    this.powerVisuals.setOverlay(cells);
+    this.utilityVisuals.setOverlay(cells);
+  }
+
+  public setWaterOverlay(cells: Uint8Array | null): void {
+    this.utilityVisuals.setOverlay(cells, "water");
   }
 
   /** 应用全量或增量地块快照并刷新道路 / 区划 / 施工脚手架 / 建筑 InstancedMesh 缓冲 */
   public applyTiles(tiles: TileSnapshot[], replaceAll = false): void {
-    this.powerVisuals.applyTiles(tiles, replaceAll);
+    this.utilityVisuals.applyTiles(tiles, replaceAll);
     let roadDirty = false;
     let zoneDirty = false;
     let constructingDirty = false;
@@ -773,6 +777,7 @@ export class CityViewport {
   }
 
   public dispose(): void {
+    if (this.disposed) return;
     this.disposed = true;
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
@@ -784,7 +789,7 @@ export class CityViewport {
     this.renderer.domElement.removeEventListener("pointerleave", this.handlePointerLeave);
     window.removeEventListener("resize", this.handleResize);
     this.resizeObserver?.disconnect();
-    this.powerVisuals.dispose();
+    this.utilityVisuals.dispose();
 
     this.groundTexture?.dispose();
     this.groundGeometry.dispose();
@@ -1089,7 +1094,8 @@ export class CityViewport {
     this.frameSamples.push({ timeMs: nowMs, dtMs });
 
     this.cameraController.update(dtMs / 1000);
-    this.powerVisuals.animate(nowMs);
+    const width = this.renderer.domElement.width / this.renderer.getPixelRatio();
+    this.utilityVisuals.animate(nowMs, (this.camera.right - this.camera.left) / (width * this.camera.zoom));
 
     this.renderer.render(this.scene, this.camera);
     this.lastDrawCalls = this.renderer.info.render.calls;
