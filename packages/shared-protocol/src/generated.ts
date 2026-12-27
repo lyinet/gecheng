@@ -9,6 +9,10 @@ export const POWER_OVERLAY_NONE = 0 as const;
 export const POWER_OVERLAY_UNPOWERED = 64 as const;
 export const POWER_OVERLAY_POWERED = 192 as const;
 export const POWER_OVERLAY_SOURCE = 255 as const;
+export const WATER_OVERLAY_NONE = 0 as const;
+export const WATER_OVERLAY_UNWATERED = 64 as const;
+export const WATER_OVERLAY_WATERED = 192 as const;
+export const WATER_OVERLAY_SOURCE = 255 as const;
 export const MAX_SAFE_INT = 9007199254740991 as const;
 export const MIN_SAFE_INT = -9007199254740991 as const;
 export const SAVE_SCHEMA_VERSION = 1 as const;
@@ -57,7 +61,7 @@ flags: number,
  */
 rotation: number, };
 
-export type OverlayLayer = "power";
+export type OverlayLayer = "power" | "water";
 
 export type BuildingPowerInspection = { building_id: number, anchor_index: number, is_source: boolean, powered: boolean,
 /**
@@ -79,11 +83,35 @@ is_island_outage: boolean,
  */
 building: BuildingPowerInspection | null, };
 
+export type BuildingWaterInspection = { building_id: number, anchor_index: number, is_source: boolean, watered: boolean,
+/**
+ * 只有需水且未获供水的建筑才置位，与 TILE_FLAG_NO_WATER 同义。
+ */
+is_unwatered_load: boolean, };
+
+export type WaterInspection = {
+/**
+ * 供水分量内最小的导体格下标。供需、实际分配量和缺水状态均为分量口径。
+ */
+component_id: number, supply: number, demand: number, allocated: number, has_outage: boolean,
+/**
+ * 分量内有未供水负荷且没有水源。水塔拨款为零属于容量不足。
+ */
+is_island_outage: boolean,
+/**
+ * 道路只有分量信息。
+ */
+building: BuildingWaterInspection | null, };
+
 export type TileInspection = { city_epoch: number, state_seq: number, index: number,
 /**
  * 空地、非导体和尚未接入已发布电网的地块为 null。
  */
-power: PowerInspection | null, };
+power: PowerInspection | null,
+/**
+ * 空地和未接入已发布供水分量的地块为 null。
+ */
+water: WaterInspection | null, };
 
 export type MonthRecord = { year: number,
 /**
@@ -137,7 +165,11 @@ happiness_avg: number | null, demand_r: number, demand_c: number, demand_i: numb
  */
 power_outage: boolean, water_supply: number, water_demand: number,
 /**
- * 按告警类别计数。当前只有电力告警，缺电时为 1，否则为 0。
+ * 已发布供水网中存在未获供水的需水建筑，包括全城供水充足时的孤岛。
+ */
+water_outage: boolean,
+/**
+ * 按活动告警类别计数。停电和缺水各计一次，与受影响的分量或建筑数量无关。
  */
 alerts_count: number, milestone_mask: number, pending_proposals: number, ai_mode: AiMode, };
 

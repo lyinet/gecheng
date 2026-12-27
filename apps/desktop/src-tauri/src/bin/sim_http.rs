@@ -522,6 +522,44 @@ mod tests {
     }
 
     #[test]
+    fn water_overlay_matches_the_desktop_service() {
+        use sim_protocol::{BendDirection, TileCoord};
+
+        let mut service = SimService::new(DEFAULT_CITY_SEED, "http-water").unwrap();
+        let road = TileCoord { x: 0, y: 1 };
+        for command in [
+            SimCommand::PlaceRoadPath {
+                start: road,
+                end: road,
+                bend: BendDirection::HorizontalFirst,
+            },
+            SimCommand::PlaceBuilding {
+                def_id: "water_tower_s".into(),
+                anchor: TileCoord { x: 0, y: 0 },
+                rotation: 0,
+            },
+        ] {
+            assert!(service.dispatch(command).unwrap().result.ok);
+        }
+        service.advance_ticks(1).unwrap();
+        let expected = service.get_overlay(OverlayLayer::Water).unwrap();
+        assert_eq!(expected[12], 255);
+        let state = ServerState {
+            service: Mutex::new(service),
+            frames: Mutex::new(VecDeque::new()),
+        };
+        let (headers, body) = request(&state, "/api/sim_get_overlay", br#"{"layer":"water"}"#);
+        assert!(headers.starts_with("HTTP/1.1 200"));
+        assert!(headers.contains("Content-Type: application/octet-stream"));
+        assert!(headers.contains("Content-Length: 4108\r\n"));
+        assert_eq!(body, expected);
+        let (_, body) = request(&state, "/api/sim_inspect_tile", br#"{"index":0}"#);
+        let tile: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(tile["water"]["supply"], 600);
+        assert_eq!(tile["water"]["building"]["is_source"], true);
+    }
+
+    #[test]
     fn power_queries_preserve_json_and_binary_contracts() {
         let state = ServerState {
             service: Mutex::new(SimService::new(DEFAULT_CITY_SEED, "http-test").unwrap()),

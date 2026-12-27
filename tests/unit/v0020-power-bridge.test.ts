@@ -110,7 +110,7 @@ describe("三种桥接的只读查询", () => {
     vi.stubGlobal("window", { location: { search: "?e2e=1" } });
     vi.stubGlobal("__SIMCITY_DISPLAY_VERSION__", "test");
     const { bridge, mockController, getIpcStats } = createSimBridge();
-    expect(await bridge.inspectTile(0)).toEqual({ city_epoch: 1, state_seq: 0, index: 0, power: null });
+    expect(await bridge.inspectTile(0)).toEqual({ city_epoch: 1, state_seq: 0, index: 0, power: null, water: null });
     const empty = await bridge.getOverlay("power");
     expect(empty.cells).toHaveLength(4096);
     expect(empty.cells.every((value) => value === 0)).toBe(true);

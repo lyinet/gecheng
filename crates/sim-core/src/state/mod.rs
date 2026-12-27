@@ -19,7 +19,7 @@ use crate::water::{self, WaterGrid};
 use sim_protocol::types::{
     AiMode, CommandResult, FullSnapshot, HudSnapshot, MonthRecord, ReplayEntry, SimCommand,
     SimSpeed, StateFrame, TileInspection, TileOccupancy, TileSnapshot, TILE_FLAG_CONSTRUCTING,
-    TILE_FLAG_NO_POWER, TILE_FLAG_NO_WATER,
+    TILE_FLAG_NO_POWER, TILE_FLAG_NO_WATER, WATER_OVERLAY_NONE,
 };
 
 /// 开局初始国库余额：¥50,000（5,000,000 分，sim-rules §1）
@@ -275,7 +275,7 @@ impl SimEngine {
         Self::new_with_seed(seed, default_city_id(&seed))
     }
 
-    /// 从状态恢复引擎（内存往返 / 读档）：`city_epoch` 前进、渲染序号归零，前端据此拉全量（D-T-03）。
+    /// 从状态独立恢复引擎。壳层读档后通过 replace_city 延续当前会话的纪元。
     pub fn from_state(state: SimState) -> Result<Self, String> {
         Self::from_state_with_rules(state, RuleOverrides::default())
     }
@@ -367,6 +367,14 @@ impl SimEngine {
         self.city_epoch
     }
 
+    /// 新建或读档成功后切换城市。运行时纪元由当前会话递增，不从存档恢复（D-T-03）。
+    pub fn replace_city(&mut self, mut next: Self) {
+        next.city_epoch = self.city_epoch.wrapping_add(1);
+        next.state_seq = 0;
+        next.overlay_rev = 0;
+        *self = next;
+    }
+
     pub fn state_seq(&self) -> u64 {
         self.state_seq
     }
@@ -375,7 +383,7 @@ impl SimEngine {
         self.overlay_rev
     }
 
-    /// 越界返回 None。有效格没有已发布的分量时，检查结果的 power 为 None。
+    /// 越界返回 None。有效格没有已发布的水电分量时，对应的检查字段为 None。
     pub fn inspect_tile(&self, index: u16) -> Option<TileInspection> {
         let tile = self.state.tiles.get(usize::from(index))?;
         Some(TileInspection {
@@ -383,12 +391,23 @@ impl SimEngine {
             state_seq: self.state_seq,
             index,
             power: self.power_grid_cache.inspect(tile, &self.power_topology),
+            water: self
+                .water_grid_cache
+                .as_ref()
+                .and_then(|grid| grid.inspect(tile)),
         })
     }
 
     /// 按需读取上次 Tick 发布的电力图层。壳层在同一次读取中附加帧头。
     pub fn power_overlay(&self) -> [u8; map::COUNT] {
         self.power_grid_cache.overlay()
+    }
+
+    /// 与 HUD、检查器和地块标志共用最近发布的水网。E3 开启时无供水图层数据。
+    pub fn water_overlay(&self) -> [u8; map::COUNT] {
+        self.water_grid_cache
+            .as_ref()
+            .map_or([WATER_OVERLAY_NONE; map::COUNT], WaterGrid::overlay)
     }
 
     pub fn export_replay(&self) -> &[ReplayEntry] {
@@ -887,6 +906,12 @@ impl SimEngine {
     pub fn hud_snapshot(&self) -> HudSnapshot {
         let counts = self.city_counts();
         let power_outage = self.power_grid_cache.has_outage;
+        let (water_supply, water_demand, water_outage) = self
+            .water_grid_cache
+            .as_ref()
+            .map_or((0, 0, false), |grid| {
+                (grid.water_supply, grid.water_demand, grid.water_outage)
+            });
         let demands = demand::demands(
             &counts,
             i64::from(self.state.tax_r),
@@ -911,9 +936,10 @@ impl SimEngine {
             power_supply: self.power_grid_cache.total_supply,
             power_demand: self.power_grid_cache.total_demand,
             power_outage,
-            water_supply: 0,
-            water_demand: 0,
-            alerts_count: u16::from(power_outage),
+            water_supply,
+            water_demand,
+            water_outage,
+            alerts_count: u16::from(power_outage) + u16::from(water_outage),
             milestone_mask: self.state.milestone_mask,
             pending_proposals: self.state.pending_proposals,
             ai_mode: self.state.ai_mode,

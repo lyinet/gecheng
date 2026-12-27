@@ -14,11 +14,16 @@ pub const POWER_OVERLAY_NONE: u8 = 0;
 pub const POWER_OVERLAY_UNPOWERED: u8 = 64;
 pub const POWER_OVERLAY_POWERED: u8 = 192;
 pub const POWER_OVERLAY_SOURCE: u8 = 255;
+pub const WATER_OVERLAY_NONE: u8 = 0;
+pub const WATER_OVERLAY_UNWATERED: u8 = 64;
+pub const WATER_OVERLAY_WATERED: u8 = 192;
+pub const WATER_OVERLAY_SOURCE: u8 = 255;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum OverlayLayer {
     Power,
+    Water,
 }
 
 /// sim_get_overlay 的原始 IPC 载荷（tech-architecture §5.2、§8.2）。
@@ -165,12 +170,17 @@ pub struct TileInspection {
     pub index: u16,
     /// 空地、非导体和尚未接入已发布电网的地块为 null。
     pub power: Option<PowerInspection>,
+    /// 空地和未接入已发布供水分量的地块为 null。
+    pub water: Option<WaterInspection>,
 }
 
 impl TileInspection {
     pub fn validate_safe_integers(&self) -> Result<(), IpcError> {
         check_safe_u64(self.state_seq)?;
         if let Some(building) = self.power.as_ref().and_then(|p| p.building.as_ref()) {
+            check_safe_u64(building.building_id)?;
+        }
+        if let Some(building) = self.water.as_ref().and_then(|w| w.building.as_ref()) {
             check_safe_u64(building.building_id)?;
         }
         Ok(())
@@ -200,6 +210,31 @@ pub struct BuildingPowerInspection {
     pub powered: bool,
     /// 只有耗电且未获供电的建筑才置位，与 TILE_FLAG_NO_POWER 同义。
     pub is_unpowered_load: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct WaterInspection {
+    /// 供水分量内最小的导体格下标。供需、实际分配量和缺水状态均为分量口径。
+    pub component_id: u16,
+    pub supply: u32,
+    pub demand: u32,
+    pub allocated: u32,
+    pub has_outage: bool,
+    /// 分量内有未供水负荷且没有水源。水塔拨款为零属于容量不足。
+    pub is_island_outage: bool,
+    /// 道路只有分量信息。
+    pub building: Option<BuildingWaterInspection>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct BuildingWaterInspection {
+    #[ts(type = "number")]
+    pub building_id: u64,
+    pub anchor_index: u16,
+    pub is_source: bool,
+    pub watered: bool,
+    /// 只有需水且未获供水的建筑才置位，与 TILE_FLAG_NO_WATER 同义。
+    pub is_unwatered_load: bool,
 }
 
 /// 单个月的月结收支记录（sim-rules §7.3；v0.0.0.4 起随 HudSnapshot 下发；v0.0.1.0 扩商业、工业税，D-T-49）
@@ -256,7 +291,9 @@ pub struct HudSnapshot {
     pub power_outage: bool,
     pub water_supply: u32,
     pub water_demand: u32,
-    /// 按告警类别计数。当前只有电力告警，缺电时为 1，否则为 0。
+    /// 已发布供水网中存在未获供水的需水建筑，包括全城供水充足时的孤岛。
+    pub water_outage: bool,
+    /// 按活动告警类别计数。停电和缺水各计一次，与受影响的分量或建筑数量无关。
     pub alerts_count: u16,
     pub milestone_mask: u8,
     pub pending_proposals: u8,

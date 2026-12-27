@@ -107,6 +107,11 @@ fn legacy_e3_preserves_ede5023_payload_and_versioned_state_hash() {
         SimEngine::replay_with_rules(SEED, CITY, engine.export_replay(), LEGACY_E3).unwrap();
     for city in [restored, replay] {
         assert!(city.game_data().e3_enabled());
+        let hud = city.hud_snapshot();
+        assert_eq!((hud.water_supply, hud.water_demand), (0, 0));
+        assert!(!hud.water_outage);
+        assert!(city.inspect_tile(3).unwrap().water.is_none());
+        assert!(city.water_overlay().iter().all(|&cell| cell == 0));
         assert_eq!(city.compute_state_hash(), engine.compute_state_hash());
     }
     // 状态哈希含规则版本，按 v4 固定。存档摘要仍与 ede5023 的相同指令流逐字节一致。

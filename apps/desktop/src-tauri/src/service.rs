@@ -75,6 +75,7 @@ impl SimService {
         let seq = check_safe_u64(self.engine.state_seq())?;
         let tiles = match layer {
             OverlayLayer::Power => self.engine.power_overlay(),
+            OverlayLayer::Water => self.engine.water_overlay(),
         };
         Ok(encode_overlay(self.engine.city_epoch(), seq, &tiles))
     }
@@ -149,17 +150,18 @@ impl SimService {
             message: e,
         })?;
         let speed = engine.hud_snapshot().speed;
-        self.engine = engine;
+        self.engine.replace_city(engine);
         self.scheduler.set_speed(speed);
         Ok(self.engine.compute_state_hash())
     }
 
     /// 重置为全新城市（浏览器验收与自动化用例隔离用；调用方传种子）。
     pub fn reset(&mut self, seed: [u8; 32], city_id: impl Into<String>) -> Result<(), IpcError> {
-        self.engine = SimEngine::new_with_seed(seed, city_id).map_err(|e| IpcError {
+        let engine = SimEngine::new_with_seed(seed, city_id).map_err(|e| IpcError {
             code: IpcErrorCode::InternalError,
             message: e,
         })?;
+        self.engine.replace_city(engine);
         self.scheduler.set_speed(SimSpeed::Paused);
         Ok(())
     }

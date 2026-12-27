@@ -55,18 +55,22 @@ fn packaged_command_wiring_reaches_sim_state() {
     assert!(treasury_before > 0, "开局国库应为正");
 
     assert_eq!(snapshot["hud"]["power_outage"], false);
+    assert_eq!(snapshot["hud"]["water_outage"], false);
     let inspection = invoke(&webview, "sim_inspect_tile", json!({ "index": 4095 }));
     assert_eq!(inspection["index"], 4095);
     assert_eq!(inspection["power"], Value::Null);
+    assert_eq!(inspection.get("water"), Some(&Value::Null));
     let err = invoke_raw(&webview, "sim_inspect_tile", json!({ "index": -1 })).unwrap_err();
     assert_eq!(err["code"], "invalid_argument");
-    let overlay = invoke_raw(&webview, "sim_get_overlay", json!({ "layer": "power" })).unwrap();
-    let InvokeResponseBody::Raw(bytes) = overlay else {
-        panic!("图层应通过原始二进制响应返回");
-    };
-    assert_eq!(bytes.len(), 4108);
-    assert_eq!(&bytes[..4], &1u32.to_le_bytes());
-    assert!(bytes[4..].iter().all(|&byte| byte == 0));
+    for layer in ["power", "water"] {
+        let overlay = invoke_raw(&webview, "sim_get_overlay", json!({ "layer": layer })).unwrap();
+        let InvokeResponseBody::Raw(bytes) = overlay else {
+            panic!("图层应通过原始二进制响应返回");
+        };
+        assert_eq!(bytes.len(), 4108);
+        assert_eq!(&bytes[..4], &1u32.to_le_bytes());
+        assert!(bytes[4..].iter().all(|&byte| byte == 0));
+    }
 
     // 顶栏倍速
     let frame = invoke(&webview, "sim_set_speed", json!({ "speed": "x2" }));

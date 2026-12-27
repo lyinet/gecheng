@@ -157,6 +157,7 @@ export class MockSimBridge implements SimBridge {
       power_outage: false,
       water_supply: 0,
       water_demand: 0,
+      water_outage: false,
       alerts_count: 0,
       milestone_mask: 0,
       pending_proposals: 0,
@@ -191,7 +192,7 @@ export class MockSimBridge implements SimBridge {
   async inspectTile(index: number): Promise<TileInspection> {
     assertTileIndex(index);
     if (this.inspection?.index === index) return structuredClone(validateTileInspection(this.inspection));
-    return { city_epoch: this.cityEpoch, state_seq: this.stateSeq, index, power: null };
+    return { city_epoch: this.cityEpoch, state_seq: this.stateSeq, index, power: null, water: null };
   }
 
   async getOverlay(layer: OverlayLayer): Promise<PowerOverlay> {

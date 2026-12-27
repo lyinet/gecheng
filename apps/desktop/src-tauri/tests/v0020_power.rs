@@ -54,6 +54,15 @@ fn powered_city(line: bool) -> SimService {
         );
     }
     dispatch(&mut service, bridge(line));
+    // 水塔与住宅位于桥的同一侧，断桥只触发停电告警。
+    dispatch(
+        &mut service,
+        SimCommand::PlaceBuilding {
+            def_id: "water_tower_s".into(),
+            anchor: at(6, 2),
+            rotation: 0,
+        },
+    );
     dispatch(
         &mut service,
         SimCommand::PlaceZoneRect {
@@ -78,6 +87,7 @@ fn assert_published(service: &SimService, frame: &StateFrame, supply: u32, islan
     assert_eq!(frame.overlay_rev, full.overlay_rev);
     assert_eq!((full.hud.power_supply, full.hud.power_demand), (supply, 4));
     assert_eq!(full.hud.power_outage, outage);
+    assert!(!full.hud.water_outage);
     // 两栋同时断电也只有一类告警。
     assert_eq!(full.hud.alerts_count, u16::from(outage));
     let bytes = service.get_overlay(OverlayLayer::Power).unwrap();
@@ -251,7 +261,7 @@ fn capacity_shortage_is_not_a_disconnected_island() {
 }
 
 #[test]
-fn two_unpowered_islands_share_one_alert_and_zero_demand_facilities_stay_neutral() {
+fn two_roadless_islands_share_one_alert_per_utility_and_zero_demand_facilities_stay_neutral() {
     let mut service = SimService::new([42; 32], "islands").unwrap();
     let mut state = service.engine().state().clone();
     for (i, def) in [
@@ -272,7 +282,8 @@ fn two_unpowered_islands_share_one_alert_and_zero_demand_facilities_stay_neutral
         .unwrap();
     let frame = service.advance_ticks(1).unwrap().unwrap();
     assert!(frame.hud.power_outage);
-    assert_eq!((frame.hud.alerts_count, frame.hud.power_demand), (1, 4));
+    assert!(frame.hud.water_outage);
+    assert_eq!((frame.hud.alerts_count, frame.hud.power_demand), (2, 4));
     let bytes = service.get_overlay(OverlayLayer::Power).unwrap();
     let full = service.full_snapshot("test").unwrap();
     for (i, id, load) in [(0, 0, false), (1, 0, true), (5, 5, false), (6, 5, true)] {

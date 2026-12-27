@@ -18,7 +18,7 @@ fn power_overlay_is_a_little_endian_header_and_one_byte_per_tile() {
 #[test]
 fn inspection_roundtrips_nulls_and_checks_both_js_integers() {
     let mut wire = json!({
-        "city_epoch": 1, "state_seq": MAX_SAFE_INT, "index": 65, "power": null
+        "city_epoch": 1, "state_seq": MAX_SAFE_INT, "index": 65, "power": null, "water": null
     });
     let empty: TileInspection = serde_json::from_value(wire.clone()).unwrap();
     assert_eq!(empty.power, None);

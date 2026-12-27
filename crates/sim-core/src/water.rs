@@ -2,7 +2,10 @@
 
 use std::collections::BTreeMap;
 
-use sim_protocol::types::{TileOccupancy, TileSnapshot, TILE_FLAG_NO_WATER};
+use sim_protocol::types::{
+    BuildingWaterInspection, TileOccupancy, TileSnapshot, WaterInspection, TILE_FLAG_NO_WATER,
+    WATER_OVERLAY_NONE, WATER_OVERLAY_SOURCE, WATER_OVERLAY_UNWATERED, WATER_OVERLAY_WATERED,
+};
 
 use crate::{
     game_data::{BuildingDef, GameData},
@@ -90,6 +93,60 @@ impl WaterGrid {
     pub fn component_for_tile(&self, index: u16) -> Option<(u16, WaterComponent)> {
         let id = self.tiles.get(usize::from(index))?.component_id?;
         Some((id, *self.components.get(&id)?))
+    }
+
+    pub(crate) fn inspect(&self, tile: &TileSnapshot) -> Option<WaterInspection> {
+        let (component_id, component) = self.component_for_tile(tile.index)?;
+        let cached = &self.tiles[usize::from(tile.index)];
+        // 暂停编辑期间，已拆除或替换的格子不能继承原建筑的供水明细。
+        if !matches!(
+            tile.occupancy,
+            TileOccupancy::Building | TileOccupancy::Road
+        ) || tile.building_id != cached.building_id
+        {
+            return None;
+        }
+        let building = cached.building_id.map(|building_id| {
+            let b = &self.buildings[&building_id];
+            BuildingWaterInspection {
+                building_id,
+                anchor_index: b.anchor_index,
+                is_source: b.is_source,
+                watered: b.watered,
+                is_unwatered_load: b.is_unwatered_load(),
+            }
+        });
+        let has_outage = component.allocated < component.demand;
+        Some(WaterInspection {
+            component_id,
+            supply: component.supply,
+            demand: component.demand,
+            allocated: component.allocated,
+            has_outage,
+            is_island_outage: has_outage && !component.has_source,
+            building,
+        })
+    }
+
+    /// 同一 overlay_rev 的格值只取自已发布网格，暂停编辑不提前改变图层。
+    pub(crate) fn overlay(&self) -> [u8; map::COUNT] {
+        std::array::from_fn(|index| {
+            let tile = &self.tiles[index];
+            // 脱离道路的需水建筑仍计入全城告警，但不属于图层中的任何分量。
+            let (Some(_), Some(id)) = (tile.component_id, tile.building_id) else {
+                return WATER_OVERLAY_NONE;
+            };
+            let building = &self.buildings[&id];
+            if building.is_source {
+                WATER_OVERLAY_SOURCE
+            } else if building.demand == 0 {
+                WATER_OVERLAY_NONE
+            } else if building.is_unwatered_load() {
+                WATER_OVERLAY_UNWATERED
+            } else {
+                WATER_OVERLAY_WATERED
+            }
+        })
     }
 }
 
