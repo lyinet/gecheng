@@ -15,6 +15,9 @@
 //! 产品验收单：`.worktrees/pm-0003/docs/iterations/v0.0.0.3.md` §2.3；
 //! 接口确认：`.worktrees/arch-0003/docs/ipc-v0.0.0.3.md`、`docs/ipc-v0.0.1.0.md` §2.2。
 
+mod common;
+
+use common::coal_plant;
 use sim_core::SimEngine;
 use sim_protocol::types::{
     BendDirection, CommandErrorCode, CommandResult, SimCommand, SimSpeed, TileCoord, TileOccupancy,
@@ -104,6 +107,7 @@ fn with_treasury(engine: &SimEngine, cents: i64) -> SimEngine {
 
 fn setup_single_zone() -> SimEngine {
     let mut engine = engine();
+    assert!(apply(&mut engine, coal_plant(10, 8)).ok);
     let road_result = apply(&mut engine, road(10, 10, 10, 10));
     assert!(road_result.ok);
     let zone_result = apply(&mut engine, zone(10, 11, 10, 11));
@@ -123,7 +127,7 @@ fn set_speed_does_not_write_replay_stream() {
     assert_eq!(engine.hud_snapshot().speed, SimSpeed::X4);
 }
 
-/// 验收 1：路边 1 格区划，第 5 次日结开工、第 14 次仍施工、第 15 次落成人口 10。
+/// 验收 1：路边 1 格区划，第 5 次日结开工、第 14 次仍施工、第 15 次落成，下一 Tick 供电入住。
 #[test]
 fn single_zone_grows_on_day_fifteen() {
     let mut engine = setup_single_zone();
@@ -146,8 +150,10 @@ fn single_zone_grows_on_day_fifteen() {
     assert_eq!(tile.occupancy, TileOccupancy::Building);
     assert_eq!(tile.def_id.as_deref(), Some("res_lv1"));
     assert_eq!(tile.level, 1);
-    assert_eq!(engine.hud_snapshot().population, 10, "落成当日入住 10 人");
-    assert_eq!(engine.export_replay().len(), 2, "铺路与画区各 1 条");
+    assert_eq!(engine.hud_snapshot().population, 0, "落成后等待电网重算");
+    engine.step_ticks(1);
+    assert_eq!(engine.hud_snapshot().population, 10, "供电后入住 10 人");
+    assert_eq!(engine.export_replay().len(), 3, "电站、铺路与画区各 1 条");
 }
 
 /// 验收 1（E4）：落成后再跑 60 日，不升级、不荒废、人口不变。
@@ -155,6 +161,7 @@ fn single_zone_grows_on_day_fifteen() {
 fn completed_house_stays_lv1_under_e4() {
     let mut engine = setup_single_zone();
     advance_days(&mut engine, 15);
+    engine.step_ticks(1);
     assert_eq!(engine.hud_snapshot().population, 10);
     advance_days(&mut engine, 60);
     let tile = tile_at(&engine, 10, 11);
@@ -203,10 +210,11 @@ fn zone_without_cardinal_road_never_starts() {
 }
 
 /// 验收 1（开工名额）：6×6 沿路区划，E1 关闭后第 5/6/7 日各开 2 格，
-/// 第 15/16/17 日人口 20/40/60。
+/// 第 15/16/17 日结后下一 Tick 人口 20/40/60。
 #[test]
 fn daily_start_quota_is_two_after_e1() {
     let mut engine = engine();
+    assert!(apply(&mut engine, coal_plant(11, 8)).ok);
     assert!(apply(&mut engine, road(11, 10, 16, 10)).ok);
     let placed = apply(&mut engine, zone(11, 11, 16, 16));
     assert!(placed.ok);
@@ -222,17 +230,18 @@ fn daily_start_quota_is_two_after_e1() {
     advance_days(&mut engine, 7);
     assert_eq!(count_constructing(&engine), 6, "第 14 日仍在施工");
     assert_eq!(engine.hud_snapshot().population, 0);
-    advance_days(&mut engine, 1);
-    assert_eq!(count_def(&engine, "res_lv1"), 2, "第 15 日落成 2 栋");
-    assert_eq!(engine.hud_snapshot().population, 20);
-    advance_days(&mut engine, 1);
-    assert_eq!(count_def(&engine, "res_lv1"), 4);
-    assert_eq!(engine.hud_snapshot().population, 40);
-    advance_days(&mut engine, 1);
-    assert_eq!(count_def(&engine, "res_lv1"), 6);
-    assert_eq!(engine.hud_snapshot().population, 60);
+    for (day, buildings) in [(15, 2), (16, 4), (17, 6)] {
+        engine.step_ticks(day * 10 - engine.state().tick);
+        assert_eq!(
+            count_def(&engine, "res_lv1"),
+            buildings,
+            "第 {day} 日落成数"
+        );
+        engine.step_ticks(1);
+        assert_eq!(engine.hud_snapshot().population, buildings as u32 * 10);
+    }
 
-    advance_days(&mut engine, 13);
+    engine.step_ticks(300 - engine.state().tick);
     assert_eq!(count_def(&engine, "res_lv1"), 6);
     assert_eq!(engine.hud_snapshot().population, 60);
     for x in 11..=16 {
@@ -416,6 +425,7 @@ fn zone_rect_over_4096_cells_is_rejected() {
 fn bulldoze_completed_house_removes_population_and_never_regrows() {
     let mut engine = setup_single_zone();
     advance_days(&mut engine, 15);
+    engine.step_ticks(1);
     assert_eq!(engine.hud_snapshot().population, 10);
 
     let result = apply(&mut engine, bulldoze(10, 11, 10, 11));

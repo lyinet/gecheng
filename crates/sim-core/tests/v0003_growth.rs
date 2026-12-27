@@ -3,6 +3,9 @@
 //! 对应 `.worktrees/pm-0003/docs/iterations/v0.0.0.3.md` §2.3 第 1、2、4、6 条内核部分
 //! 与 `docs/ipc-v0.0.0.3.md`。倍速节拍在壳层 `service` 假时钟用例里验，本文件只验内核。
 
+mod common;
+
+use common::coal_plant;
 use sim_core::{coord_to_index, SimEngine, INITIAL_TREASURY_CENTS};
 use sim_protocol::types::{
     BendDirection, CommandErrorCode, SimCommand, TileCoord, TileOccupancy, ZoneKind,
@@ -155,12 +158,18 @@ fn commercial_and_industrial_zones_are_open() {
     );
 }
 
-/// 验收 1：路边 1 格住宅，第 5 次日结开工、第 14 次仍在施工、第 15 次落成入住。
-#[test]
-fn roadside_residential_finishes_on_fifteenth_day() {
+fn powered_roadside_zone() -> SimEngine {
     let mut engine = new_city();
+    assert!(engine.apply_command(coal_plant(9, 8)).0.ok);
     assert!(engine.apply_command(road_line(10, 12, 10)).0.ok);
     assert!(engine.apply_command(zone(11, 9, 11, 9)).0.ok);
+    engine
+}
+
+/// 验收 1：路边 1 格住宅，第 5 次日结开工、第 14 次仍在施工、第 15 次落成，下一 Tick 入住。
+#[test]
+fn roadside_residential_finishes_on_fifteenth_day() {
+    let mut engine = powered_roadside_zone();
 
     let idx = coord_to_index(TileCoord { x: 11, y: 9 }).unwrap();
 
@@ -183,13 +192,15 @@ fn roadside_residential_finishes_on_fifteenth_day() {
     assert!(t.building_id.is_none());
     assert_eq!(population(&engine), 0);
 
-    // 第 15 次日结：落成 Lv1、入住 10
+    // 第 15 次日结落成 Lv1，下一 Tick 电网重算后入住 10 人。
     engine.step_ticks(10);
     let t = tile(&engine, 11, 9);
     assert_eq!(t.flags & TILE_FLAG_CONSTRUCTING, 0);
     assert_eq!(t.def_id.as_deref(), Some("res_lv1"));
     assert_eq!(t.level, 1);
     assert!(t.building_id.is_some());
+    assert_eq!(population(&engine), 0);
+    engine.step_ticks(1);
     assert_eq!(population(&engine), 10);
 }
 
@@ -238,28 +249,31 @@ fn daily_quota_limits_two_starts() {
     assert_eq!(later, 0, "非路边 30 格不开工");
 }
 
-/// 验收 1：6×6 沿路（E1 关闭后每日 2 格），第 15 / 16 / 17 次日结人口 20 / 40 / 60。
+/// 验收 1：6×6 沿路（E1 关闭后每日 2 格），第 15 / 16 / 17 次日结后下一 Tick 人口 20 / 40 / 60。
 #[test]
 fn quota_growth_population_20_40_60() {
     let mut engine = new_city();
+    assert!(engine.apply_command(coal_plant(11, 8)).0.ok);
     assert!(engine.apply_command(road_line(11, 16, 10)).0.ok);
     assert!(engine.apply_command(zone(11, 11, 16, 16)).0.ok);
 
-    engine.step_ticks(150); // 第 15 次日结：第一批 2 格落成
-    assert_eq!(population(&engine), 20, "第 15 次日结人口 20");
-    engine.step_ticks(10); // 第 16 次日结：第二批 2 格落成
-    assert_eq!(population(&engine), 40, "第 16 次日结人口 40");
-    engine.step_ticks(10); // 第 17 次日结：第三批 2 格落成
-    assert_eq!(population(&engine), 60, "第 17 次日结人口 60");
+    for (day, expected) in [(15, 20), (16, 40), (17, 60)] {
+        engine.step_ticks(day * 10 - engine.state().tick);
+        assert_eq!(
+            population(&engine),
+            expected - 20,
+            "第 {day} 日结时尚未入住"
+        );
+        engine.step_ticks(1);
+        assert_eq!(population(&engine), expected, "第 {day} 日结后供电入住");
+    }
 }
 
 /// 验收 1（E4）：落成后再跑 60 个游戏日仍是 Lv1、人口不变。
 #[test]
 fn e4_keeps_level_one_without_upgrade_or_abandon() {
-    let mut engine = new_city();
-    assert!(engine.apply_command(road_line(10, 12, 10)).0.ok);
-    assert!(engine.apply_command(zone(11, 9, 11, 9)).0.ok);
-    engine.step_ticks(150);
+    let mut engine = powered_roadside_zone();
+    engine.step_ticks(151);
     assert_eq!(population(&engine), 10);
 
     engine.step_ticks(600);
@@ -272,10 +286,8 @@ fn e4_keeps_level_one_without_upgrade_or_abandon() {
 /// 验收 6：拆已落成住宅，人口 −10，不退区划费，拆后不再长回来。
 #[test]
 fn bulldoze_settled_house_loses_population_and_stays_empty() {
-    let mut engine = new_city();
-    assert!(engine.apply_command(road_line(10, 12, 10)).0.ok);
-    assert!(engine.apply_command(zone(11, 9, 11, 9)).0.ok);
-    engine.step_ticks(150);
+    let mut engine = powered_roadside_zone();
+    engine.step_ticks(151);
     assert_eq!(population(&engine), 10);
     let treasury_before = engine.state().treasury_cents;
 

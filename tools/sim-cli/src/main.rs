@@ -193,7 +193,7 @@ fn month_record(
     Ok(record.clone())
 }
 
-/// CSV 行：month/treasury/net/population/unemployment_bp/demand_r/demand_c/demand_i 有值，其余 6 列为空值。
+/// CSV 行：月末已实现字段全部输出，供需字段沿用现有协议占位列。
 fn csv_row(month: u64, hud: &HudSnapshot, record: &sim_protocol::types::MonthRecord) -> String {
     // month, treasury, net, population, unemployment_bp, happiness_avg, demand_r,
     // demand_c, demand_i, power_supply, power_demand, water_supply, water_demand, milestone
@@ -207,8 +207,8 @@ fn csv_row(month: u64, hud: &HudSnapshot, record: &sim_protocol::types::MonthRec
         Some(hud.demand_r.to_string()),        // demand_r（§6.3 公式）
         Some(hud.demand_c.to_string()),        // demand_c
         Some(hud.demand_i.to_string()),        // demand_i
-        None,                                  // power_supply
-        None,                                  // power_demand
+        Some(hud.power_supply.to_string()),    // power_supply
+        Some(hud.power_demand.to_string()),    // power_demand
         None,                                  // water_supply
         None,                                  // water_demand
         None,                                  // milestone

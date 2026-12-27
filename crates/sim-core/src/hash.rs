@@ -62,13 +62,30 @@ pub fn compute_state_hash(state: &SimState, game_data_hash: &str) -> String {
         state.budget_power,
         state.budget_water,
     ]);
-    // E2 开启时 building_order 仅供电网查询。切片 3 关闭 E2 并升级规则版本时，
-    // 将 last_seq 和按 building_id 升序的逐栋序号一并纳入哈希。
+    // 电网重算调度状态会影响下一个 Tick，必须与存档一起进入哈希。
+    hasher.update([
+        u8::from(state.power_topology_dirty),
+        u8::from(state.power_capacity_dirty),
+    ]);
     hasher.update(state.built_seq.to_le_bytes());
+    // building_order 影响切负荷和 AI 税收排位。条目数与每个 ID/序号均使用定宽小端编码。
+    hasher.update(state.building_order.last_seq.to_le_bytes());
+    hasher.update((state.building_order.by_id.len() as u64).to_le_bytes());
+    for (&building_id, &built_seq) in &state.building_order.by_id {
+        hasher.update(building_id.to_le_bytes());
+        hasher.update(built_seq.to_le_bytes());
+    }
     hasher.update(state.next_entity_id.to_le_bytes());
     hasher.update(state.proposal_seq.to_le_bytes());
     hasher.update(state.last_proposal_tick.to_le_bytes());
     hasher.update([state.milestone_mask, state.pending_proposals]);
+    // 常住人口与逐栋入住状态影响断电后的复电、需求和税基。
+    hasher.update(state.population.to_le_bytes());
+    hasher.update((state.resident_by_building.len() as u64).to_le_bytes());
+    for (&building_id, &residents) in &state.resident_by_building {
+        hasher.update(building_id.to_le_bytes());
+        hasher.update(residents.to_le_bytes());
+    }
 
     // 地块（行主序）
     hasher.update((state.tiles.len() as u32).to_le_bytes());

@@ -7,7 +7,7 @@
 //! 本版口径（详见 `docs/ipc-v0.0.1.0.md` §2.2）：
 //! - E1 已关闭：住宅需求改用 sim-rules §6.3 公式，名额 `Q = floor((D + 19) / 20)`，每类各算各的；
 //! - 本类需求 ≤ 0 的日子，该类空区划 `ready_days` 清零且当日不计数、不开工；已开工的照常落成；
-//! - E2/E3：水电视为满足；落成当日人口 / 岗位全开；
+//! - E2 已关闭：宽限期后开工要求电网可达，落成后的入住和运转由引擎按供电结果处理；
 //! - E4：只长到 Lv1，不判升级、不判荒废；
 //! - 落成建筑的 `def_id` 按区划类别取 `res_lv1` / `com_lv1` / `ind_lv1`，居民与岗位数一律从
 //!   `buildings.json` 读（由调用方传入，本模块不写死第二份）。
@@ -49,7 +49,7 @@ pub struct ZoneTimer {
     pub construct_days: u16,
 }
 
-/// 一次日结的成长结果：脏地块 + 人口变化（岗位由地块表现场计数，不在此累计）。
+/// 一次日结的成长结果：脏地块、落成建筑与新增住宅容量。
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct GrowthOutcome {
     pub dirty_tiles: Vec<TileSnapshot>,
@@ -110,6 +110,28 @@ pub fn zone_day_step(
     demands: [i32; 3],
     residents_lv1: i64,
 ) -> GrowthOutcome {
+    let power_reachable = vec![true; tiles.len()];
+    zone_day_step_with_power(
+        tiles,
+        timers,
+        rng_u32,
+        demands,
+        residents_lv1,
+        &power_reachable,
+        true,
+    )
+}
+
+/// 带电网可达性和开局宽容期的日结成长。
+pub fn zone_day_step_with_power(
+    tiles: &mut [TileSnapshot],
+    timers: &mut BTreeMap<u16, ZoneTimer>,
+    rng_u32: &[u32],
+    demands: [i32; 3],
+    residents_lv1: i64,
+    power_reachable: &[bool],
+    within_grace_period: bool,
+) -> GrowthOutcome {
     let mut outcome = GrowthOutcome::default();
     let mut dirty: Vec<u16> = Vec::new();
 
@@ -153,7 +175,9 @@ pub fn zone_day_step(
             continue;
         };
         let slot = zone_slot(zone);
-        let conditions_ok = has_adjacent_road(tiles, idx) && demands[slot] > 0;
+        let power_ok =
+            within_grace_period || power_reachable.get(position).copied().unwrap_or(false);
+        let conditions_ok = has_adjacent_road(tiles, idx) && demands[slot] > 0 && power_ok;
         if !conditions_ok {
             // 任一条件中断：计数器清零（不邻路，或本类需求 ≤ 0），当日不计数、不开工
             if let Some(timer) = timers.get_mut(&idx) {

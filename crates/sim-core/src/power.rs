@@ -1,15 +1,18 @@
-//! 电网全图连通分量与整栋供电（sim-rules §3）。E2 期间仅按需查询，不写回地块。
+//! 电网全图连通分量、缓存和整栋供电（sim-rules §3）。
 
-use std::collections::{btree_map::Entry, BTreeMap};
+use std::collections::{btree_map::Entry, BTreeMap, BTreeSet};
 
-use sim_protocol::types::{TileOccupancy, TileSnapshot, TILE_FLAG_CONSTRUCTING};
+use serde::{Deserialize, Serialize};
+use sim_protocol::types::{
+    TileOccupancy, TileSnapshot, TILE_FLAG_CONSTRUCTING, TILE_FLAG_NO_POWER,
+};
 
 use crate::{
     game_data::{BuildingDef, GameData},
     map, SimEngine, SimState,
 };
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PowerGrid {
     pub total_supply: u32,
     pub total_demand: u32,
@@ -23,7 +26,33 @@ pub struct PowerGrid {
     pub tiles: Vec<TilePower>,
 }
 
+impl Default for PowerGrid {
+    fn default() -> Self {
+        Self {
+            total_supply: 0,
+            total_demand: 0,
+            has_outage: false,
+            components: BTreeMap::new(),
+            buildings: BTreeMap::new(),
+            tiles: vec![TilePower::default(); map::COUNT],
+        }
+    }
+}
+
 impl PowerGrid {
+    /// 读档校验和 Tick 写回共用同一判定，只更新断电位。
+    pub(crate) fn tile_flags(&self, tile: &TileSnapshot) -> u8 {
+        if tile
+            .building_id
+            .and_then(|id| self.buildings.get(&id))
+            .is_some_and(BuildingPower::is_unpowered_load)
+        {
+            tile.flags | TILE_FLAG_NO_POWER
+        } else {
+            tile.flags & !TILE_FLAG_NO_POWER
+        }
+    }
+
     /// 检查器按地块查询分量。非导体或越界下标返回 None。
     pub fn component_for_tile(&self, index: u16) -> Option<(u16, PowerComponent)> {
         let id = self.tiles.get(usize::from(index))?.component_id?;
@@ -31,23 +60,23 @@ impl PowerGrid {
     }
 }
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PowerComponent {
     pub supply: u32,
     /// 全部申请量，含因短缺而停产的建筑。
     pub demand: u32,
-    /// 实际分配量；整栋跳过时可能小于供需两者。
+    /// 实际分配量，整栋跳过时可能小于供需两者。
     pub allocated: u32,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BuildingPower {
     pub component_id: u16,
     /// 矩形建筑的左上角，即最小占格下标。
     pub anchor_index: u16,
     pub supply: u32,
     pub demand: u32,
-    /// 用户须获全额供电，零需求建筑按分量是否有有效产能标记。
+    /// 用户须获全额供给，零需求建筑按分量是否有有效产能标记。
     pub powered: bool,
 }
 
@@ -58,46 +87,100 @@ impl BuildingPower {
     }
 }
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TilePower {
     pub component_id: Option<u16>,
     /// 建筑全部占格沿用整栋结果，道路和高压线看分量产能，非导体为 false。
     pub powered: bool,
 }
 
+/// 可复用的全图拓扑结果。容量和需求改变时不重新 BFS。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PowerTopology {
+    pub component_ids: Vec<Option<u16>>,
+    pub components: BTreeMap<u16, Vec<u16>>,
+    pub source_components: BTreeSet<u16>,
+}
+
+impl Default for PowerTopology {
+    fn default() -> Self {
+        Self {
+            component_ids: vec![None; map::COUNT],
+            components: BTreeMap::new(),
+            source_components: BTreeSet::new(),
+        }
+    }
+}
+
+impl PowerTopology {
+    /// 空区划四邻是否接触含电站的分量。
+    pub fn is_power_reachable(&self, index: u16) -> bool {
+        map::cardinal(map::index_to_coord(index))
+            .into_iter()
+            .any(|neighbor| {
+                let Some(neighbor_index) = map::coord_to_index(neighbor) else {
+                    return false;
+                };
+                self.component_ids[usize::from(neighbor_index)]
+                    .is_some_and(|id| self.source_components.contains(&id))
+            })
+    }
+}
+
 impl SimEngine {
-    /// 评估当前电网，不推进 Tick、发布帧或改变 E2 下的运转状态。
+    /// 评估当前电网，不推进 Tick、不发布帧或修改缓存。运行时缓存由 Tick 开头更新。
     pub fn power_grid(&self) -> PowerGrid {
         evaluate(self.state(), self.game_data())
     }
 }
 
-/// 对 64×64 城市状态执行一次全图重算。每格只查一次建筑表。
+/// 评估当前电网，不推进 Tick、不发布帧或修改缓存。运行时缓存由 Tick 开头更新。
 pub fn evaluate(state: &SimState, data: &GameData) -> PowerGrid {
+    let topology = build_topology(state, data);
+    evaluate_with_topology(state, data, &topology)
+}
+
+/// 只执行电网拓扑 BFS。
+pub fn build_topology(state: &SimState, data: &GameData) -> PowerTopology {
     let conductors: Vec<_> = state
         .tiles
         .iter()
         .map(|tile| conductor(tile, data))
         .collect();
-    let mut grid = PowerGrid {
-        total_supply: 0,
-        total_demand: 0,
-        has_outage: false,
-        components: BTreeMap::new(),
-        buildings: BTreeMap::new(),
-        tiles: vec![TilePower::default(); map::COUNT],
-    };
+    let mut topology = PowerTopology::default();
     for members in connected_components(&conductors) {
         let id = members[0];
-        let component = allocate(state, &conductors, &members, &mut grid.buildings);
+        for &index in &members {
+            topology.component_ids[usize::from(index)] = Some(id);
+        }
+        if members
+            .iter()
+            .any(|&index| conductors[usize::from(index)].is_some_and(|def| def.power_delta > 0))
+        {
+            topology.source_components.insert(id);
+        }
+        topology.components.insert(id, members);
+    }
+    topology
+}
+
+/// 复用已有拓扑，只重做产能、需求和确定性切负荷。
+pub fn evaluate_with_topology(
+    state: &SimState,
+    data: &GameData,
+    topology: &PowerTopology,
+) -> PowerGrid {
+    let mut grid = PowerGrid::default();
+    for (&id, members) in &topology.components {
+        let component = allocate_component(state, data, members, id, &mut grid.buildings);
         grid.total_supply = grid.total_supply.saturating_add(component.supply);
         grid.total_demand = grid.total_demand.saturating_add(component.demand);
         grid.components.insert(id, component);
-        for index in members {
+        for &index in members {
             let pos = usize::from(index);
             let building = state.tiles[pos]
                 .building_id
-                .and_then(|id| grid.buildings.get(&id));
+                .and_then(|building_id| grid.buildings.get(&building_id));
             grid.tiles[pos] = TilePower {
                 component_id: Some(id),
                 powered: building.map_or(component.supply > 0, |b| b.powered),
@@ -154,17 +237,21 @@ fn connected_components(conductors: &[Option<&BuildingDef>]) -> Vec<Vec<u16>> {
     components
 }
 
-fn allocate(
+fn allocate_component(
     state: &SimState,
-    conductors: &[Option<&BuildingDef>],
+    data: &GameData,
     members: &[u16],
+    component_id: u16,
     buildings: &mut BTreeMap<u64, BuildingPower>,
 ) -> PowerComponent {
     let mut component = PowerComponent::default();
     let mut loads = Vec::new();
     for &index in members {
-        let pos = usize::from(index);
-        let (Some(id), Some(def)) = (state.tiles[pos].building_id, conductors[pos]) else {
+        let tile = &state.tiles[usize::from(index)];
+        let Some(id) = tile.building_id else {
+            continue;
+        };
+        let Some(def) = conductor(tile, data) else {
             continue;
         };
         // 分量按 ID 升序处理，首次遇到的占格绑定整栋，跨分量也只结算一次。
@@ -184,7 +271,7 @@ fn allocate(
         component.supply = component.supply.saturating_add(supply);
         component.demand = component.demand.saturating_add(demand);
         entry.insert(BuildingPower {
-            component_id: members[0],
+            component_id,
             anchor_index: index,
             supply,
             demand,
@@ -195,7 +282,7 @@ fn allocate(
             "commercial" => 1,
             "industrial" => 2,
             "ai" => 3,
-            _ => u8::MAX, // 无耗电的市政设施
+            _ => u8::MAX,
         };
         // 旧载荷没有逐栋序号，已有建筑并列在新建筑之前，按 ID 破同分。
         let built_seq = state.building_order.by_id.get(&id).copied().unwrap_or(0);

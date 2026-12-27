@@ -112,7 +112,7 @@ impl SimEngine {
         };
         let (accepted, rejected) = self.validate_sites(expansion.coords);
         if accepted.is_empty() {
-            return self.finish_tiles(command_id, accepted, rejected, 0, false);
+            return self.finish_tiles(command_id, accepted, rejected, 0, false, false);
         }
 
         let count = accepted.len() as u32;
@@ -163,6 +163,7 @@ impl SimEngine {
             rejected,
             total_cost,
             matches!(placement, BatchPlacement::Road),
+            matches!(placement, BatchPlacement::Road | BatchPlacement::PowerLine),
         )
     }
 
@@ -240,7 +241,7 @@ impl SimEngine {
             target.is_anchor = idx == accepted[0];
             target.rotation = rotation;
         }
-        self.finish_tiles(command_id, accepted, rejected, cost, false)
+        self.finish_tiles(command_id, accepted, rejected, cost, false, true)
     }
 
     fn building_cost(&self, def_id: &str) -> Result<i64, CommandErrorCode> {
@@ -337,7 +338,11 @@ impl SimEngine {
                     plant_ids.insert(id);
                 }
                 _ if growth::is_bulldozable(tile) => {
-                    let residents = self.settled_residents_of(tile.def_id.as_deref());
+                    let residents = tile
+                        .building_id
+                        .and_then(|id| self.state().resident_by_building.get(&id).copied())
+                        .map(i64::from)
+                        .unwrap_or(0);
                     zones.push((index, residents));
                 }
                 _ => rejected.push(rejected_tile(
@@ -378,11 +383,15 @@ impl SimEngine {
                 ..map::empty_tile(idx)
             };
         }
+        let facilities_changed = !facilities.is_empty();
         let mut changed = facilities;
+        let mut removed_settled_building = false;
         for (idx, residents) in zones {
             let tile = &mut state.tiles[idx as usize];
             if let Some(id) = tile.building_id {
                 state.building_order.by_id.remove(&id);
+                state.resident_by_building.remove(&id);
+                removed_settled_building = true;
             }
             let result = growth::clear_zone_tile(tile, residents);
             state.zone_timers.remove(&idx);
@@ -391,7 +400,14 @@ impl SimEngine {
             changed.push(idx);
         }
         changed.sort_unstable();
-        self.finish_tiles(command_id, changed, rejected, -refund, true)
+        self.finish_tiles(
+            command_id,
+            changed,
+            rejected,
+            -refund,
+            true,
+            facilities_changed || removed_settled_building,
+        )
     }
 
     /// 本版无折扣，实付单价即内嵌表造价。每个设施按实付的 30% 向下取整。
@@ -423,6 +439,7 @@ impl SimEngine {
         rejected: Vec<RejectedTile>,
         total_cost_cents: i64,
         refresh_road_masks: bool,
+        topology_dirty: bool,
     ) -> (CommandResult, Vec<TileSnapshot>) {
         let affected;
         let dirty_indices = if refresh_road_masks && !accepted.is_empty() {
@@ -442,6 +459,9 @@ impl SimEngine {
             .collect();
         if !accepted.is_empty() {
             self.state_seq = self.state_seq.saturating_add(1);
+            if topology_dirty {
+                self.state_mut().power_topology_dirty = true;
+            }
         }
         (
             CommandResult {

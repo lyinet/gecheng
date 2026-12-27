@@ -1,6 +1,6 @@
 //! 格城 v0.0.0.4 壳层「月中暂停」用例（验收单 §2.3 第 2 条）。
 //!
-//! 用 `SimService::new_with_clock` 注入共享原子假时钟：按验收 1 的城市（50 格路 +
+//! 用 `SimService::new_with_clock` 注入共享原子假时钟：按验收 1 的城市（燃煤电站 + 50 格路 +
 //! 10 格住宅区）从 tick 0 跑到第 2 个月第 15 天（tick 440）暂停，假时钟前进 300 秒，
 //! 断言执行 0 个 Tick、继续后不补算；跑完第 2 个月后第 2 个月月税额与不暂停的对照组
 //! 相同，月末状态哈希也相同。v0.0.1.0 起月度记录含商业/工业税两列（本城均为 0）。
@@ -52,9 +52,14 @@ fn zone(x0: i32, y0: i32, x1: i32, y1: i32) -> SimCommand {
     }
 }
 
-/// 验收 1 的布局：50 格直路 (5,10)–(54,10) + 路边 10 格住宅区 (5,11)–(14,11)。
+/// 验收 1 的布局：电站接入 50 格直路 (5,10)–(54,10) + 路边 10 格住宅区 (5,11)–(14,11)。
 fn build_item1_city(service: &mut SimService) {
-    for cmd in [road(5, 10, 54, 10), zone(5, 11, 14, 11)] {
+    let plant = SimCommand::PlaceBuilding {
+        def_id: "power_coal_s".into(),
+        anchor: TileCoord { x: 5, y: 8 },
+        rotation: 0,
+    };
+    for cmd in [plant, road(5, 10, 54, 10), zone(5, 11, 14, 11)] {
         let outcome = service.dispatch(cmd).expect("提交指令");
         assert!(
             outcome.result.ok,
@@ -124,7 +129,7 @@ fn paused_mid_month_keeps_month_tax_and_end_hash() {
         "暂停不改变月末状态哈希"
     );
     let hud = service.engine().hud_snapshot();
-    assert_eq!(hud.last_month_net_cents, 8_000, "第 2 个月净收支 +¥80");
+    assert_eq!(hud.last_month_net_cents, -32_000, "第 2 个月净收支 −¥320");
     let month2 = &hud.monthly_records[1];
     assert_eq!(
         (
@@ -136,7 +141,7 @@ fn paused_mid_month_keeps_month_tax_and_end_hash() {
             month2.road_upkeep_cents,
             month2.net_cents
         ),
-        (1, 2, 18_000, 0, 0, 10_000, 8_000),
+        (1, 2, 18_000, 0, 0, 50_000, -32_000),
         "暂停后第 2 个月住宅税仍为 ¥180"
     );
 }

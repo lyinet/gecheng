@@ -1,4 +1,4 @@
-//! P0-11 切片 2：E2 下独立评估电网，成长、计税与 S6 口径保持不变。
+//! P0-11 电网连通、负荷分配、断电停产与 S6 回放。
 
 use sim_core::{
     clock::{TICKS_PER_DAY, TICKS_PER_MONTH},
@@ -64,7 +64,7 @@ fn bulldoze(start: TileCoord, end: TileCoord) -> SimCommand {
     SimCommand::BulldozeRect { start, end }
 }
 
-// SetBudget 在 0.0.4.0 才开放。
+// 用同一份城市快照比较不同拨款下的分配结果。
 fn with_budget(engine: &SimEngine, pct: u8) -> PowerGrid {
     let mut state = engine.state().clone();
     state.budget_power = pct;
@@ -334,17 +334,21 @@ fn roadmap_overload_sheds_only_the_new_industry_then_all_industry_at_sixty_perce
 }
 
 #[test]
-fn removing_the_only_road_or_line_warns_despite_city_surplus_and_leaves_e2_intact() {
+fn removing_the_only_road_or_line_stops_tax_despite_city_surplus() {
     for bridge in [road, line] {
         let mut e = fresh();
         apply(&mut e, plant(0, 0));
         apply(&mut e, bridge(at(2, 1), at(4, 1)));
         apply(&mut e, road(at(5, 1), at(5, 1)));
         apply(&mut e, zone(Residential, at(6, 1), at(6, 1)));
-        e.step_ticks(15 * TICKS_PER_DAY);
+        e.step_ticks(15 * TICKS_PER_DAY + 1);
         assert!(!e.power_grid().has_outage);
-        apply(&mut e, bulldoze(at(3, 1), at(3, 1)));
+        assert_eq!(e.state().population, 10);
+        let tax_per_tick = 10 * 2_000 * 9 * 100;
         let tax_before = e.state().acc_tax_r;
+        assert_eq!(tax_before, tax_per_tick);
+        apply(&mut e, bulldoze(at(3, 1), at(3, 1)));
+        assert_eq!(e.state().tiles[index(6, 1)].flags & TILE_FLAG_NO_POWER, 0);
         e.step_ticks(1);
 
         let state = e.state().clone();
@@ -365,12 +369,39 @@ fn removing_the_only_road_or_line_warns_despite_city_surplus_and_leaves_e2_intac
         assert!(grid.has_outage && grid.total_supply >= grid.total_demand);
         assert_eq!(e.state(), &state);
         assert_eq!(e.state_seq(), seq);
-        assert_eq!(state.tiles[index(6, 1)].flags & TILE_FLAG_NO_POWER, 0);
+        assert_ne!(state.tiles[index(6, 1)].flags & TILE_FLAG_NO_POWER, 0);
         assert_eq!(state.population, 10);
-        assert!(state.acc_tax_r > tax_before);
+        assert_eq!(state.acc_tax_r, tax_before, "断电保留常住人口，暂停住宅税");
         apply(&mut e, bridge(at(3, 1), at(3, 1)));
         assert!(!e.power_grid().has_outage);
+        assert_ne!(e.state().tiles[index(6, 1)].flags & TILE_FLAG_NO_POWER, 0);
+        e.step_ticks(1);
+        assert_eq!(e.state().tiles[index(6, 1)].flags & TILE_FLAG_NO_POWER, 0);
+        assert_eq!(e.state().population, 10);
+        assert_eq!(e.state().acc_tax_r, tax_before + tax_per_tick);
     }
+}
+
+#[test]
+fn restoring_between_disconnection_and_next_tick_preserves_dirty_state() {
+    let mut engine = fresh();
+    apply(&mut engine, plant(0, 0));
+    apply(&mut engine, road(at(2, 1), at(5, 1)));
+    apply(&mut engine, zone(Residential, at(6, 1), at(6, 1)));
+    engine.step_ticks(15 * TICKS_PER_DAY + 2);
+    apply(&mut engine, bulldoze(at(3, 1), at(3, 1)));
+    assert!(engine.state().power_topology_dirty);
+    assert!(!engine.state().power_capacity_dirty);
+    let payload = save::encode_state_payload(engine.state()).unwrap();
+    let mut restored =
+        SimEngine::from_state(save::decode_state_payload(&payload).unwrap()).unwrap();
+    assert_eq!(restored.compute_state_hash(), engine.compute_state_hash());
+    assert_eq!(restored.step_ticks(1), engine.step_ticks(1));
+    assert_ne!(
+        restored.state().tiles[index(6, 1)].flags & TILE_FLAG_NO_POWER,
+        0
+    );
+    assert_eq!(restored.compute_state_hash(), engine.compute_state_hash());
 }
 
 #[test]
@@ -655,7 +686,7 @@ fn save_after_demolition_keeps_the_counter_and_replay_matches_after_rebuilding()
 }
 
 #[test]
-fn legacy_payload_keeps_its_hash_and_breaks_missing_sequence_ties_by_id() {
+fn legacy_payload_without_building_order_changes_hash_and_breaks_ties_by_id() {
     let mut e = six_homes();
     e.step_ticks(3 * TICKS_PER_DAY);
     let mut old = serde_json::to_value(e.state()).unwrap();
@@ -665,7 +696,7 @@ fn legacy_payload_keeps_its_hash_and_breaks_missing_sequence_ties_by_id() {
         .unwrap();
     let state = save::decode_state_payload(&serde_json::to_vec(&old).unwrap()).unwrap();
     let mut loaded = SimEngine::from_state(state).unwrap();
-    assert_eq!(loaded.compute_state_hash(), e.compute_state_hash());
+    assert_ne!(loaded.compute_state_hash(), e.compute_state_hash());
     let grid = with_budget(&loaded, 1);
     assert!(grid.tiles[2..7].iter().all(|t| t.powered));
     assert!(!grid.tiles[7].powered);
@@ -678,7 +709,7 @@ fn legacy_payload_keeps_its_hash_and_breaks_missing_sequence_ties_by_id() {
 }
 
 #[test]
-fn e2_opening_standard_matches_all_s6_checkpoints() {
+fn powered_opening_standard_matches_all_s6_checkpoints() {
     let golden: serde_json::Value =
         serde_json::from_str(include_str!("../../../tests/golden/s6.json")).unwrap();
     let script: serde_json::Value = serde_json::from_str(include_str!(
@@ -693,7 +724,7 @@ fn e2_opening_standard_matches_all_s6_checkpoints() {
         .game_data()
         .rules_profile
         .iter()
-        .any(|r| r.id == "E2" && r.enabled));
+        .any(|r| r.id == "E2" && !r.enabled));
     assert_eq!(golden["gameDataHash"], e.game_data().game_data_hash);
     assert_eq!(golden["engineRulesVersion"], save::ENGINE_RULES_VERSION);
     for entry in script["commands"].as_array().unwrap() {
@@ -705,7 +736,9 @@ fn e2_opening_standard_matches_all_s6_checkpoints() {
     }
     for month in [12, 60, 120] {
         e.step_ticks(month * TICKS_PER_MONTH - e.state().tick);
-        assert!(e.power_grid().has_outage);
+        let grid = e.power_grid();
+        assert_eq!((grid.total_supply, grid.total_demand), (1_000, 300));
+        assert!(!grid.has_outage, "第 {month} 月应全城供电");
         assert_eq!(
             e.compute_state_hash(),
             golden["hash_by_month"][month.to_string()],

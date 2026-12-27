@@ -241,21 +241,6 @@ fn unopened_commands_are_unsupported_in_version() {
             },
             "place_building",
         ),
-        (
-            SimCommand::SetTaxRates {
-                r: Some(10),
-                c: None,
-                i: None,
-            },
-            "set_tax_rates",
-        ),
-        (
-            SimCommand::SetBudget {
-                power: Some(80),
-                water: None,
-            },
-            "set_budget",
-        ),
         (SimCommand::AcceptEmergencyAid, "accept_emergency_aid"),
     ];
     for (cmd, feature) in cases {
@@ -271,6 +256,26 @@ fn unopened_commands_are_unsupported_in_version() {
         assert!(dirty.is_empty());
     }
     assert_eq!(engine.state().treasury_cents, INITIAL_TREASURY_CENTS);
+}
+
+#[test]
+fn budget_and_tax_commands_update_state_without_tiles() {
+    let mut engine = fresh();
+    let budget = engine.apply_command(SimCommand::SetBudget {
+        power: Some(60),
+        water: None,
+    });
+    assert!(budget.0.ok && budget.1.is_empty());
+    assert_eq!(engine.state().budget_power, 60);
+    assert!(engine.state().power_capacity_dirty);
+
+    let taxes = engine.apply_command(SimCommand::SetTaxRates {
+        r: Some(12),
+        c: None,
+        i: None,
+    });
+    assert!(taxes.0.ok && taxes.1.is_empty());
+    assert_eq!(engine.state().tax_r, 12);
 }
 
 #[test]

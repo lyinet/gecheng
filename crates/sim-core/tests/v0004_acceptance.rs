@@ -1,11 +1,8 @@
 //! 格城 v0.0.0.4 验收用例（测试工程师，内核层）。
 //!
-//! v0.0.1.0 关闭 E1 后重算期望值：每日名额 3 → 2，10 格住宅第 19 日才满 100 人，
-//! 第 1 个月居民·Tick 13,800 → 13,000、住宅税 ¥82.80 → ¥78.00、净 −¥17.20 → −¥22.00。
-//!
-//! 对应验收单 §2.3 第 1、4、5 条的内核部分：
-//! - 第 1 个月按落成 Tick 计税（E1 关闭后每日开工 2 格，13,000 居民·Tick → ¥78.00）、维护 ¥100、净 −¥22.00；
-//! - 第 2 个月整月 100 人 / 50 格路：税 ¥180、维护 ¥100、净 +¥80；
+//! 对应验收单 §2.3 第 1、4、5 条的内核部分，E2 关闭后由一座燃煤电站接入 50 格道路。
+//! - 第 1 个月按运转 Tick 计税（每日开工 2 格，13,000 居民·Tick → ¥78）、维护 ¥500、净 −¥422；
+//! - 第 2 个月整月 100 人：税 ¥180、维护 ¥500、净 −¥320；
 //! - tick 150 铺 1 格路当月维护 ¥1.00；一格路只存活 1 个 Tick 时当月维护 0 分、余数 20,000 留存；
 //! - 月度表滚动保留最近 12 个月；
 //! - 国库可为负：铺 499 格路 → 月结 −¥898 → 建造 Bankrupt → 拆 10 格返 ¥300 → −¥598；
@@ -16,6 +13,9 @@
 //!
 //! 第 2 条「月中暂停」在壳层假时钟用例 `apps/desktop/src-tauri/tests/v0004_shell.rs`。
 
+mod common;
+
+use common::coal_plant;
 use sim_core::save::{decode_state_payload, encode_state_payload};
 use sim_core::SimEngine;
 use sim_protocol::types::{
@@ -64,6 +64,9 @@ fn tile_at(engine: &SimEngine, x: i32, y: i32) -> &sim_protocol::types::TileSnap
 
 /// 验收 1 的城市：50 格直路 + 路边 10 格住宅区，合计 ¥5,500，国库 ¥44,500。
 fn build_item1_city(engine: &mut SimEngine) {
+    let plant = apply(engine, coal_plant(5, 8));
+    assert!(plant.ok);
+    assert_eq!(plant.total_cost_cents, 800_000);
     let roads = apply(engine, road(5, 10, 54, 10));
     assert!(roads.ok, "50 格路应铺成功：{:?}", roads.error);
     assert_eq!(roads.total_cost_cents, 50 * ROAD_COST);
@@ -72,7 +75,7 @@ fn build_item1_city(engine: &mut SimEngine) {
     assert!(zones.ok, "10 格住宅区应画成功：{:?}", zones.error);
     assert_eq!(zones.total_cost_cents, 10 * ZONE_COST);
 
-    assert_eq!(engine.state().treasury_cents, 4_450_000, "国库 ¥44,500");
+    assert_eq!(engine.state().treasury_cents, 3_650_000, "国库 ¥36,500");
 }
 
 fn record_at(engine: &SimEngine, index: usize) -> (u32, u8, i64, i64, i64, i64, i64) {
@@ -93,9 +96,9 @@ fn item1_first_month_and_second_month_tax() {
     let mut engine = engine();
     build_item1_city(&mut engine);
 
-    // 第 19 天：10 栋住宅全部落成、100 名居民、没有空区划（E1 关闭后名额 2/日）。
+    // 第 19 次日结最后两栋落成，下一 Tick 供电后入住。
     engine.step_ticks(190);
-    assert_eq!(engine.state().population, 100, "第 19 天起 100 名居民");
+    assert_eq!(engine.state().population, 80);
     for x in 5..=14 {
         assert!(
             tile_at(&engine, x, 11).building_id.is_some(),
@@ -103,29 +106,32 @@ fn item1_first_month_and_second_month_tax() {
         );
     }
 
-    // 第 1 个月末（tick 299）：按落成后的 Tick 计税，13,000 居民·Tick → ¥78.00。
-    engine.step_ticks(110);
+    engine.step_ticks(1);
+    assert_eq!(engine.state().population, 100);
+
+    // 第 1 个月末（tick 299）：按运转 Tick 计税，13,000 居民·Tick → ¥78.00。
+    engine.step_ticks(109);
     assert_eq!(engine.state().tick, 300);
     assert_eq!(engine.state().monthly_records.len(), 1);
     assert_eq!(
         record_at(&engine, 0),
-        (1, 1, 7_800, 0, 0, 10_000, -2_200),
-        "第 1 个月：住宅税 ¥78.00、商业/工业 ¥0、维护 ¥100、净 −¥22.00"
+        (1, 1, 7_800, 0, 0, 50_000, -42_200),
+        "第 1 个月：住宅税 ¥78.00、商业/工业 ¥0、维护 ¥500、净 −¥422.00"
     );
-    assert_eq!(engine.hud_snapshot().last_month_net_cents, -2_200);
-    assert_eq!(engine.state().treasury_cents, 4_447_800, "国库 ¥44,478.00");
+    assert_eq!(engine.hud_snapshot().last_month_net_cents, -42_200);
+    assert_eq!(engine.state().treasury_cents, 3_607_800, "国库 ¥36,078.00");
 
-    // 第 2 个月整月 100 人、50 格路：税 ¥180、维护 ¥100、净 +¥80。
+    // 第 2 个月整月 100 人、50 格路：税 ¥180、维护 ¥500、净 −¥320。
     engine.step_ticks(300);
     assert_eq!(engine.state().tick, 600);
     assert_eq!(engine.state().monthly_records.len(), 2);
     assert_eq!(
         record_at(&engine, 1),
-        (1, 2, 18_000, 0, 0, 10_000, 8_000),
-        "第 2 个月：住宅税 ¥180、维护 ¥100、净 +¥80"
+        (1, 2, 18_000, 0, 0, 50_000, -32_000),
+        "第 2 个月：住宅税 ¥180、维护 ¥500、净 −¥320"
     );
-    assert_eq!(engine.hud_snapshot().last_month_net_cents, 8_000);
-    assert_eq!(engine.state().treasury_cents, 4_455_800, "国库 ¥44,558.00");
+    assert_eq!(engine.hud_snapshot().last_month_net_cents, -32_000);
+    assert_eq!(engine.state().treasury_cents, 3_575_800, "国库 ¥35,758.00");
     assert_eq!(engine.state().population, 100);
 }
 

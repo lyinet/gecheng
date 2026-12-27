@@ -126,7 +126,15 @@ fn run_ten_seconds_after(tick_before: u64, service: &mut SimService, clock: &Fak
 fn zone_grows_through_shell_clock_and_population_updates() {
     let clock = FakeClock::default();
     let mut service = service_with_clock(clock.clone());
-    // 暂停时也能画路、画区
+    // 暂停时建电站，沿道路给住宅供电。
+    let plant = service
+        .dispatch(SimCommand::PlaceBuilding {
+            def_id: "power_coal_s".into(),
+            anchor: TileCoord { x: 9, y: 8 },
+            rotation: 0,
+        })
+        .unwrap();
+    assert!(plant.result.ok);
     service
         .dispatch(SimCommand::PlaceRoadPath {
             start: TileCoord { x: 10, y: 10 },
@@ -143,7 +151,7 @@ fn zone_grows_through_shell_clock_and_population_updates() {
         .unwrap();
     assert_eq!(service.full_snapshot("0.0.0.3").unwrap().hud.population, 0);
 
-    // 1x 走 15 秒 = 150 Tick = 15 个游戏日，房屋落成、人口 10
+    // 1x 走 15 秒 = 150 Tick = 15 个游戏日，房屋落成
     service.set_speed(SimSpeed::X1).unwrap();
     run_ten_seconds(&mut service, &clock);
     for _ in 0..100 {
@@ -155,5 +163,12 @@ fn zone_grows_through_shell_clock_and_population_updates() {
     }
     let hud = service.full_snapshot("0.0.0.3").unwrap().hud;
     assert_eq!(hud.tick, 150, "1x 共走 150 Tick");
-    assert_eq!(hud.population, 10, "15 个游戏日后入住 10 人");
+    assert_eq!(hud.population, 0, "日结落成后等待电网重算");
+    clock.advance_ms(100);
+    let due = service.poll_ticks_due();
+    assert_eq!(due, 1);
+    service.advance_ticks(due).unwrap();
+    let hud = service.full_snapshot("0.0.0.3").unwrap().hud;
+    assert_eq!(hud.tick, 151);
+    assert_eq!(hud.population, 10, "下一 Tick 供电后入住 10 人");
 }
