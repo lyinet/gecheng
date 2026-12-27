@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { MockSimBridge, type TileInspection } from "@gecheng/shared-protocol";
-import { createTileInspector, powerHud, type InspectionView } from "../../apps/desktop/src/power-ui";
+import { createTileInspector, powerHud, waterHud, type InspectionView } from "../../apps/desktop/src/power-ui";
 
 const occupied: TileInspection = {
   city_epoch: 2, state_seq: 3, index: 65,
+  water: null,
   power: {
     component_id: 1, supply: 0, demand: 10, allocated: 0, has_outage: true, is_island_outage: true,
     building: { building_id: 66, anchor_index: 65, is_source: false, powered: false, is_unpowered_load: true },
@@ -12,12 +13,16 @@ const occupied: TileInspection = {
 const empty = { ...occupied, index: 0, power: null };
 
 describe("顶栏供需与告警", () => {
-  it("供大于求也按缺电标志或告警数提示，不从供需差值推断原因", async () => {
+  it("供大于求也按缺电标志提示，不从告警数或供需差值推断原因", async () => {
     const { hud } = await new MockSimBridge().getFullSnapshot();
     const surplus = { ...hud, power_supply: 1000, power_demand: 100 };
     expect(powerHud(surplus)).toEqual({ totals: "1000 / 100", warning: null });
     expect(powerHud({ ...surplus, power_outage: true }).warning).toBe("有建筑缺电");
-    expect(powerHud({ ...surplus, alerts_count: 1 }).warning).toBe("有建筑缺电");
+    expect(powerHud({ ...surplus, power_outage: true, alerts_count: 1 }).warning).toBe("有建筑缺电");
+    expect(powerHud({ ...surplus, alerts_count: 1 }).warning).toBeNull();
+    const waterOnly = { ...surplus, power_outage: false, water_outage: true, alerts_count: 1 };
+    expect(powerHud(waterOnly).warning).toBeNull();
+    expect(waterHud(waterOnly).warning).toBe("有建筑缺水");
     expect(powerHud({ ...surplus, power_supply: 0 }).warning).toBeNull();
   });
 });
@@ -48,7 +53,7 @@ describe("电力检查器", () => {
     const change = inspector.select(0);
     expect(rows()).toEqual({});
     await change;
-    expect(publish.mock.lastCall![0]).toEqual({ index: 0, rows: [], message: "此地块暂无电力信息" });
+    expect(publish.mock.lastCall![0]).toEqual({ index: 0, rows: [], waterRows: [], message: "此地块暂无电力信息或供水信息" });
   });
 
   it("旧选择的迟到响应、同格旧刷新、异城响应和关闭后的结果全部丢弃", async () => {
@@ -102,7 +107,7 @@ describe("选中地块的状态帧刷新", () => {
     const pending = inspector.refresh();
     const { tiles } = await new MockSimBridge().getFullSnapshot();
     await inspector.refresh([tiles[65]!]);
-    const cleared = { index: 65, rows: [], message: "此地块暂无电力信息" };
+    const cleared = { index: 65, rows: [], waterRows: [], message: "此地块暂无电力信息或供水信息" };
     expect(publish.mock.lastCall![0]).toEqual(cleared);
     resolve(occupied);
     await pending;
@@ -125,7 +130,7 @@ describe("选中地块的状态帧刷新", () => {
       await inspector.select(65);
       const previous = inspector.refresh();
       await inspector.refresh();
-      expect(publish.mock.lastCall![0]).toEqual({ index: 65, rows: [], message: "此地块暂无电力信息" });
+      expect(publish.mock.lastCall![0]).toEqual({ index: 65, rows: [], waterRows: [], message: "此地块暂无电力信息或供水信息" });
       publish.mockClear();
       finish();
       await previous;

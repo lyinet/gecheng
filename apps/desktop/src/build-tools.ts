@@ -32,30 +32,51 @@ const ROAD_BUILDING_DEF = BUILDINGS_DATA.buildings.find((b) => b.def_id === "roa
 export const ROAD_COST_CENTS = ROAD_BUILDING_DEF?.cost_cents ?? 10_000;
 export const ZONE_COST_CENTS = BUILDINGS_DATA.zone_cost_cents ?? ZONE_UNIT_COST_CENTS;
 
-const COAL_DEF_ID = "power_coal_s";
-function buildingCost(defId: string): number {
+function buildingDef(defId: string) {
   const def = BUILDINGS_DATA.buildings.find((b) => b.def_id === defId);
   if (!def) throw new Error(`缺少建筑定义 ${defId}`);
-  return def.cost_cents;
+  return def;
 }
 
-export const COAL_COST_CENTS = buildingCost(COAL_DEF_ID);
-export const LINE_COST_CENTS = buildingCost("power_line");
-export type PowerTool = "power_coal_s" | "power_line";
+export const FACILITIES = {
+  power_coal_s: { ...buildingDef("power_coal_s"), name: "燃煤电站" },
+  water_tower_s: buildingDef("water_tower_s"),
+};
+export const COAL_COST_CENTS = FACILITIES.power_coal_s.cost_cents;
+export const WATER_TOWER_COST_CENTS = FACILITIES.water_tower_s.cost_cents;
+export const LINE_COST_CENTS = buildingDef("power_line").cost_cents;
+export type FacilityTool = keyof typeof FACILITIES;
+export type UtilityTool = FacilityTool | "power_line";
 export type PathTool = "road" | "power_line";
+export type ZoneTool = "zone_residential" | "zone_commercial" | "zone_industrial";
+export type BuildTool = PathTool | FacilityTool | ZoneTool | "bulldoze";
 
-export function rotatePlant(rotation: number, repeat = false): number {
+export interface ActiveDragSession {
+  tool: BuildTool;
+  start: TileCoord;
+  end: TileCoord;
+  bend: BendDirection;
+  moved: boolean;
+}
+
+export function isFacilityTool(tool: string | null | undefined): tool is FacilityTool {
+  return tool != null && Object.hasOwn(FACILITIES, tool);
+}
+
+export function rotateFacility(rotation: number, repeat = false): number {
   return repeat ? rotation : (rotation + 1) % 4;
 }
 
-export function previewCoalPlant(
+export function previewFacility(
+  tool: FacilityTool,
   anchor: TileCoord,
   rotation: number,
   tiles: ReadonlyMap<number, TileSnapshot>,
   treasuryCents: number,
 ) {
-  const coords = expandRectTiles(anchor, { x: anchor.x + 1, y: anchor.y + 1 });
-  const insufficient = treasuryCents < COAL_COST_CENTS;
+  const { name, footprint: [width, height], cost_cents: cost } = FACILITIES[tool];
+  const coords = expandRectTiles(anchor, { x: anchor.x + width - 1, y: anchor.y + height - 1 });
+  const insufficient = treasuryCents < cost;
   // 先判断整个占地，避免越界的 x 被换算成下一行的有效下标。
   let reason = coords.every((coord) => isInMapBounds(coord)) ? "" : "超出地图边界";
   for (const coord of coords) {
@@ -67,10 +88,10 @@ export function previewCoalPlant(
     else if (tile.terrain !== "plain") reason = "地形不可建造";
   }
   const text = [
-    `燃煤电站 2×2 · 朝向 ${rotation * 90}°（R 旋转）`,
-    formatYuan(COAL_COST_CENTS),
+    `${name} ${width}×${height} · 朝向 ${rotation * 90}°（R 旋转）`,
+    formatYuan(cost),
     reason,
-    insufficient ? formatShortfall(COAL_COST_CENTS, treasuryCents) : "",
+    insufficient ? formatShortfall(cost, treasuryCents) : "",
   ].filter(Boolean).join(" · ");
   const invalid = !!reason || insufficient;
   const items: PreviewTileItem[] = coords.map((coord) => ({
@@ -118,13 +139,20 @@ export function previewBulldoze(
     unitRoadCostCents: ROAD_COST_CENTS,
     unitLineCostCents: LINE_COST_CENTS,
     plantCostCents: COAL_COST_CENTS,
+    waterTowerCostCents: WATER_TOWER_COST_CENTS,
   });
   const removable = new Set(summary.removableTiles.map((coord) => coordToTileIndex(coord)));
   const items: PreviewTileItem[] = summary.removableTiles.map((coord) => ({ coord, status: "bulldoze" }));
   for (const coord of expandRectTiles(start, end)) {
     if (!removable.has(coordToTileIndex(coord))) items.push({ coord, status: "invalid" });
   }
-  return { ...summary, items };
+  // 预览可能补齐框外的电站格，命令仍只发送原始选区。
+  const command = { type: "BulldozeRect", start, end } as const;
+  const facilities = [
+    summary.hasCore2x2 && "整座核心设施",
+    summary.hasWaterTower && FACILITIES.water_tower_s.name,
+  ].filter(Boolean).join("和");
+  return { ...summary, items, command, facilities };
 }
 
 /** 小选区立即拆除，需确认的选区只有在明确确认时才派发一次。 */
@@ -141,27 +169,84 @@ export function requestBulldoze(needsConfirm: boolean, dispatch: () => void) {
   };
 }
 
-export function powerCommand(
-  tool: PowerTool,
+/** 同步处理按键和指针事件，避免在 React 更新前重复结算同一手势。 */
+export function createBuildInput() {
+  let rotation = 0;
+  let drag: ActiveDragSession | null = null;
+  let pending: ReturnType<typeof requestBulldoze> = null;
+
+  function finishConfirm(confirmed = false) {
+    const resolve = pending;
+    pending = null;
+    resolve?.(confirmed);
+  }
+
+  return {
+    get rotation() { return rotation; },
+    get drag() { return drag; },
+    get awaitingConfirm() { return pending !== null; },
+    reset() {
+      drag = null;
+      rotation = 0;
+      finishConfirm();
+    },
+    rotate(repeat: boolean) {
+      rotation = rotateFacility(rotation, repeat);
+    },
+    start(tool: BuildTool, coord: TileCoord) {
+      // 确认期间的下一次点击只取消旧选区，不能在松手时顺带拆掉另一格。
+      if (pending) {
+        finishConfirm();
+        return null;
+      }
+      drag = { tool, start: coord, end: coord, bend: "horizontal_first", moved: false };
+      return drag;
+    },
+    move(coord: TileCoord | null) {
+      if (!drag || (coord && coord.x === drag.end.x && coord.y === drag.end.y)) return null;
+      // 一旦离开按下格，即使回到起点松手也不再算单击。
+      drag.moved = true;
+      if (!coord) return null;
+      drag.end = coord;
+      return drag;
+    },
+    end() {
+      const session = drag;
+      drag = null;
+      return session;
+    },
+    bulldoze(needsConfirm: boolean, dispatch: () => void) {
+      pending = requestBulldoze(needsConfirm, dispatch);
+      return pending !== null;
+    },
+    finishConfirm,
+  };
+}
+
+export function utilityCommand(
+  tool: UtilityTool,
   start: TileCoord,
   end: TileCoord | null,
   bend: BendDirection,
   rotation: number,
+  moved = false,
 ): SimCommand | null {
   if (!end) return null;
   if (tool === "power_line") return { type: "PlacePowerLinePath", start, end, bend };
-  // 电站只响应同格单击，拖至其他格松手不建造。
-  if (start.x !== end.x || start.y !== end.y) return null;
-  return { type: "PlaceBuilding", def_id: COAL_DEF_ID, anchor: start, rotation };
+  // 设施只响应同格单击，拖至其他格松手不建造。
+  if (moved || start.x !== end.x || start.y !== end.y) return null;
+  return { type: "PlaceBuilding", def_id: tool, anchor: start, rotation };
 }
 
-export function powerFeedback(tool: PowerTool, result: CommandResult): ToastMessage {
+export function utilityFeedback(tool: UtilityTool, result: CommandResult): ToastMessage {
   const rejected = result.rejected_tiles[0];
   const reason = rejected ? describeRejectedReason(rejected.reason, tool) : "";
   if (!result.ok || result.accepted_tiles.length === 0) {
     return { text: reason || describeCommandError(result), tone: "error" };
   }
-  const action = tool === "power_coal_s" ? "已建造燃煤电站" : `已铺设 ${result.accepted_tiles.length} 格高压线`;
+  const action = tool === "power_line"
+    ? `已铺设 ${result.accepted_tiles.length} 格高压线`
+    : `已建造${FACILITIES[tool].name}`;
   const skipped = rejected ? ` · 跳过 ${result.rejected_tiles.length} 格（${reason}）` : "";
   return {
     text: `${action}（花费 ${formatYuan(result.total_cost_cents)}）${skipped}`,
@@ -169,14 +254,19 @@ export function powerFeedback(tool: PowerTool, result: CommandResult): ToastMess
   };
 }
 
-export function describeRejectedReason(reason: RejectedTile["reason"], powerTool?: PowerTool): string {
+// 兼容已有电力工具调用方。
+export type PowerTool = "power_coal_s" | "power_line";
+export const previewCoalPlant = previewFacility.bind(null, "power_coal_s");
+export { rotateFacility as rotatePlant, utilityCommand as powerCommand, utilityFeedback as powerFeedback };
+
+export function describeRejectedReason(reason: RejectedTile["reason"], tool?: UtilityTool): string {
   switch (reason) {
     case "occupied":
-      return powerTool ? "地块已占用，无法重复建造" : "该地块已有道路或建筑，无法重复铺设";
+      return tool ? "地块已占用，无法重复建造" : "该地块已有道路或建筑，无法重复铺设";
     case "invalid_terrain":
-      return powerTool ? "该地形不可建造" : "该地形不可铺设道路";
+      return tool ? "该地形不可建造" : "该地形不可铺设道路";
     case "out_of_bounds":
-      return powerTool ? "超出地图边界，无法建造" : "超出地图边界，无法铺设道路";
+      return tool ? "超出地图边界，无法建造" : "超出地图边界，无法铺设道路";
     case "unknown_def":
       return "未知建筑定义";
     case "locked":

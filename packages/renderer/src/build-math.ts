@@ -128,9 +128,10 @@ export interface RoadCostPreview {
 export interface BulldozeConfirmOptions {
   /** 单格道路实付造价（分，默认 10_000） */
   unitRoadCostCents?: number;
-  /** 高压线每格和整座电站的配置造价（分），旧调用未传的项目不计返款。 */
+  /** 高压线每格、电站和水塔每座的配置造价（分），未传的项目不计返款。 */
   unitLineCostCents?: number;
   plantCostCents?: number;
+  waterTowerCostCents?: number;
   /** 触发轻确认的可拆格数阈值（默认 5） */
   threshold?: number;
   /** 地图宽度（默认 64） */
@@ -162,6 +163,8 @@ export interface BulldozeConfirmResult {
   removableCount: number;
   /** 框内是否包含 2×2 核心设施 */
   hasCore2x2: boolean;
+  /** 1×1 市政水塔也需单独确认 */
+  hasWaterTower: boolean;
   /** 预计拆除返还金额（分，向下取整） */
   refundCents: number;
   /** 所有可拆除地块的坐标 */
@@ -438,7 +441,7 @@ export function resolveTileVisualKind(tile: TileSnapshot): TileVisualState {
 
 /**
  * 判定推土机框选是否需要弹轻确认，并统计可拆格数与预计返还
- * 触发条件：可拆格 ≥ 5，或框内命中任一 2×2 核心设施（按快照 def_id 判断）
+ * 触发条件：可拆格 ≥ 5，或框内命中任一 2×2 核心设施或水塔
  */
 export function needsBulldozeConfirm(
   start: TileCoord,
@@ -454,10 +457,11 @@ export function needsBulldozeConfirm(
   const resolveTile = createTileResolver(tiles, mapWidth);
   const rectCoords = expandRectTiles(start, end);
   const refund = (cost = 0) => Math.floor((cost * ROAD_REFUND_RATE_PERCENT) / 100);
-  const plantIds = new Set<number>();
+  const facilityIds = new Set<number>();
 
   const removableTiles: TileCoord[] = [];
   let hasCore2x2 = false;
+  let hasWaterTower = false;
   let refundCents = 0;
 
   for (const coord of rectCoords) {
@@ -473,19 +477,24 @@ export function needsBulldozeConfirm(
       removableTiles.push(coord);
       if (tile.occupancy === "road") refundCents += refund(unitRoadCostCents);
       if (tile.occupancy === "power_line") refundCents += refund(options.unitLineCostCents);
-      if (tile.def_id === "power_coal_s" && tile.building_id !== null) {
-        plantIds.add(tile.building_id);
+      const tower = tile.def_id === "water_tower_s";
+      if (tower) hasWaterTower = true;
+      if (
+        (tower || tile.def_id === "power_coal_s") &&
+        tile.building_id !== null && !facilityIds.has(tile.building_id)
+      ) {
+        facilityIds.add(tile.building_id);
+        refundCents += refund(tower ? options.waterTowerCostCents : options.plantCostCents);
       }
     }
   }
 
-  // 内核命中任一格时拆整座。按建筑 ID 补齐框外格，返款只计一次。
-  if (plantIds.size > 0) {
-    refundCents += plantIds.size * refund(options.plantCostCents);
+  // 内核命中电站任一格时拆整座。按建筑 ID 补齐框外格，不再计返款。
+  if (hasCore2x2 && facilityIds.size > 0) {
     const selected = new Set(removableTiles.map((coord) => coordToTileIndex(coord, mapWidth)));
     for (const tile of tiles.values()) {
       if (!tile || tile.def_id !== "power_coal_s" || tile.building_id === null) continue;
-      if (plantIds.has(tile.building_id) && !selected.has(tile.index)) {
+      if (facilityIds.has(tile.building_id) && !selected.has(tile.index)) {
         selected.add(tile.index);
         removableTiles.push({ x: tile.index % mapWidth, y: Math.floor(tile.index / mapWidth) });
       }
@@ -493,12 +502,13 @@ export function needsBulldozeConfirm(
   }
 
   const removableCount = removableTiles.length;
-  const needsConfirm = removableCount >= threshold || hasCore2x2;
+  const needsConfirm = removableCount >= threshold || hasCore2x2 || hasWaterTower;
 
   return {
     needsConfirm,
     removableCount,
     hasCore2x2,
+    hasWaterTower,
     refundCents,
     removableTiles,
   };

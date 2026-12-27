@@ -8,5 +8,5 @@ export function queryError(reason: unknown): Error {
     }
     return error;
   }
-  return new Error(typeof reason === "string" ? reason : "电力查询失败");
+  return new Error(typeof reason === "string" ? reason : "查询失败");
 }

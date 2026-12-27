@@ -12,7 +12,7 @@ import { createSimBridge } from "../../apps/desktop/src/bridge/create-bridge";
 import { HttpSimBridge } from "../../apps/desktop/src/bridge/http-bridge";
 import { TauriSimBridge } from "../../apps/desktop/src/bridge/tauri-bridge";
 
-const tile: TileInspection = { city_epoch: 7, state_seq: 12, index: 4095, power: null };
+const tile: TileInspection = { city_epoch: 7, state_seq: 12, index: 4095, power: null, water: null };
 
 function packet() {
   const bytes = new Uint8Array(4108);
@@ -63,7 +63,7 @@ describe("三种桥接的只读查询", () => {
     for (const index of [-1, 4096, 3.5, NaN, Infinity, "0" as unknown as number]) {
       await expect(bridge.inspectTile(index)).rejects.toThrow(/0\.\.4095/);
     }
-    await expect(bridge.getOverlay("water" as OverlayLayer)).rejects.toThrow(/power/);
+    await expect(bridge.getOverlay("heat" as OverlayLayer)).rejects.toThrow(/power.*water/);
     expect(invoke).not.toHaveBeenCalled();
     expect(fetch).not.toHaveBeenCalled();
     if ("getStats" in bridge) expect(bridge.getStats().invokeCount).toBe(0);

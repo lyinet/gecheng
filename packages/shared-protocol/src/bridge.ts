@@ -21,7 +21,7 @@ export type Unsubscribe = () => void;
 export interface SimBridge {
   getFullSnapshot(): Promise<FullSnapshot>;
   inspectTile(index: number): Promise<TileInspection>;
-  getOverlay(layer: OverlayLayer): Promise<PowerOverlay>;
+  getOverlay(layer: OverlayLayer): Promise<OverlaySnapshot>;
   dispatch(command: SimCommand): Promise<CommandResult>;
   setSpeed(speed: SimSpeed): Promise<StateFrame>;
   subscribeState(onFrame: (frame: StateFrame) => void): Promise<Unsubscribe>;
@@ -59,6 +59,9 @@ export interface FpsStats {
 export interface IpcStats {
   mode: "tauri" | "mock" | "http";
   invokeCount: number;
+  /** mock 包装按图层记录只读查询次数。 */
+  powerOverlayCount?: number;
+  waterOverlayCount?: number;
   dispatchCount: number;
   fullSnapshotCount: number;
   stateFrameCount: number;
@@ -94,7 +97,9 @@ export interface MockSimBridgeController {
   ): void;
   /** 设置只读查询的预置结果，传 null 恢复空结果。 */
   setTileInspection(value: TileInspection | null): void;
-  setPowerOverlay(value: PowerOverlay | null): void;
+  /** 可直接注入原始响应，读取时与真实桥使用同一解码器。 */
+  setPowerOverlay(value: PowerOverlay | OverlayBytes | null): void;
+  setWaterOverlay(value: OverlaySnapshot | OverlayBytes | null): void;
   /** 手动推送一帧状态（用于验证 state_seq 跳号全量兜底或断流恢复） */
   emitStateFrame(frame: StateFrame): void;
   /** 重置 Mock 城市状态并可选指定初始国库（单位：分） */
@@ -111,11 +116,13 @@ export function assertSafeInteger(value: number, fieldName: string): number {
   return value;
 }
 
-export interface PowerOverlay {
+export interface OverlaySnapshot {
   city_epoch: number;
   state_seq: number;
   cells: Uint8Array;
 }
+
+export type PowerOverlay = OverlaySnapshot;
 
 export function assertTileIndex(index: number): void {
   if (!Number.isInteger(index) || index < 0 || index >= TILE_COUNT) {
@@ -124,7 +131,9 @@ export function assertTileIndex(index: number): void {
 }
 
 export function assertOverlayLayer(layer: OverlayLayer): void {
-  if (layer !== "power") throw new RangeError('图层 layer 只支持 "power"');
+  if (layer !== "power" && layer !== "water") {
+    throw new RangeError('图层 layer 只支持 "power" 或 "water"');
+  }
 }
 
 export function validateTileInspection(value: TileInspection): TileInspection {
@@ -132,26 +141,29 @@ export function validateTileInspection(value: TileInspection): TileInspection {
   if (value.power?.building) {
     assertSafeInteger(value.power.building.building_id, "BuildingPowerInspection.building_id");
   }
+  if (value.water?.building) {
+    assertSafeInteger(value.water.building.building_id, "BuildingWaterInspection.building_id");
+  }
   return value;
 }
 
 export type OverlayBytes = ArrayBuffer | Uint8Array | number[];
 
 /** 保留视图偏移，按小端读取头部。城市纪元由使用结果的调用方核对。 */
-export function parsePowerOverlay(raw: OverlayBytes): PowerOverlay {
+export function parseOverlay(raw: OverlayBytes): OverlaySnapshot {
   if (!(raw instanceof ArrayBuffer) && !(raw instanceof Uint8Array) && !Array.isArray(raw)) {
-    throw new TypeError("电力图层必须是 ArrayBuffer、Uint8Array 或字节数组");
+    throw new TypeError("图层必须是 ArrayBuffer、Uint8Array 或字节数组");
   }
   const expected = OVERLAY_HEADER_BYTES + TILE_COUNT;
   const length = Array.isArray(raw) ? raw.length : raw.byteLength;
   if (length !== expected) {
-    throw new RangeError(`电力图层长度应为 ${expected} 字节，收到 ${length} 字节`);
+    throw new RangeError(`图层长度应为 ${expected} 字节，收到 ${length} 字节`);
   }
   // Uint8Array 构造器会静默截断小数、回绕越界值并把空槽填零。
   if (Array.isArray(raw)) {
     for (const byte of raw) {
       if (!Number.isInteger(byte) || byte < 0 || byte > 255) {
-        throw new TypeError("电力图层数组包含无效字节");
+        throw new TypeError("图层数组包含无效字节");
       }
     }
   }
@@ -159,10 +171,12 @@ export function parsePowerOverlay(raw: OverlayBytes): PowerOverlay {
   const header = new DataView(bytes.buffer, bytes.byteOffset, OVERLAY_HEADER_BYTES);
   return {
     city_epoch: header.getUint32(0, true),
-    state_seq: assertSafeInteger(Number(header.getBigUint64(4, true)), "PowerOverlay.state_seq"),
+    state_seq: assertSafeInteger(Number(header.getBigUint64(4, true)), "OverlaySnapshot.state_seq"),
     cells: bytes.subarray(OVERLAY_HEADER_BYTES),
   };
 }
+
+export { parseOverlay as parsePowerOverlay };
 
 /**
  * 复核 FullSnapshot 内所有 64 位整数字段

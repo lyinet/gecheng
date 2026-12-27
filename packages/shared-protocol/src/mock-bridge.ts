@@ -9,20 +9,37 @@ import type {
   StateFrame,
   TileSnapshot,
 } from "./generated";
-import { MAP_HEIGHT, MAP_WIDTH, TILE_COUNT } from "./generated";
+import { MAP_HEIGHT, MAP_WIDTH, OVERLAY_HEADER_BYTES, TILE_COUNT } from "./generated";
 import {
   assertOverlayLayer,
   assertSafeInteger,
   assertTileIndex,
+  parseOverlay,
   validateTileInspection,
   type MockSimBridgeController,
-  type PowerOverlay,
+  type OverlayBytes,
+  type OverlaySnapshot,
   type SimBridge,
   type Unsubscribe,
 } from "./bridge";
 
 /** 默认开局国库：¥50,000（单位：分，仅用于场景初始快照注入） */
 const DEFAULT_TREASURY_CENTS = 5_000_000;
+
+/** 兼容已有快照预置。写入小端头前防止 DataView 静默截断或回绕。 */
+function mockOverlayPacket(epoch: number, seq: number, cells?: Uint8Array): Uint8Array {
+  if (!Number.isInteger(epoch) || epoch < 0 || epoch > 0xffff_ffff) {
+    throw new RangeError("OverlaySnapshot.city_epoch 必须是 u32");
+  }
+  assertSafeInteger(seq, "OverlaySnapshot.state_seq");
+  if (seq < 0) throw new RangeError("OverlaySnapshot.state_seq 不能为负");
+  const bytes = new Uint8Array(OVERLAY_HEADER_BYTES + TILE_COUNT);
+  const header = new DataView(bytes.buffer);
+  header.setUint32(0, epoch, true);
+  header.setBigUint64(4, BigInt(seq), true);
+  if (cells) bytes.set(cells, OVERLAY_HEADER_BYTES);
+  return bytes;
+}
 
 export interface MockSimBridgeOptions {
   /** 预设场景名（可通过 URL 参数 ?e2e=1&scenario=low_funds 传入） */
@@ -85,7 +102,7 @@ export class MockSimBridge implements SimBridge {
   private tiles: TileSnapshot[];
   private listeners = new Set<(frame: StateFrame) => void>();
   private inspection: TileInspection | null = null;
-  private overlay: PowerOverlay | null = null;
+  private readonly overlays = new Map<OverlayLayer, OverlayBytes>();
   private nextOverride:
     | CommandResult
     | ((command: SimCommand, current: FullSnapshot) => CommandResult)
@@ -106,16 +123,8 @@ export class MockSimBridge implements SimBridge {
       setTileInspection: (value) => {
         this.inspection = structuredClone(value);
       },
-      setPowerOverlay: (value) => {
-        if (value && !(value.cells instanceof Uint8Array)) {
-          throw new TypeError("电力图层 cells 必须是 Uint8Array");
-        }
-        if (value && value.cells.length !== TILE_COUNT) {
-          throw new RangeError(`电力图层需要 ${TILE_COUNT} 格`);
-        }
-        if (value) assertSafeInteger(value.state_seq, "PowerOverlay.state_seq");
-        this.overlay = structuredClone(value);
-      },
+      setPowerOverlay: (value) => this.setOverlay("power", value),
+      setWaterOverlay: (value) => this.setOverlay("water", value),
       emitStateFrame: (frame) => {
         this.emitFrame(frame);
       },
@@ -129,7 +138,7 @@ export class MockSimBridge implements SimBridge {
         this.tiles = createInitialTiles();
         this.nextOverride = null;
         this.inspection = null;
-        this.overlay = null;
+        this.overlays.clear();
       },
     };
   }
@@ -195,10 +204,26 @@ export class MockSimBridge implements SimBridge {
     return { city_epoch: this.cityEpoch, state_seq: this.stateSeq, index, power: null, water: null };
   }
 
-  async getOverlay(layer: OverlayLayer): Promise<PowerOverlay> {
+  private setOverlay(layer: OverlayLayer, value: OverlaySnapshot | OverlayBytes | null): void {
+    if (value === null) {
+      this.overlays.delete(layer);
+      return;
+    }
+    if (value instanceof ArrayBuffer || value instanceof Uint8Array || Array.isArray(value)) {
+      this.overlays.set(layer, structuredClone(value));
+      return;
+    }
+    if (!(value.cells instanceof Uint8Array)) throw new TypeError("图层 cells 必须是 Uint8Array");
+    if (value.cells.length !== TILE_COUNT) throw new RangeError(`图层需要 ${TILE_COUNT} 格`);
+    this.overlays.set(layer, mockOverlayPacket(value.city_epoch, value.state_seq, value.cells));
+  }
+
+  async getOverlay(layer: OverlayLayer): Promise<OverlaySnapshot> {
     assertOverlayLayer(layer);
-    if (this.overlay) return { ...this.overlay, cells: this.overlay.cells.slice() };
-    return { city_epoch: this.cityEpoch, state_seq: this.stateSeq, cells: new Uint8Array(TILE_COUNT) };
+    const packet = this.overlays.get(layer);
+    return parseOverlay(packet === undefined
+      ? mockOverlayPacket(this.cityEpoch, this.stateSeq)
+      : structuredClone(packet));
   }
 
   async setSpeed(speed: SimSpeed): Promise<StateFrame> {

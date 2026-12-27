@@ -26,6 +26,7 @@ import {
   type FpsStats,
   type FullSnapshot,
   type HudSnapshot,
+  type SimCommand,
   type SimSpeed,
   type SimcityDebugApi,
   type StateFrame,
@@ -37,23 +38,29 @@ import { createSimBridge, type BridgeBundle } from "./bridge/create-bridge";
 import {
   BUILDINGS_DATA,
   COAL_COST_CENTS,
+  FACILITIES,
   LINE_COST_CENTS,
   ROAD_COST_CENTS,
+  WATER_TOWER_COST_CENTS,
   ZONE_COST_CENTS,
+  createBuildInput,
   describeCommandError,
   describeRejectedReason,
   flipBend,
-  powerCommand,
-  powerFeedback,
+  isFacilityTool,
   previewBulldoze,
-  previewCoalPlant,
+  previewFacility,
   previewPath,
-  requestBulldoze,
-  rotatePlant,
-  type PowerTool,
+  utilityCommand,
+  utilityFeedback,
+  type ActiveDragSession,
+  type BuildTool,
+  type FacilityTool,
   type ToastMessage,
+  type ZoneTool,
 } from "./build-tools";
-import { createPowerOverlayController, createTileInspector, powerHud, type InspectionView } from "./power-ui";
+import { createPowerOverlayController, createTileInspector, type InspectionView } from "./power-ui";
+import { TileInspectorPanel, UtilityHud } from "./utility-panels";
 
 declare global {
   interface Window {
@@ -61,8 +68,6 @@ declare global {
   }
 }
 
-type ZoneTool = "zone_residential" | "zone_commercial" | "zone_industrial";
-type BuildTool = "road" | PowerTool | ZoneTool | "bulldoze";
 type ActiveTool = "none" | BuildTool;
 
 interface ZoneToolMeta {
@@ -132,6 +137,13 @@ const TOOL_BUTTONS: ReadonlyArray<{
     testId: "tool-power-line",
     buttonClass: "tool-button-power",
   },
+  {
+    tool: "water_tower_s",
+    label: `市政水塔（${formatYuan(WATER_TOWER_COST_CENTS)}）`,
+    modeLabel: "市政水塔",
+    testId: "tool-water-tower",
+    buttonClass: "tool-button-water",
+  },
   ...ZONE_TOOL_METAS.map((meta) => ({
     ...meta,
     label: `${meta.label}（${formatYuan(ZONE_COST_CENTS)}）`,
@@ -169,13 +181,6 @@ interface HoverReadout {
   summary: string;
 }
 
-interface ActiveDragSession {
-  tool: BuildTool;
-  start: TileCoord;
-  end: TileCoord;
-  bend: BendDirection;
-}
-
 interface BuildPreviewBanner {
   tool: BuildTool;
   text: string;
@@ -186,9 +191,8 @@ interface BuildPreviewBanner {
 }
 
 interface PendingBulldozeConfirm {
-  resolve: (confirmed: boolean) => void;
   removableCount: number;
-  hasCore2x2: boolean;
+  facilities: string;
   refundCents: number;
   anchorX: number;
   anchorY: number;
@@ -262,13 +266,13 @@ function evaluateLocalHover(
               : tile?.terrain === "water"
                 ? "水域"
                 : "空地（平原）";
-    const powerLabel = tile?.occupancy === "power_line"
+    const utilityLabel = tile?.occupancy === "power_line"
       ? "高压线"
-      : tile?.def_id === "power_coal_s" ? "燃煤电站" : null;
+      : isFacilityTool(tile?.def_id) ? FACILITIES[tile.def_id].name : null;
     return {
       coord,
       status: "inspect",
-      summary: `(${coord.x}, ${coord.y}) · ${powerLabel ?? label}`,
+      summary: `(${coord.x}, ${coord.y}) · ${utilityLabel ?? label}`,
     };
   }
 
@@ -353,12 +357,10 @@ export function App() {
   const [inspection, setInspection] = useState<InspectionView | null>(null);
   const powerOverlayRef = useRef<ReturnType<typeof createPowerOverlayController> | null>(null);
   const [powerOverlayEnabled, setPowerOverlayEnabled] = useState(false);
-  const rotationRef = useRef(0);
+  const [buildInput] = useState(createBuildInput);
   const hudRef = useRef<HudSnapshot | null>(null);
   const tileCacheRef = useRef<Map<number, TileSnapshot>>(new Map());
   const hoveredCoordRef = useRef<TileCoord | null>(null);
-  const dragSessionRef = useRef<ActiveDragSession | null>(null);
-  const pendingConfirmRef = useRef<PendingBulldozeConfirm | null>(null);
   const lastRunningSpeedRef = useRef<RunningSimSpeed>("x1");
   const handleStateFrameRef = useRef<((frame: StateFrame) => void) | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -394,25 +396,25 @@ export function App() {
     [isE2e],
   );
 
-  const showPlantPreview = useCallback((coord: TileCoord | null) => {
+  const showFacilityPreview = useCallback((tool: FacilityTool, coord: TileCoord | null) => {
     if (!coord) {
       viewportRef.current?.setPreviewTiles([]);
       setPreviewBanner(null);
       return;
     }
-    const rotation = rotationRef.current;
-    const { items, text, invalid, insufficient } = previewCoalPlant(
-      coord, rotation, tileCacheRef.current, hudRef.current?.treasury_cents ?? 0,
+    const rotation = buildInput.rotation;
+    const { items, text, invalid, insufficient } = previewFacility(
+      tool, coord, rotation, tileCacheRef.current, hudRef.current?.treasury_cents ?? 0,
     );
     viewportRef.current?.setPreviewTiles(items);
-    setPreviewBanner({ tool: "power_coal_s", rotation, text, invalid, insufficient });
-  }, []);
+    setPreviewBanner({ tool, rotation, text, invalid, insufficient });
+  }, [buildInput]);
 
   const refreshHoverPreview = useCallback((coord: TileCoord | null, tool: ActiveTool) => {
     hoveredCoordRef.current = coord;
-    if (tool === "power_coal_s") {
+    if (isFacilityTool(tool)) {
       setHoverReadout(null);
-      showPlantPreview(coord);
+      showFacilityPreview(tool, coord);
       return;
     }
     const readout = evaluateLocalHover(coord, tool, tileCacheRef.current, hudRef.current);
@@ -424,7 +426,7 @@ export function App() {
         tool === "road" || tool === "power_line" || getZoneToolMeta(tool) !== null ? "valid" : "inspect",
       );
     }
-  }, [showPlantPreview]);
+  }, [showFacilityPreview]);
 
   /** 按当前拖拽会话刷新画布多格预览与 DOM 预览条（纯本地计算，零 IPC） */
   const syncDragPreview = useCallback((session: ActiveDragSession | null) => {
@@ -437,8 +439,8 @@ export function App() {
     const tileCache = tileCacheRef.current;
     const treasuryCents = hudRef.current?.treasury_cents ?? 0;
 
-    if (session.tool === "power_coal_s") {
-      showPlantPreview(session.end);
+    if (isFacilityTool(session.tool)) {
+      showFacilityPreview(session.tool, session.end);
       return;
     }
     if (session.tool === "road" || session.tool === "power_line") {
@@ -481,40 +483,29 @@ export function App() {
       text: `推土机框选 · 可拆 ${summary.removableCount} 格 · 预计返还 ${formatYuan(summary.refundCents)}${confirmSuffix}`,
       insufficient: false,
     });
-  }, [showPlantPreview]);
+  }, [showFacilityPreview]);
 
   const finishPendingConfirm = useCallback((confirmed = false) => {
-    const current = pendingConfirmRef.current;
-    pendingConfirmRef.current = null;
-    current?.resolve(confirmed);
+    buildInput.finishConfirm(confirmed);
     setPendingConfirm(null);
-    if (!dragSessionRef.current) {
+    if (!buildInput.drag) {
       viewportRef.current?.setPreviewTiles([]);
     }
-  }, []);
+  }, [buildInput]);
 
-  const cancelDragAndExitTool = useCallback(
-    (exitTool: boolean) => {
-      viewportRef.current?.cancelActiveBuildDrag();
-      dragSessionRef.current = null;
-      syncDragPreview(null);
-      if (exitTool && activeToolRef.current !== "none") {
-        setActiveTool("none");
-      }
-    },
-    [syncDragPreview],
-  );
+  const resetBuildInput = useCallback(() => {
+    viewportRef.current?.cancelActiveBuildDrag();
+    buildInput.reset();
+    setPendingConfirm(null);
+    syncDragPreview(null);
+  }, [buildInput, syncDragPreview]);
 
   /** 执行推土机拆除指令（不需确认或点击确认按钮后调用） */
   const dispatchBulldozeRect = useCallback(
-    async (start: TileCoord, end: TileCoord) => {
+    async (command: Extract<SimCommand, { type: "BulldozeRect" }>) => {
       const bundle = bridgeBundleRef.current;
       if (!bundle) return;
-      const result = await bundle.bridge.dispatch({
-        type: "BulldozeRect",
-        start,
-        end,
-      });
+      const result = await bundle.bridge.dispatch(command);
 
       if (!result.ok && result.error) {
         showToast({ text: describeCommandError(result), tone: "error" });
@@ -544,13 +535,10 @@ export function App() {
 
   const selectTool = useCallback(
     (target: ActiveTool) => {
-      finishPendingConfirm();
-      if (dragSessionRef.current) {
-        cancelDragAndExitTool(false);
-      }
+      resetBuildInput();
       setActiveTool((prev) => (prev === target ? "none" : target));
     },
-    [cancelDragAndExitTool, finishPendingConfirm],
+    [resetBuildInput],
   );
 
   /** 通过 SimBridge 切换模拟倍速，高亮严格由内核回推帧驱动 */
@@ -575,12 +563,11 @@ export function App() {
 
   // 同步当前工具模式至渲染视口，并刷新悬停红绿反馈
   useEffect(() => {
-    if (activeToolRef.current === "power_coal_s") showPlantPreview(null);
     if (activeTool !== "none") inspectorRef.current?.clear();
     activeToolRef.current = activeTool;
     viewportRef.current?.setInteractionMode(activeTool === "none" ? "inspect" : "build");
     refreshHoverPreview(hoveredCoordRef.current, activeTool);
-  }, [activeTool, refreshHoverPreview, showPlantPreview]);
+  }, [activeTool, refreshHoverPreview]);
 
   // 右侧抽屉展开/收起改变主画布宽度时，立即同步 Three.js 画布尺寸与正交投影比例
   useEffect(() => {
@@ -612,44 +599,38 @@ export function App() {
       }
 
       if (
-        activeToolRef.current === "power_coal_s" &&
+        isFacilityTool(activeToolRef.current) &&
         (event.code === "KeyR" || event.key.toLowerCase() === "r") &&
         !event.ctrlKey && !event.metaKey && !event.altKey && !isEditableTarget(event.target)
       ) {
         event.preventDefault();
-        const rotation = rotatePlant(rotationRef.current, event.repeat);
-        if (rotation !== rotationRef.current) {
-          rotationRef.current = rotation;
-          showPlantPreview(hoveredCoordRef.current);
+        buildInput.rotate(event.repeat);
+        if (!event.repeat) {
+          showFacilityPreview(activeToolRef.current, hoveredCoordRef.current);
         }
         return;
       }
 
       if (event.key === "Tab") {
-        const session = dragSessionRef.current;
+        const session = buildInput.drag;
         if (session && (session.tool === "road" || session.tool === "power_line")) {
           event.preventDefault();
           if (event.repeat) return;
-          const updated: ActiveDragSession = { ...session, bend: flipBend(session.bend) };
-          dragSessionRef.current = updated;
-          syncDragPreview(updated);
+          session.bend = flipBend(session.bend);
+          syncDragPreview(session);
         }
         return;
       }
 
       if (event.key === "Escape" && !event.repeat) {
-        if (dragSessionRef.current) {
-          event.preventDefault();
-          cancelDragAndExitTool(true);
-          return;
-        }
-        if (pendingConfirmRef.current) {
+        if (buildInput.awaitingConfirm) {
           event.preventDefault();
           finishPendingConfirm();
           return;
         }
         if (activeToolRef.current !== "none") {
-          setActiveTool("none");
+          event.preventDefault();
+          selectTool("none");
         } else {
           inspectorRef.current?.clear();
         }
@@ -659,7 +640,7 @@ export function App() {
     return () => {
       window.removeEventListener("keydown", handleKeyDown, { capture: true });
     };
-  }, [cancelDragAndExitTool, finishPendingConfirm, handleSelectSpeed, showPlantPreview, syncDragPreview]);
+  }, [buildInput, finishPendingConfirm, handleSelectSpeed, selectTool, showFacilityPreview, syncDragPreview]);
 
   // 初始化 SimBridge 与 Three.js 渲染视口
   useEffect(() => {
@@ -689,9 +670,7 @@ export function App() {
       }
       viewportRef.current?.applyTiles(tiles, replaceAll);
       refreshHoverPreview(hoveredCoordRef.current, activeToolRef.current);
-      if (dragSessionRef.current) {
-        syncDragPreview(dragSessionRef.current);
-      }
+      if (buildInput.drag) syncDragPreview(buildInput.drag);
     };
 
     const updateHudFromKernel = (nextHud: HudSnapshot) => {
@@ -701,15 +680,16 @@ export function App() {
       }
       setHud(nextHud);
       refreshHoverPreview(hoveredCoordRef.current, activeToolRef.current);
-      if (dragSessionRef.current) {
-        syncDragPreview(dragSessionRef.current);
-      }
+      if (buildInput.drag) syncDragPreview(buildInput.drag);
     };
 
     const applyFullSnapshot = (snapshot: FullSnapshot) => {
       if (disposed) return;
       const sync = syncStateRef.current;
-      if (sync.cityEpoch !== snapshot.city_epoch) inspector.clear();
+      if (sync.cityEpoch !== snapshot.city_epoch) {
+        inspector.clear();
+        resetBuildInput();
+      }
       sync.cityEpoch = snapshot.city_epoch;
       sync.stateSeq = snapshot.state_seq;
       setDisplayVersion(snapshot.display_version);
@@ -739,7 +719,7 @@ export function App() {
         // 旧城断电图标独立于图层开关，在等待新快照时一并清空。
         viewportRef.current?.applyTiles([], true);
         inspector.clear();
-        if (pendingConfirmRef.current) finishPendingConfirm();
+        resetBuildInput();
         void requestFullResync();
         return;
       }
@@ -755,7 +735,7 @@ export function App() {
       if (frame.dirty_tiles.length > 0) {
         applySnapshotTiles(frame.dirty_tiles, false);
       }
-      // 纯时间帧不重查。电网可能在下一 Tick 才发布，且没有可见地块变化。
+      // 纯时间帧不重查。电网或供水网可能在下一 Tick 才发布，且没有可见地块变化。
       const revisionChanged = frame.overlay_rev !== powerOverlay.revision;
       // 跨城重同步期间可能还有旧城市的帧，图层等全量快照确认城市与版本。
       if (revisionChanged && !sync.resyncing) void powerOverlay.sync(frame);
@@ -768,57 +748,44 @@ export function App() {
     const handleBuildDragStart = (coord: TileCoord) => {
       const tool = activeToolRef.current;
       if (tool === "none") return;
-      // 开始新框选时自动收起旧的推土机轻确认框
-      if (pendingConfirmRef.current) {
-        finishPendingConfirm();
-      }
-      const nextSession: ActiveDragSession = {
-        tool,
-        start: coord,
-        end: coord,
-        bend: "horizontal_first",
-      };
-      dragSessionRef.current = nextSession;
-      syncDragPreview(nextSession);
+      const session = buildInput.start(tool, coord);
+      if (!session) setPendingConfirm(null);
+      syncDragPreview(session);
     };
 
     const handleBuildDragMove = (coord: TileCoord) => {
-      const session = dragSessionRef.current;
-      if (!session) return;
-      if (session.end.x === coord.x && session.end.y === coord.y) {
-        return;
-      }
-      const updated: ActiveDragSession = { ...session, end: coord };
-      dragSessionRef.current = updated;
-      syncDragPreview(updated);
+      const session = buildInput.move(coord);
+      if (session) syncDragPreview(session);
     };
 
     const handleBuildDragEnd = async (endCoord: TileCoord | null) => {
-      const session = dragSessionRef.current;
+      const session = buildInput.end();
       if (!session) return;
-      dragSessionRef.current = null;
       const finalEnd = endCoord ?? session.end;
 
-      if (session.tool === "power_line" || session.tool === "power_coal_s") {
-        if (session.tool === "power_coal_s") {
-          refreshHoverPreview(endCoord, session.tool);
-        } else {
-          syncDragPreview(null);
-        }
-        const command = powerCommand(
+      if (session.tool === "power_line" || isFacilityTool(session.tool)) {
+        const command = utilityCommand(
           session.tool,
           session.start,
           session.tool === "power_line" ? finalEnd : endCoord,
           session.bend,
-          rotationRef.current,
+          buildInput.rotation,
+          session.moved,
         );
+        if (isFacilityTool(session.tool)) {
+          refreshHoverPreview(command ? endCoord : null, session.tool);
+        } else {
+          syncDragPreview(null);
+        }
         if (!command) {
-          if (endCoord) showToast({ tone: "info", text: "已取消放置，请单击地块建造燃煤电站" });
+          if (endCoord && isFacilityTool(session.tool)) {
+            showToast({ tone: "info", text: `已取消放置，请单击地块建造${FACILITIES[session.tool].name}` });
+          }
           return;
         }
         try {
           const result = await bundle.bridge.dispatch(command);
-          if (!disposed) showToast(powerFeedback(session.tool, result));
+          if (!disposed) showToast(utilityFeedback(session.tool, result));
         } catch (error) {
           if (disposed) return;
           const message = error && typeof error === "object" && "message" in error
@@ -905,10 +872,10 @@ export function App() {
 
       // 推土机框选结算：按本地最近快照判定是否需要弹轻确认
       const summary = previewBulldoze(session.start, finalEnd, tileCacheRef.current);
-      const resolve = requestBulldoze(summary.needsConfirm, () => {
-        void dispatchBulldozeRect(session.start, finalEnd);
+      const needsConfirmation = buildInput.bulldoze(summary.needsConfirm, () => {
+        void dispatchBulldozeRect(summary.command);
       });
-      if (resolve) {
+      if (needsConfirmation) {
         setPreviewBanner(null);
         viewportRef.current?.setPreviewTiles(summary.items);
         const midCoord: TileCoord = {
@@ -919,17 +886,16 @@ export function App() {
         const stageWidth = stageRef.current?.clientWidth ?? 1280;
         const stageHeight = stageRef.current?.clientHeight ?? 720;
         const anchorX = Math.min(Math.max((projected?.x ?? stageWidth / 2) + 20, 140), stageWidth - 150);
-        const anchorY = Math.min(Math.max((projected?.y ?? stageHeight / 2) - 12, 84), stageHeight - 160);
+        // 浮卡从锚点向上展开，预留水塔与电站同框时的两行说明。
+        const anchorY = Math.min(Math.max((projected?.y ?? stageHeight / 2) - 12, 160), stageHeight - 160);
 
         const confirmState: PendingBulldozeConfirm = {
-          resolve,
           removableCount: summary.removableCount,
-          hasCore2x2: summary.hasCore2x2,
+          facilities: summary.facilities,
           refundCents: summary.refundCents,
           anchorX,
           anchorY,
         };
-        pendingConfirmRef.current = confirmState;
         setPendingConfirm(confirmState);
         return;
       }
@@ -937,13 +903,7 @@ export function App() {
       syncDragPreview(null);
     };
 
-    const handleBuildDragCancel = () => {
-      dragSessionRef.current = null;
-      syncDragPreview(null);
-      if (activeToolRef.current !== "none") {
-        setActiveTool("none");
-      }
-    };
+    const handleBuildDragCancel = () => selectTool("none");
 
     let unsubscribe: (() => void) | null = null;
 
@@ -964,16 +924,10 @@ export function App() {
         },
         onBuildDragCancel: handleBuildDragCancel,
         onTileHover: (coord) => {
+          if (!coord) buildInput.move(null);
           refreshHoverPreview(coord, activeToolRef.current);
         },
-        onSecondaryCancel: () => {
-          if (pendingConfirmRef.current) {
-            finishPendingConfirm();
-          }
-          if (activeToolRef.current !== "none") {
-            setActiveTool("none");
-          }
-        },
+        onSecondaryCancel: handleBuildDragCancel,
       });
     }
 
@@ -1000,13 +954,12 @@ export function App() {
       viewportRef.current = null;
       delete window.__SIMCITY_DEBUG__;
     };
-  }, [finishPendingConfirm, dispatchBulldozeRect, isE2e, refreshHoverPreview, showToast, syncDragPreview]);
+  }, [buildInput, dispatchBulldozeRect, isE2e, refreshHoverPreview, resetBuildInput, selectTool, showToast, syncDragPreview]);
 
   const handleResetCamera = () => {
     viewportRef.current?.resetCamera();
   };
 
-  const power = powerHud(hud);
   const modeAttr = activeTool === "none" ? "inspect" : "build";
   const modeLabel = TOOL_BUTTONS.find((meta) => meta.tool === activeTool)?.modeLabel;
   const currentSpeed: SimSpeed = hud?.speed ?? "paused";
@@ -1074,15 +1027,7 @@ export function App() {
               {hud ? formatUnemploymentBp(hud.unemployment_bp) : "0.0%"}
             </span>
           </div>
-          <div className="hud-item">
-            <span className="hud-label">电力供给 / 需求</span>
-            <span className="hud-value" data-testid="hud-power">{power.totals}</span>
-          </div>
-          {power.warning && (
-            <span className="hud-outage" data-testid="hud-power-outage" role="status">
-              {power.warning}
-            </span>
-          )}
+          <UtilityHud hud={hud} />
           <div className="hud-demand-group" role="group" aria-label="RCI 需求条（-100 到 100）">
             {demandBars.map((bar) => {
               const fillStyle =
@@ -1199,26 +1144,7 @@ export function App() {
         <div className="canvas-host" ref={canvasHostRef} />
 
         {activeTool === "none" && inspection && (
-          <aside className="power-inspector" data-testid="power-inspector" aria-label="电力检查器">
-            <div className="inspector-heading">
-              <strong>电力检查 · ({inspection.index % MAP_WIDTH}, {Math.floor(inspection.index / MAP_WIDTH)})</strong>
-              <button type="button" aria-label="关闭检查器" onClick={() => inspectorRef.current?.clear()}>
-                ×
-              </button>
-            </div>
-            {inspection.message ? (
-              <p role="status">{inspection.message}</p>
-            ) : (
-              <dl>
-                {inspection.rows.map(([label, value]) => (
-                  <div key={label}>
-                    <dt>{label}</dt>
-                    <dd>{value}</dd>
-                  </div>
-                ))}
-              </dl>
-            )}
-          </aside>
+          <TileInspectorPanel view={inspection} onClose={() => inspectorRef.current?.clear()} />
         )}
 
         {previewBanner && (
@@ -1259,7 +1185,7 @@ export function App() {
             <div className="bulldoze-confirm-body">
               <span data-testid="bulldoze-confirm-count">
                 将拆除 {pendingConfirm.removableCount} 格
-                {pendingConfirm.hasCore2x2 ? "（含整座核心设施）" : ""}
+                {pendingConfirm.facilities && `（含${pendingConfirm.facilities}）`}
               </span>
               <span className="bulldoze-confirm-refund">
                 预计返还 {formatYuan(pendingConfirm.refundCents)}
@@ -1331,8 +1257,8 @@ export function App() {
             电力图层
           </button>
           <span className="island-hint">
-            {activeTool === "power_coal_s" ? "单击放置 · R 旋转 · Esc 取消"
-              : activeTool === "none" ? "单击地块查看供电 · H 回正"
+            {isFacilityTool(activeTool) ? "单击放置 · R 旋转 · Esc 取消"
+              : activeTool === "none" ? "单击地块查看供电与供水 · H 回正"
               : activeTool === "road" || activeTool === "power_line"
                 ? "拖拽建造 · Tab 翻折弯 · Esc 取消"
                 : "拖拽框选 · Space 暂停 · Esc 取消"}

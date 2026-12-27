@@ -3,11 +3,11 @@ import {
   type FullSnapshot,
   type IpcStats,
   type OverlayLayer,
-  type PowerOverlay,
+  type OverlaySnapshot,
   type TileInspection,
   assertOverlayLayer,
   assertTileIndex,
-  parsePowerOverlay,
+  parseOverlay,
   validateTileInspection,
   type SimBridge,
   type SimCommand,
@@ -76,11 +76,11 @@ export class HttpSimBridge implements SimBridge {
     return validateTileInspection(await response.json());
   }
 
-  public async getOverlay(layer: OverlayLayer): Promise<PowerOverlay> {
+  public async getOverlay(layer: OverlayLayer): Promise<OverlaySnapshot> {
     assertOverlayLayer(layer);
     this.stats.invokeCount += 1;
     const response = await this.query("/api/sim_get_overlay", { layer }, "application/octet-stream");
-    return parsePowerOverlay(await response.arrayBuffer());
+    return parseOverlay(await response.arrayBuffer());
   }
 
   public async dispatch(command: SimCommand): Promise<CommandResult> {

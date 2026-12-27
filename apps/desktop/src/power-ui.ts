@@ -1,10 +1,12 @@
 import type {
   HudSnapshot,
+  PowerInspection,
   PowerOverlay,
   SimBridge,
   StateFrame,
   TileInspection,
   TileSnapshot,
+  WaterInspection,
 } from "@gecheng/shared-protocol";
 
 /** 快照和帧共用同一版本记录。重置保留开关偏好，等新城市的快照到达再取图。 */
@@ -70,40 +72,65 @@ export function createPowerOverlayController(
 export function powerHud(hud: HudSnapshot | null) {
   return {
     totals: hud ? `${hud.power_supply} / ${hud.power_demand}` : "– / –",
-    warning: hud && (hud.power_outage || hud.alerts_count > 0) ? "有建筑缺电" : null,
+    warning: hud?.power_outage ? "有建筑缺电" : null,
   };
 }
+
+export function waterHud(hud: HudSnapshot | null) {
+  return {
+    totals: hud ? `${hud.water_supply} / ${hud.water_demand}` : "– / –",
+    warning: hud?.water_outage ? "有建筑缺水" : null,
+  };
+}
+
+type InspectionRows = [string, number | string][];
 
 export interface InspectionView {
   index: number;
   message?: string;
-  rows: [string, number | string][];
+  rows: InspectionRows;
+  waterRows: InspectionRows;
 }
 
-function emptyInspection(index: number): InspectionView {
-  return { index, message: "此地块暂无电力信息", rows: [] };
+function emptyInspection(index: number, message = "此地块暂无电力信息或供水信息"): InspectionView {
+  return { index, message, rows: [], waterRows: [] };
 }
 
-function inspectionView({ index, power }: TileInspection): InspectionView {
-  if (!power) return emptyInspection(index);
+function networkRows(network: PowerInspection | WaterInspection, resource: "电" | "水"): InspectionRows {
   const yesNo = (value: boolean) => value ? "是" : "否";
-  const rows: InspectionView["rows"] = [
-    ["分量 ID", power.component_id],
-    ["供给 / 需求", `${power.supply} / ${power.demand}`],
-    ["已分配", power.allocated],
-    ["分量缺电", yesNo(power.has_outage)],
-    ["孤岛缺电", yesNo(power.is_island_outage)],
+  const rows: InspectionRows = [
+    ["分量 ID", network.component_id],
+    ["供给 / 需求", `${network.supply} / ${network.demand}`],
+    ["已分配", network.allocated],
+    [`分量缺${resource}`, yesNo(network.has_outage)],
+    [`孤岛缺${resource}`, yesNo(network.is_island_outage)],
   ];
-  const building = power.building;
-  if (building) {
+  const building = network.building;
+  if (!building) return rows;
+  rows.push(["建筑 ID", building.building_id]);
+  if ("watered" in building) {
     rows.push(
-      ["建筑 ID", building.building_id],
+      ["水塔源设施", yesNo(building.is_source)],
+      ["已供水", yesNo(building.watered)],
+      ["缺水负荷", yesNo(building.is_unwatered_load)],
+    );
+  } else {
+    rows.push(
       ["源设施", yesNo(building.is_source)],
       ["已供电", yesNo(building.powered)],
       ["缺电负荷", yesNo(building.is_unpowered_load)],
     );
   }
-  return { index, rows };
+  return rows;
+}
+
+function inspectionView({ index, power, water }: TileInspection): InspectionView {
+  if (!power && !water) return emptyInspection(index);
+  return {
+    index,
+    rows: power ? networkRows(power, "电") : [],
+    waterRows: water ? networkRows(water, "水") : [],
+  };
 }
 
 /** 每次选择、刷新或关闭都会使之前的请求失效，包括对同一格的重复查询。 */
@@ -132,14 +159,14 @@ export function createTileInspector(
         publish(inspectionView(result));
       }
     } catch {
-      if (isCurrent()) publish({ index, message: "电力信息查询失败，请重新选择地块", rows: [] });
+      if (isCurrent()) publish(emptyInspection(index, "地块信息查询失败，请重新选择地块"));
     }
   }
 
   return {
     select(index: number) {
       selection = index;
-      publish({ index, message: "正在查询电力信息…", rows: [] });
+      publish(emptyInspection(index, "正在查询地块信息…"));
       return refresh();
     },
     refresh,

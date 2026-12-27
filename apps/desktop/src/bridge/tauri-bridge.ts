@@ -5,11 +5,11 @@ import {
   type IpcStats,
   type OverlayBytes,
   type OverlayLayer,
-  type PowerOverlay,
+  type OverlaySnapshot,
   type TileInspection,
   assertOverlayLayer,
   assertTileIndex,
-  parsePowerOverlay,
+  parseOverlay,
   validateTileInspection,
   type SimBridge,
   type SimCommand,
@@ -65,11 +65,11 @@ export class TauriSimBridge implements SimBridge {
     }
   }
 
-  public async getOverlay(layer: OverlayLayer): Promise<PowerOverlay> {
+  public async getOverlay(layer: OverlayLayer): Promise<OverlaySnapshot> {
     assertOverlayLayer(layer);
     this.stats.invokeCount += 1;
     try {
-      return parsePowerOverlay(await invoke<OverlayBytes>("sim_get_overlay", { layer }));
+      return parseOverlay(await invoke<OverlayBytes>("sim_get_overlay", { layer }));
     } catch (error) {
       throw queryError(error);
     }
