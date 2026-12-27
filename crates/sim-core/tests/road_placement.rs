@@ -234,14 +234,6 @@ fn unopened_commands_are_unsupported_in_version() {
     let mut engine = fresh();
     let cases = vec![
         (
-            SimCommand::PlacePowerLinePath {
-                start: TileCoord { x: 0, y: 0 },
-                end: TileCoord { x: 0, y: 0 },
-                bend: BendDirection::HorizontalFirst,
-            },
-            "place_power_line_path",
-        ),
-        (
             SimCommand::PlaceBuilding {
                 def_id: "road_basic".to_string(),
                 anchor: TileCoord { x: 0, y: 0 },

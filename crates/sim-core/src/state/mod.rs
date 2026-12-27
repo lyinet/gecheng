@@ -494,7 +494,7 @@ impl SimEngine {
         }
     }
 
-    /// 执行玩家指令，返回执行结果与脏地块列表（0.0.0.1 仅开放单格铺路）。
+    /// 执行玩家指令，返回执行结果与脏地块列表。
     pub fn apply_command(&mut self, cmd: SimCommand) -> (CommandResult, Vec<TileSnapshot>) {
         self.command_seq = self.command_seq.saturating_add(1);
         self.state.command_seq = self.command_seq;
@@ -510,23 +510,22 @@ impl SimEngine {
             command: cmd.clone(),
         });
 
-        match cmd.clone() {
+        match cmd {
             SimCommand::PlaceRoadPath { start, end, bend } => {
-                // 0.0.0.2 起放开拖拽：按 bend 展开直线或 L 型路，一次校验、一次扣款
                 self.place_road_path(command_id, start, end, bend)
             }
-            SimCommand::PlacePowerLinePath { .. } => (
-                command::unsupported_result(command_id, epoch, seq, "place_power_line_path"),
-                Vec::new(),
-            ),
+            SimCommand::PlacePowerLinePath { start, end, bend } => {
+                self.place_power_line_path(command_id, start, end, bend)
+            }
             SimCommand::PlaceZoneRect { zone, start, end } => {
                 self.place_zone_rect(command_id, zone, start, end)
             }
             SimCommand::BulldozeRect { start, end } => self.bulldoze_rect(command_id, start, end),
-            SimCommand::PlaceBuilding { .. } => (
-                command::unsupported_result(command_id, epoch, seq, "place_building"),
-                Vec::new(),
-            ),
+            SimCommand::PlaceBuilding {
+                def_id,
+                anchor,
+                rotation,
+            } => self.place_building(command_id, &def_id, anchor, rotation),
             SimCommand::SetTaxRates { .. } => (
                 command::unsupported_result(command_id, epoch, seq, "set_tax_rates"),
                 Vec::new(),

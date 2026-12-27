@@ -1,4 +1,4 @@
-//! 批量铺路与推土机拆除（0.0.0.2，P0-04 / P0-05，tech-architecture §5.3）。
+//! 批量建造、单体建筑放置与推土机拆除（tech-architecture §5.3）。
 //!
 //! 批量规则（T6、D-T-05）：
 //! 1. 展开后最多 4,096 格，超出整条拒绝（`TooManyTiles`），什么都不改；
@@ -11,13 +11,13 @@
 use std::collections::BTreeSet;
 
 use sim_protocol::types::{
-    BendDirection, CommandErrorCode, CommandResult, RejectedTile, SimCommand, TileCoord,
-    TileOccupancy, TileRejectReason, TileSnapshot, ZoneKind,
+    check_safe_u64, BendDirection, CommandErrorCode, CommandResult, RejectedTile, TerrainKind,
+    TileCoord, TileOccupancy, TileRejectReason, TileSnapshot, ZoneKind,
 };
 
 use crate::finance;
 use crate::growth;
-use crate::map::{cardinal, coord_to_index, CARDINAL_ROAD_BITS};
+use crate::map::{self, cardinal, coord_to_index, CARDINAL_ROAD_BITS};
 use crate::SimEngine;
 
 /// 批量指令展开后的最大格数（tech-architecture §5.3 批量规则 1）。
@@ -25,16 +25,25 @@ pub const MAX_BATCH_TILES: u32 = 4_096;
 /// 本版道路定义 ID（`packages/game-data/buildings.json`）。
 pub const ROAD_BASIC_DEF_ID: &str = "road_basic";
 
+const POWER_LINE_DEF_ID: &str = "power_line";
+const COAL_PLANT_DEF_ID: &str = "power_coal_s";
+
+#[derive(Clone, Copy)]
+enum BatchPlacement {
+    Road,
+    PowerLine,
+    Zone(ZoneKind),
+}
+
 /// 一条批量指令的中间展开结果。
 struct Expansion {
     /// 全部展开坐标（去重后按 (y, x) 行主序）。
     coords: Vec<TileCoord>,
-    /// 展开格数（去重前，用于 `TooManyTiles.count`）。
+    /// 展开格数（路径拐点只计一次，用于 `TooManyTiles.count`）。
     raw_count: u32,
 }
 
 impl SimEngine {
-    /// 执行 `PlaceRoadPath`：按 `bend` 展开直线或 L 型路，一次校验、一次扣款、原子生效。
     pub(crate) fn place_road_path(
         &mut self,
         command_id: u64,
@@ -42,141 +51,27 @@ impl SimEngine {
         end: TileCoord,
         bend: BendDirection,
     ) -> (CommandResult, Vec<TileSnapshot>) {
-        let seq = self.state_seq();
-        let epoch = self.city_epoch();
-
-        let expansion = match expand_path(start, end, bend) {
-            Ok(exp) if exp.raw_count > MAX_BATCH_TILES => {
-                return (too_many(command_id, epoch, seq, exp.raw_count), Vec::new())
-            }
-            Ok(exp) => exp,
-            Err(()) => {
-                return (
-                    too_many(command_id, epoch, seq, MAX_BATCH_TILES + 1),
-                    Vec::new(),
-                )
-            }
-        };
-
-        let Some(road_def) = self.game_data().find_building(ROAD_BASIC_DEF_ID) else {
-            return (
-                error_result(
-                    command_id,
-                    epoch,
-                    seq,
-                    CommandErrorCode::InternalError {
-                        message: format!("缺少建筑定义 {ROAD_BASIC_DEF_ID}"),
-                    },
-                ),
-                Vec::new(),
-            );
-        };
-        let unit_cents = road_def.cost_cents;
-
-        let mut accepted: Vec<u16> = Vec::new();
-        let mut rejected: Vec<RejectedTile> = Vec::new();
-        for coord in &expansion.coords {
-            let Some(index) = coord_to_index(*coord) else {
-                rejected.push(rejected_tile(None, *coord, TileRejectReason::OutOfBounds));
-                continue;
-            };
-            let tile = &self.state().tiles[index as usize];
-            if tile.occupancy != TileOccupancy::Empty {
-                rejected.push(rejected_tile(
-                    Some(index),
-                    *coord,
-                    TileRejectReason::Occupied,
-                ));
-            } else if !matches!(tile.terrain, sim_protocol::types::TerrainKind::Plain) {
-                rejected.push(rejected_tile(
-                    Some(index),
-                    *coord,
-                    TileRejectReason::InvalidTerrain,
-                ));
-            } else {
-                accepted.push(index);
-            }
-        }
-        rejected.sort_by_key(|r| (r.coord.y, r.coord.x, r.index));
-        accepted.sort_unstable();
-        accepted.dedup();
-
-        if accepted.is_empty() {
-            return (
-                CommandResult {
-                    ok: true,
-                    command_id,
-                    city_epoch: epoch,
-                    state_seq: seq,
-                    accepted_tiles: Vec::new(),
-                    rejected_tiles: rejected,
-                    total_cost_cents: 0,
-                    error: None,
-                },
-                Vec::new(),
-            );
-        }
-
-        let count = u32::try_from(accepted.len()).unwrap_or(u32::MAX);
-        let total_cost = match finance::multiply_cents(unit_cents, count) {
-            Ok(v) => v,
-            Err(err) => return (error_result(command_id, epoch, seq, err), Vec::new()),
-        };
-
-        // 国库 ≤ 0：付费建造一律破产拒绝（sim-rules §7.5）
-        let treasury = self.state().treasury_cents;
-        if treasury <= 0 {
-            return (
-                error_result(command_id, epoch, seq, CommandErrorCode::Bankrupt),
-                Vec::new(),
-            );
-        }
-        let next_treasury = match finance::debit(treasury, total_cost) {
-            Ok(v) => v,
-            Err(err) => return (error_result(command_id, epoch, seq, err), Vec::new()),
-        };
-
-        // 原子生效：铺路、分配序号、更新本格与四邻掩码
-        let state = self.state_mut();
-        state.treasury_cents = next_treasury;
-        state.built_seq = state.built_seq.saturating_add(accepted.len() as u64);
-        for &idx in &accepted {
-            let target = &mut state.tiles[idx as usize];
-            target.occupancy = TileOccupancy::Road;
-            target.def_id = Some(ROAD_BASIC_DEF_ID.to_string());
-            target.level = 1;
-            target.is_anchor = true;
-        }
-
-        let affected = affected_with_neighbors(&state.tiles, &accepted);
-        for &idx in &affected {
-            state.tiles[idx as usize].road_mask = compute_road_mask(&state.tiles, idx);
-        }
-        let dirty: Vec<TileSnapshot> = affected
-            .iter()
-            .map(|&idx| state.tiles[idx as usize].clone())
-            .collect();
-        let new_seq = self.state_seq.saturating_add(1);
-        self.state_seq = new_seq;
-
-        (
-            CommandResult {
-                ok: true,
-                command_id,
-                city_epoch: epoch,
-                state_seq: new_seq,
-                accepted_tiles: accepted,
-                rejected_tiles: rejected,
-                total_cost_cents: total_cost,
-                error: None,
-            },
-            dirty,
+        self.place_batch(
+            command_id,
+            expand_path(start, end, bend),
+            BatchPlacement::Road,
         )
     }
 
-    /// 执行 `PlaceZoneRect`：住宅 / 商业 / 工业三类全部生效（v0.0.1.0），批量规则同道路。
-    ///
-    /// 合法格按 `zone_cost_cents`（5000 分/格）一次校验、一次扣款，冲突格进 `rejected_tiles`。
+    pub(crate) fn place_power_line_path(
+        &mut self,
+        command_id: u64,
+        start: TileCoord,
+        end: TileCoord,
+        bend: BendDirection,
+    ) -> (CommandResult, Vec<TileSnapshot>) {
+        self.place_batch(
+            command_id,
+            expand_path(start, end, bend),
+            BatchPlacement::PowerLine,
+        )
+    }
+
     pub(crate) fn place_zone_rect(
         &mut self,
         command_id: u64,
@@ -184,127 +79,216 @@ impl SimEngine {
         start: TileCoord,
         end: TileCoord,
     ) -> (CommandResult, Vec<TileSnapshot>) {
+        self.place_batch(
+            command_id,
+            expand_rect(start, end),
+            BatchPlacement::Zone(zone),
+        )
+    }
+
+    /// 批量建造只对合法格计价；全被跳过时成功返回，不推进帧序号。
+    fn place_batch(
+        &mut self,
+        command_id: u64,
+        expansion: Expansion,
+        placement: BatchPlacement,
+    ) -> (CommandResult, Vec<TileSnapshot>) {
         let seq = self.state_seq();
         let epoch = self.city_epoch();
-
-        let expansion = match expand_rect(start, end) {
-            Ok(exp) if exp.raw_count > MAX_BATCH_TILES => {
-                return (too_many(command_id, epoch, seq, exp.raw_count), Vec::new())
-            }
-            Ok(exp) => exp,
-            Err(()) => {
-                return (
-                    too_many(command_id, epoch, seq, MAX_BATCH_TILES + 1),
-                    Vec::new(),
-                )
-            }
-        };
-
-        let unit_cents = self.game_data().catalog.zone_cost_cents;
-
-        let mut accepted: Vec<u16> = Vec::new();
-        let mut rejected: Vec<RejectedTile> = Vec::new();
-        for coord in &expansion.coords {
-            let Some(index) = coord_to_index(*coord) else {
-                rejected.push(rejected_tile(None, *coord, TileRejectReason::OutOfBounds));
-                continue;
-            };
-            let tile = &self.state().tiles[index as usize];
-            if tile.occupancy != TileOccupancy::Empty {
-                // 已有道路 / 已有区划 / 建筑 → 已占用，跳过不收费
-                rejected.push(rejected_tile(
-                    Some(index),
-                    *coord,
-                    TileRejectReason::Occupied,
-                ));
-            } else if !matches!(tile.terrain, sim_protocol::types::TerrainKind::Plain) {
-                rejected.push(rejected_tile(
-                    Some(index),
-                    *coord,
-                    TileRejectReason::InvalidTerrain,
-                ));
-            } else {
-                accepted.push(index);
-            }
-        }
-        rejected.sort_by_key(|r| (r.coord.y, r.coord.x, r.index));
-        accepted.sort_unstable();
-        accepted.dedup();
-
-        if accepted.is_empty() {
+        if expansion.raw_count > MAX_BATCH_TILES {
             return (
-                CommandResult {
-                    ok: true,
-                    command_id,
-                    city_epoch: epoch,
-                    state_seq: seq,
-                    accepted_tiles: Vec::new(),
-                    rejected_tiles: rejected,
-                    total_cost_cents: 0,
-                    error: None,
-                },
+                too_many(command_id, epoch, seq, expansion.raw_count),
                 Vec::new(),
             );
         }
+        let unit_cost = match placement {
+            BatchPlacement::Road => self.building_cost(ROAD_BASIC_DEF_ID),
+            BatchPlacement::PowerLine => self.building_cost(POWER_LINE_DEF_ID),
+            BatchPlacement::Zone(_) => Ok(self.game_data().catalog.zone_cost_cents),
+        };
+        let unit_cents = match unit_cost {
+            Ok(cost) => cost,
+            Err(err) => return (error_result(command_id, epoch, seq, err), Vec::new()),
+        };
+        let (accepted, rejected) = self.validate_sites(expansion.coords);
+        if accepted.is_empty() {
+            return self.finish_tiles(command_id, accepted, rejected, 0, false);
+        }
 
-        let count = u32::try_from(accepted.len()).unwrap_or(u32::MAX);
+        let count = accepted.len() as u32;
         let total_cost = match finance::multiply_cents(unit_cents, count) {
             Ok(v) => v,
             Err(err) => return (error_result(command_id, epoch, seq, err), Vec::new()),
         };
-
-        let treasury = self.state().treasury_cents;
-        if treasury <= 0 {
-            return (
-                error_result(command_id, epoch, seq, CommandErrorCode::Bankrupt),
-                Vec::new(),
-            );
-        }
-        let next_treasury = match finance::debit(treasury, total_cost) {
+        let next_treasury = match self.construction_balance(total_cost) {
             Ok(v) => v,
             Err(err) => return (error_result(command_id, epoch, seq, err), Vec::new()),
         };
 
         let state = self.state_mut();
         state.treasury_cents = next_treasury;
+        if !matches!(placement, BatchPlacement::Zone(_)) {
+            state.built_seq = state.built_seq.saturating_add(u64::from(count));
+        }
         for &idx in &accepted {
             let target = &mut state.tiles[idx as usize];
-            target.occupancy = TileOccupancy::Zone;
-            target.zone = Some(zone);
-            target.def_id = None;
-            target.level = 0;
-            target.flags = 0;
-            target.building_id = None;
-            target.is_anchor = false;
+            match placement {
+                BatchPlacement::Road => {
+                    target.occupancy = TileOccupancy::Road;
+                    target.def_id = Some(ROAD_BASIC_DEF_ID.to_string());
+                    target.level = 1;
+                    target.is_anchor = true;
+                }
+                BatchPlacement::PowerLine => {
+                    target.occupancy = TileOccupancy::PowerLine;
+                    target.def_id = Some(POWER_LINE_DEF_ID.to_string());
+                    target.level = 1;
+                    target.is_anchor = true;
+                }
+                BatchPlacement::Zone(zone) => {
+                    target.occupancy = TileOccupancy::Zone;
+                    target.zone = Some(zone);
+                    target.def_id = None;
+                    target.level = 0;
+                    target.flags = 0;
+                    target.building_id = None;
+                    target.is_anchor = false;
+                }
+            }
         }
-
-        let dirty: Vec<TileSnapshot> = accepted
-            .iter()
-            .map(|&idx| state.tiles[idx as usize].clone())
-            .collect();
-        let new_seq = self.state_seq.saturating_add(1);
-        self.state_seq = new_seq;
-
-        (
-            CommandResult {
-                ok: true,
-                command_id,
-                city_epoch: epoch,
-                state_seq: new_seq,
-                accepted_tiles: accepted,
-                rejected_tiles: rejected,
-                total_cost_cents: total_cost,
-                error: None,
-            },
-            dirty,
+        // D-T-31：高压线为单格外观，不参与道路掩码。
+        self.finish_tiles(
+            command_id,
+            accepted,
+            rejected,
+            total_cost,
+            matches!(placement, BatchPlacement::Road),
         )
     }
 
-    /// 执行 `BulldozeRect`：拆道路、区划、区划建筑。
-    ///
-    /// - 道路：按实付造价 30% 返还，计入负的 `total_cost_cents`；
-    /// - 区划（空区划 / 施工中 / 已落成住宅、商业、工业）：一律清成空地，不退区划费；
-    ///   已落成住宅人口按 `buildings.json` 的 `residents` 减少，岗位随建筑消失（现场计数）。
+    /// 单体建筑先校验全部占格，任一冲突都不扣款、不分配实体 ID。
+    pub(crate) fn place_building(
+        &mut self,
+        command_id: u64,
+        def_id: &str,
+        anchor: TileCoord,
+        rotation: u8,
+    ) -> (CommandResult, Vec<TileSnapshot>) {
+        let epoch = self.city_epoch();
+        let seq = self.state_seq();
+        let invalid = |message: &str| {
+            error_result(
+                command_id,
+                epoch,
+                seq,
+                CommandErrorCode::InvalidArgument {
+                    message: message.to_string(),
+                },
+            )
+        };
+        let Some(def) = self.game_data().find_building(def_id) else {
+            return (invalid("未知建筑定义"), Vec::new());
+        };
+        if def_id != COAL_PLANT_DEF_ID {
+            return (
+                unsupported_result(command_id, epoch, seq, "place_building"),
+                Vec::new(),
+            );
+        }
+        if rotation > 3 {
+            return (invalid("rotation 必须在 0..=3 范围内"), Vec::new());
+        }
+
+        // 电站为正方形，四种朝向都从左上角向右下展开。
+        let [width, height] = def.footprint;
+        let end = TileCoord {
+            x: anchor.x.saturating_add(i32::from(width) - 1),
+            y: anchor.y.saturating_add(i32::from(height) - 1),
+        };
+        let (accepted, rejected) = self.validate_sites(expand_rect(anchor, end).coords);
+        if !rejected.is_empty() {
+            let mut result = invalid("建筑占地必须全部为空平地");
+            result.rejected_tiles = rejected;
+            return (result, Vec::new());
+        }
+
+        let cost = def.cost_cents;
+        let next_treasury = match self.construction_balance(cost) {
+            Ok(v) => v,
+            Err(err) => return (error_result(command_id, epoch, seq, err), Vec::new()),
+        };
+        // growth::provide_lv1 固定使用 index + 1。首次分配时才跳过整个区划 ID 段，
+        // 保持未放置电站的城市（含旧回放）的 next_entity_id 不变。
+        let id = self.state().next_entity_id.max(map::COUNT as u64 + 1);
+        if check_safe_u64(id).is_err() {
+            return (
+                error_result(command_id, epoch, seq, CommandErrorCode::UnsafeIntegerRange),
+                Vec::new(),
+            );
+        }
+        let state = self.state_mut();
+        state.treasury_cents = next_treasury;
+        state.next_entity_id = id + 1;
+        state.built_seq = state.built_seq.saturating_add(1);
+        for &idx in &accepted {
+            let target = &mut state.tiles[idx as usize];
+            target.occupancy = TileOccupancy::Building;
+            target.def_id = Some(def_id.to_string());
+            target.level = 1;
+            target.building_id = Some(id);
+            target.is_anchor = idx == accepted[0];
+            target.rotation = rotation;
+        }
+        self.finish_tiles(command_id, accepted, rejected, cost, false)
+    }
+
+    fn building_cost(&self, def_id: &str) -> Result<i64, CommandErrorCode> {
+        self.game_data()
+            .find_building(def_id)
+            .map(|def| def.cost_cents)
+            .ok_or_else(|| CommandErrorCode::InternalError {
+                message: format!("缺少建筑定义 {def_id}"),
+            })
+    }
+
+    fn construction_balance(&self, cost: i64) -> Result<i64, CommandErrorCode> {
+        let treasury = self.state().treasury_cents;
+        if treasury <= 0 {
+            return Err(CommandErrorCode::Bankrupt);
+        }
+        finance::debit(treasury, cost)
+    }
+
+    /// expand_path 和 expand_rect 已去重并按 (y, x) 排序，两个结果保留该顺序。
+    fn validate_sites(&self, coords: Vec<TileCoord>) -> (Vec<u16>, Vec<RejectedTile>) {
+        let mut accepted = Vec::new();
+        let mut rejected = Vec::new();
+        for coord in coords {
+            let Some(index) = coord_to_index(coord) else {
+                rejected.push(rejected_tile(None, coord, TileRejectReason::OutOfBounds));
+                continue;
+            };
+            let tile = &self.state().tiles[index as usize];
+            if tile.occupancy != TileOccupancy::Empty {
+                rejected.push(rejected_tile(
+                    Some(index),
+                    coord,
+                    TileRejectReason::Occupied,
+                ));
+            } else if tile.terrain != TerrainKind::Plain {
+                rejected.push(rejected_tile(
+                    Some(index),
+                    coord,
+                    TileRejectReason::InvalidTerrain,
+                ));
+            } else {
+                accepted.push(index);
+            }
+        }
+        (accepted, rejected)
+    }
+
+    /// 框选命中电站任一格就拆除整座。区划和区划建筑不退款，仍同步人口和成长计时器。
     pub(crate) fn bulldoze_rect(
         &mut self,
         command_id: u64,
@@ -313,141 +297,153 @@ impl SimEngine {
     ) -> (CommandResult, Vec<TileSnapshot>) {
         let seq = self.state_seq();
         let epoch = self.city_epoch();
+        let expansion = expand_rect(start, end);
+        if expansion.raw_count > MAX_BATCH_TILES {
+            return (
+                too_many(command_id, epoch, seq, expansion.raw_count),
+                Vec::new(),
+            );
+        }
 
-        let expansion = match expand_rect(start, end) {
-            Ok(exp) if exp.raw_count > MAX_BATCH_TILES => {
-                return (too_many(command_id, epoch, seq, exp.raw_count), Vec::new())
-            }
-            Ok(exp) => exp,
-            Err(()) => {
-                return (
-                    too_many(command_id, epoch, seq, MAX_BATCH_TILES + 1),
-                    Vec::new(),
-                )
-            }
-        };
-
-        let unit_cents = self
-            .game_data()
-            .find_building(ROAD_BASIC_DEF_ID)
-            .map(|d| d.cost_cents)
-            .unwrap_or(0);
-
-        let mut roads: Vec<u16> = Vec::new();
-        let mut zones: Vec<u16> = Vec::new();
-        let mut rejected: Vec<RejectedTile> = Vec::new();
-        for coord in &expansion.coords {
-            let Some(index) = coord_to_index(*coord) else {
-                rejected.push(rejected_tile(None, *coord, TileRejectReason::OutOfBounds));
+        let mut road_count = 0;
+        let mut line_count = 0;
+        let mut plant_ids = BTreeSet::new();
+        let mut facilities = Vec::new();
+        let mut zones = Vec::new();
+        let mut rejected = Vec::new();
+        for coord in expansion.coords {
+            let Some(index) = coord_to_index(coord) else {
+                rejected.push(rejected_tile(None, coord, TileRejectReason::OutOfBounds));
                 continue;
             };
             let tile = &self.state().tiles[index as usize];
-            if tile.occupancy == TileOccupancy::Road {
-                roads.push(index);
-            } else if growth::is_bulldozable(tile) {
-                zones.push(index);
-            } else {
-                rejected.push(rejected_tile(
+            match tile.occupancy {
+                TileOccupancy::Road => {
+                    road_count += 1;
+                    facilities.push(index);
+                }
+                TileOccupancy::PowerLine => {
+                    line_count += 1;
+                    facilities.push(index);
+                }
+                TileOccupancy::Building if tile.def_id.as_deref() == Some(COAL_PLANT_DEF_ID) => {
+                    let Some(id) = tile.building_id else {
+                        let err = CommandErrorCode::InternalError {
+                            message: "电站缺少 building_id".to_string(),
+                        };
+                        return (error_result(command_id, epoch, seq, err), Vec::new());
+                    };
+                    plant_ids.insert(id);
+                }
+                _ if growth::is_bulldozable(tile) => {
+                    let residents = self.settled_residents_of(tile.def_id.as_deref());
+                    zones.push((index, residents));
+                }
+                _ => rejected.push(rejected_tile(
                     Some(index),
-                    *coord,
+                    coord,
                     TileRejectReason::NothingToBulldoze,
-                ));
+                )),
             }
         }
-        rejected.sort_by_key(|r| (r.coord.y, r.coord.x, r.index));
-        roads.sort_unstable();
-        roads.dedup();
-        zones.sort_unstable();
-        zones.dedup();
-
-        if roads.is_empty() && zones.is_empty() {
-            return (
-                CommandResult {
-                    ok: true,
-                    command_id,
-                    city_epoch: epoch,
-                    state_seq: seq,
-                    accepted_tiles: Vec::new(),
-                    rejected_tiles: rejected,
-                    total_cost_cents: 0,
-                    error: None,
-                },
-                Vec::new(),
-            );
+        if !plant_ids.is_empty() {
+            // 一次扫描补齐框外占格，重复命中同一座电站也只处理一次。
+            for (index, tile) in self.state().tiles.iter().enumerate() {
+                if tile.occupancy == TileOccupancy::Building
+                    && tile.def_id.as_deref() == Some(COAL_PLANT_DEF_ID)
+                    && tile.building_id.is_some_and(|id| plant_ids.contains(&id))
+                {
+                    facilities.push(index as u16);
+                }
+            }
         }
-
-        // 只有道路返还实付造价 30%；区划/建筑不返还
-        let road_count = u32::try_from(roads.len()).unwrap_or(u32::MAX);
-        let paid_total = match finance::multiply_cents(unit_cents, road_count) {
+        let refund = match self.demolition_refund(road_count, line_count, plant_ids.len() as u32) {
             Ok(v) => v,
             Err(err) => return (error_result(command_id, epoch, seq, err), Vec::new()),
         };
-        let refund = match finance::refund_cents(paid_total) {
-            Ok(v) => v,
-            Err(err) => return (error_result(command_id, epoch, seq, err), Vec::new()),
-        };
-        let Some(total_cost) = refund.checked_neg() else {
-            return (
-                error_result(command_id, epoch, seq, CommandErrorCode::IntegerOverflow),
-                Vec::new(),
-            );
-        };
-
-        // 已落成建筑的居民数先按 game-data 查好（避免与 state 的可变借用打架）
-        let zone_residents: Vec<i64> = zones
-            .iter()
-            .map(|&idx| {
-                self.settled_residents_of(self.state().tiles[idx as usize].def_id.as_deref())
-            })
-            .collect();
-
         let state = self.state_mut();
         state.treasury_cents = match finance::credit(state.treasury_cents, refund) {
             Ok(v) => v,
             Err(err) => return (error_result(command_id, epoch, seq, err), Vec::new()),
         };
 
-        for &idx in &roads {
+        for &idx in &facilities {
             let target = &mut state.tiles[idx as usize];
-            target.occupancy = TileOccupancy::Empty;
-            target.def_id = None;
-            target.level = 0;
-            target.is_anchor = false;
-            target.road_mask = 0;
-            target.zone = None;
-            target.flags = 0;
+            *target = TileSnapshot {
+                terrain: target.terrain,
+                ..map::empty_tile(idx)
+            };
         }
-        for (position, &idx) in zones.iter().enumerate() {
-            let residents = zone_residents[position];
-            let target = &mut state.tiles[idx as usize];
-            let result = growth::clear_zone_tile(target, residents);
+        let mut changed = facilities;
+        for (idx, residents) in zones {
+            let result = growth::clear_zone_tile(&mut state.tiles[idx as usize], residents);
             state.zone_timers.remove(&idx);
             let delta = i32::try_from(result.population_delta).unwrap_or(0);
             state.population = state.population.saturating_add(delta);
+            changed.push(idx);
         }
-
-        let mut changed: Vec<u16> = roads.iter().copied().chain(zones.iter().copied()).collect();
         changed.sort_unstable();
-        let affected = affected_with_neighbors(&state.tiles, &changed);
-        for &idx in &affected {
-            state.tiles[idx as usize].road_mask = compute_road_mask(&state.tiles, idx);
-        }
-        let dirty: Vec<TileSnapshot> = affected
-            .iter()
-            .map(|&idx| state.tiles[idx as usize].clone())
-            .collect();
-        let new_seq = self.state_seq.saturating_add(1);
-        self.state_seq = new_seq;
+        self.finish_tiles(command_id, changed, rejected, -refund, true)
+    }
 
+    /// 本版无折扣，实付单价即内嵌表造价。每个设施按实付的 30% 向下取整。
+    fn demolition_refund(
+        &self,
+        roads: u32,
+        lines: u32,
+        plants: u32,
+    ) -> Result<i64, CommandErrorCode> {
+        let mut refund = 0;
+        for (def_id, count) in [
+            (ROAD_BASIC_DEF_ID, roads),
+            (POWER_LINE_DEF_ID, lines),
+            (COAL_PLANT_DEF_ID, plants),
+        ] {
+            if count > 0 {
+                let unit = finance::refund_cents(self.building_cost(def_id)?)?;
+                refund = finance::credit(refund, finance::multiply_cents(unit, count)?)?;
+            }
+        }
+        Ok(refund)
+    }
+
+    /// 铺路和拆除刷新全部改动格及四邻道路。空操作不产生脏格，也不推进 state_seq。
+    fn finish_tiles(
+        &mut self,
+        command_id: u64,
+        accepted: Vec<u16>,
+        rejected: Vec<RejectedTile>,
+        total_cost_cents: i64,
+        refresh_road_masks: bool,
+    ) -> (CommandResult, Vec<TileSnapshot>) {
+        let affected;
+        let dirty_indices = if refresh_road_masks && !accepted.is_empty() {
+            let tiles = &mut self.state_mut().tiles;
+            affected = affected_with_neighbors(tiles, &accepted);
+            for &idx in &affected {
+                // 掩码描述四邻道路，刚拆空的格子也要写入，保持旧回放哈希一致。
+                tiles[idx as usize].road_mask = compute_road_mask(tiles, idx);
+            }
+            &affected
+        } else {
+            &accepted
+        };
+        let dirty = dirty_indices
+            .iter()
+            .map(|&idx| self.state().tiles[idx as usize].clone())
+            .collect();
+        if !accepted.is_empty() {
+            self.state_seq = self.state_seq.saturating_add(1);
+        }
         (
             CommandResult {
                 ok: true,
                 command_id,
-                city_epoch: epoch,
-                state_seq: new_seq,
-                accepted_tiles: changed,
+                city_epoch: self.city_epoch(),
+                state_seq: self.state_seq,
+                accepted_tiles: accepted,
                 rejected_tiles: rejected,
-                total_cost_cents: total_cost,
+                total_cost_cents,
                 error: None,
             },
             dirty,
@@ -455,68 +451,38 @@ impl SimEngine {
     }
 }
 
-/// 展开 L 型铺路：`HorizontalFirst` 先横后竖，`VerticalFirst` 先竖后横。
+/// 展开 L 型路径：`HorizontalFirst` 先横后竖，`VerticalFirst` 先竖后横。
 ///
-/// 返回去重后的坐标（按 (y, x) 行主序）与去重前格数；`i64` 距离计算避免 i32 溢出，
+/// 返回去重后的坐标（按 (y, x) 行主序）与路径格数；`i64` 距离计算避免 i32 溢出，
 /// 超过 4,096 时只把格数返回给调用方做整条拒绝，不真正展开。
-fn expand_path(start: TileCoord, end: TileCoord, bend: BendDirection) -> Result<Expansion, ()> {
+fn expand_path(start: TileCoord, end: TileCoord, bend: BendDirection) -> Expansion {
     let dx = i64::from(end.x) - i64::from(start.x);
     let dy = i64::from(end.y) - i64::from(start.y);
     let raw_count_i64 = dx.abs() + 1 + dy.abs();
     let raw_count = u32::try_from(raw_count_i64).unwrap_or(u32::MAX);
     if raw_count_i64 > i64::from(MAX_BATCH_TILES) {
         // 格数已超限，调用方直接整条拒绝；用空集合避免无意义展开
-        return Ok(Expansion {
+        return Expansion {
             coords: Vec::new(),
             raw_count,
-        });
+        };
     }
 
-    let mut set: BTreeSet<(i32, i32)> = BTreeSet::new();
-    match bend {
-        BendDirection::HorizontalFirst => {
-            // 横段 (start.x..=end.x, start.y)，竖段 (end.x, start.y+dir ..= end.y)
-            let step_x = sign(dx);
-            let mut x = start.x;
-            loop {
-                set.insert((start.y, x));
-                if x == end.x {
-                    break;
-                }
-                x += step_x;
-            }
-            let step_y = sign(dy);
-            let mut y = start.y + step_y;
-            while (step_y > 0 && y <= end.y) || (step_y < 0 && y >= end.y) {
-                set.insert((y, end.x));
-                y += step_y;
-            }
-        }
-        BendDirection::VerticalFirst => {
-            let step_y = sign(dy);
-            let mut y = start.y;
-            loop {
-                set.insert((y, start.x));
-                if y == end.y {
-                    break;
-                }
-                y += step_y;
-            }
-            let step_x = sign(dx);
-            let mut x = start.x + step_x;
-            while (step_x > 0 && x <= end.x) || (step_x < 0 && x >= end.x) {
-                set.insert((end.y, x));
-                x += step_x;
-            }
-        }
-    }
+    // 两段含端点，交点由集合去重。闭区间避免在 i32 边界跨过终点时溢出。
+    let (row, column) = match bend {
+        BendDirection::HorizontalFirst => (start.y, end.x),
+        BendDirection::VerticalFirst => (end.y, start.x),
+    };
+    let mut set = BTreeSet::new();
+    set.extend((start.x.min(end.x)..=start.x.max(end.x)).map(|x| (row, x)));
+    set.extend((start.y.min(end.y)..=start.y.max(end.y)).map(|y| (y, column)));
 
     let coords: Vec<TileCoord> = set.into_iter().map(|(y, x)| TileCoord { x, y }).collect();
-    Ok(Expansion { coords, raw_count })
+    Expansion { coords, raw_count }
 }
 
 /// 展开矩形：两角顺序任意，含两端，按 (y, x) 行主序。
-fn expand_rect(start: TileCoord, end: TileCoord) -> Result<Expansion, ()> {
+fn expand_rect(start: TileCoord, end: TileCoord) -> Expansion {
     let min_x = i64::from(start.x.min(end.x));
     let max_x = i64::from(start.x.max(end.x));
     let min_y = i64::from(start.y.min(end.y));
@@ -526,10 +492,10 @@ fn expand_rect(start: TileCoord, end: TileCoord) -> Result<Expansion, ()> {
     let area = width.saturating_mul(height);
     let raw_count = u32::try_from(area).unwrap_or(u32::MAX);
     if area > i64::from(MAX_BATCH_TILES) {
-        return Ok(Expansion {
+        return Expansion {
             coords: Vec::new(),
             raw_count,
-        });
+        };
     }
 
     let mut coords = Vec::with_capacity((width * height) as usize);
@@ -541,7 +507,7 @@ fn expand_rect(start: TileCoord, end: TileCoord) -> Result<Expansion, ()> {
             });
         }
     }
-    Ok(Expansion { coords, raw_count })
+    Expansion { coords, raw_count }
 }
 
 /// 计算某格的道路 4-bit 邻接掩码（四邻均为道路时置位）。
@@ -572,16 +538,6 @@ fn affected_with_neighbors(tiles: &[TileSnapshot], changed: &[u16]) -> Vec<u16> 
         }
     }
     affected.into_iter().collect()
-}
-
-fn sign(value: i64) -> i32 {
-    if value > 0 {
-        1
-    } else if value < 0 {
-        -1
-    } else {
-        0
-    }
 }
 
 fn rejected_tile(index: Option<u16>, coord: TileCoord, reason: TileRejectReason) -> RejectedTile {
@@ -645,6 +601,3 @@ pub(crate) fn unsupported_result(
         },
     )
 }
-
-/// 静默使用的导入：`SimCommand` 仅用于签名对照，避免未使用告警。
-pub(crate) type _SimCommandAlias = SimCommand;
