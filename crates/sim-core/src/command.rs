@@ -8,7 +8,7 @@
 //! 5. 一次校验、一次扣款、原子生效；
 //! 6. 拆除按实付造价的 30% 返还（向下取整），`total_cost_cents` 为负数；国库 ¥0 照常可拆。
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use sim_protocol::types::{
     check_safe_u64, BendDirection, CommandErrorCode, CommandResult, RejectedTile, TerrainKind,
@@ -27,6 +27,11 @@ pub const ROAD_BASIC_DEF_ID: &str = "road_basic";
 
 const POWER_LINE_DEF_ID: &str = "power_line";
 const COAL_PLANT_DEF_ID: &str = "power_coal_s";
+const WATER_TOWER_DEF_ID: &str = "water_tower_s";
+
+fn is_placeable_building(def_id: &str) -> bool {
+    matches!(def_id, COAL_PLANT_DEF_ID | WATER_TOWER_DEF_ID)
+}
 
 #[derive(Clone, Copy)]
 enum BatchPlacement {
@@ -190,7 +195,7 @@ impl SimEngine {
         let Some(def) = self.game_data().find_building(def_id) else {
             return (invalid("未知建筑定义"), Vec::new());
         };
-        if def_id != COAL_PLANT_DEF_ID {
+        if !is_placeable_building(def_id) {
             return (
                 unsupported_result(command_id, epoch, seq, "place_building"),
                 Vec::new(),
@@ -200,7 +205,7 @@ impl SimEngine {
             return (invalid("rotation 必须在 0..=3 范围内"), Vec::new());
         }
 
-        // 电站为正方形，四种朝向都从左上角向右下展开。
+        // 电站和水塔均为正方形，四种朝向都从左上角向右下展开。
         let [width, height] = def.footprint;
         let end = TileCoord {
             x: anchor.x.saturating_add(i32::from(width) - 1),
@@ -219,7 +224,7 @@ impl SimEngine {
             Err(err) => return (error_result(command_id, epoch, seq, err), Vec::new()),
         };
         // growth::provide_lv1 固定使用 index + 1。首次分配时才跳过整个区划 ID 段，
-        // 保持未放置电站的城市（含旧回放）的 next_entity_id 不变。
+        // 保持未放置单体建筑的城市（含旧回放）的 next_entity_id 不变。
         let id = self.state().next_entity_id.max(map::COUNT as u64 + 1);
         if check_safe_u64(id).is_err() {
             return (
@@ -290,7 +295,7 @@ impl SimEngine {
         (accepted, rejected)
     }
 
-    /// 框选命中电站任一格就拆除整座。区划和区划建筑不退款，仍同步人口和成长计时器。
+    /// 框选命中单体建筑任一格就拆除整座。区划和区划建筑不退款，仍同步人口和成长计时器。
     pub(crate) fn bulldoze_rect(
         &mut self,
         command_id: u64,
@@ -307,9 +312,8 @@ impl SimEngine {
             );
         }
 
-        let mut road_count = 0;
-        let mut line_count = 0;
-        let mut plant_ids = BTreeSet::new();
+        let mut refund_counts = BTreeMap::new();
+        let mut building_ids = BTreeSet::new();
         let mut facilities = Vec::new();
         let mut zones = Vec::new();
         let mut rejected = Vec::new();
@@ -319,23 +323,25 @@ impl SimEngine {
                 continue;
             };
             let tile = &self.state().tiles[index as usize];
-            match tile.occupancy {
-                TileOccupancy::Road => {
-                    road_count += 1;
+            match (tile.occupancy, tile.def_id.as_deref()) {
+                (TileOccupancy::Road, _) => {
+                    *refund_counts.entry(ROAD_BASIC_DEF_ID).or_default() += 1;
                     facilities.push(index);
                 }
-                TileOccupancy::PowerLine => {
-                    line_count += 1;
+                (TileOccupancy::PowerLine, _) => {
+                    *refund_counts.entry(POWER_LINE_DEF_ID).or_default() += 1;
                     facilities.push(index);
                 }
-                TileOccupancy::Building if tile.def_id.as_deref() == Some(COAL_PLANT_DEF_ID) => {
+                (TileOccupancy::Building, Some(def_id)) if is_placeable_building(def_id) => {
                     let Some(id) = tile.building_id else {
                         let err = CommandErrorCode::InternalError {
-                            message: "电站缺少 building_id".to_string(),
+                            message: format!("单体建筑 {def_id} 缺少 building_id"),
                         };
                         return (error_result(command_id, epoch, seq, err), Vec::new());
                     };
-                    plant_ids.insert(id);
+                    if building_ids.insert(id) {
+                        *refund_counts.entry(def_id).or_default() += 1;
+                    }
                 }
                 _ if growth::is_bulldozable(tile) => {
                     let residents = tile
@@ -352,18 +358,20 @@ impl SimEngine {
                 )),
             }
         }
-        if !plant_ids.is_empty() {
-            // 一次扫描补齐框外占格，重复命中同一座电站也只处理一次。
+        if !building_ids.is_empty() {
+            // 一次扫描补齐框外占格，重复命中同一座建筑也只处理一次。
             for (index, tile) in self.state().tiles.iter().enumerate() {
                 if tile.occupancy == TileOccupancy::Building
-                    && tile.def_id.as_deref() == Some(COAL_PLANT_DEF_ID)
-                    && tile.building_id.is_some_and(|id| plant_ids.contains(&id))
+                    && tile.def_id.as_deref().is_some_and(is_placeable_building)
+                    && tile
+                        .building_id
+                        .is_some_and(|id| building_ids.contains(&id))
                 {
                     facilities.push(index as u16);
                 }
             }
         }
-        let refund = match self.demolition_refund(road_count, line_count, plant_ids.len() as u32) {
+        let refund = match self.demolition_refund(refund_counts) {
             Ok(v) => v,
             Err(err) => return (error_result(command_id, epoch, seq, err), Vec::new()),
         };
@@ -373,7 +381,7 @@ impl SimEngine {
             Err(err) => return (error_result(command_id, epoch, seq, err), Vec::new()),
         };
 
-        for id in plant_ids {
+        for id in building_ids {
             state.building_order.by_id.remove(&id);
         }
         for &idx in &facilities {
@@ -411,22 +419,11 @@ impl SimEngine {
     }
 
     /// 本版无折扣，实付单价即内嵌表造价。每个设施按实付的 30% 向下取整。
-    fn demolition_refund(
-        &self,
-        roads: u32,
-        lines: u32,
-        plants: u32,
-    ) -> Result<i64, CommandErrorCode> {
+    fn demolition_refund(&self, counts: BTreeMap<&str, u32>) -> Result<i64, CommandErrorCode> {
         let mut refund = 0;
-        for (def_id, count) in [
-            (ROAD_BASIC_DEF_ID, roads),
-            (POWER_LINE_DEF_ID, lines),
-            (COAL_PLANT_DEF_ID, plants),
-        ] {
-            if count > 0 {
-                let unit = finance::refund_cents(self.building_cost(def_id)?)?;
-                refund = finance::credit(refund, finance::multiply_cents(unit, count)?)?;
-            }
+        for (def_id, count) in counts {
+            let unit = finance::refund_cents(self.building_cost(def_id)?)?;
+            refund = finance::credit(refund, finance::multiply_cents(unit, count)?)?;
         }
         Ok(refund)
     }

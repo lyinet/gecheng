@@ -279,7 +279,7 @@ fn invalid_rotation_unknown_and_unopened_definitions_are_rejected() {
     let mut engine = fresh();
     for (def_id, rotation) in [
         ("unknown", 0),
-        ("water_tower_s", 0),
+        ("park_small", 0),
         ("power_line", 0),
         ("power_coal_s", 4),
         ("power_coal_s", 255),
@@ -290,7 +290,7 @@ fn invalid_rotation_unknown_and_unopened_definitions_are_rejected() {
             rotation,
         };
         let r = unchanged(&mut engine, cmd);
-        if matches!(def_id, "water_tower_s" | "power_line") {
+        if matches!(def_id, "park_small" | "power_line") {
             assert_eq!(
                 r.error,
                 Some(CommandErrorCode::UnsupportedInVersion {
