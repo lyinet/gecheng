@@ -15,10 +15,12 @@ pub mod game_data;
 pub mod growth;
 pub mod hash;
 pub mod map;
+mod network;
 pub mod power;
 pub mod rng;
 pub mod save;
 pub mod state;
+pub mod water;
 
 pub use command::ROAD_BASIC_DEF_ID;
 // 保持 0.0.0.1 冻结接口：骨架期坐标换算从 crate 根导出，拆分模块后在此重导出
