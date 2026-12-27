@@ -53,6 +53,12 @@ pub struct RuleSwitch {
     pub enabled: bool,
 }
 
+/// 新城、读档与回放使用同一组覆盖值。未指定的开关沿用内嵌配置。
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RuleOverrides {
+    pub e3: Option<bool>,
+}
+
 /// 已校验的游戏数据表及稳定哈希
 #[derive(Debug, Clone)]
 pub struct GameData {
@@ -65,10 +71,21 @@ pub struct GameData {
 impl GameData {
     /// 从编译期嵌入的 JSON 加载并校验游戏数据表
     pub fn load_embedded() -> Result<Self, String> {
+        Self::load_with_rules(RuleOverrides::default())
+    }
+
+    pub(crate) fn load_with_rules(overrides: RuleOverrides) -> Result<Self, String> {
         let catalog: BuildingsCatalog = serde_json::from_str(BUILDINGS_JSON_RAW)
             .map_err(|e| format!("解析 buildings.json 失败: {e}"))?;
-        let rules_profile: Vec<RuleSwitch> = serde_json::from_str(RULES_PROFILE_JSON_RAW)
+        let mut rules_profile: Vec<RuleSwitch> = serde_json::from_str(RULES_PROFILE_JSON_RAW)
             .map_err(|e| format!("解析 rules_profile.json 失败: {e}"))?;
+        if let Some(enabled) = overrides.e3 {
+            let rule = rules_profile
+                .iter_mut()
+                .find(|rule| rule.id == "E3")
+                .ok_or("rules_profile.json 缺少 E3")?;
+            rule.enabled = enabled;
+        }
 
         if catalog.buildings.is_empty() {
             return Err("buildings.json 不得为空".to_string());
@@ -80,6 +97,12 @@ impl GameData {
             rules_profile,
             game_data_hash,
         })
+    }
+
+    pub fn e3_enabled(&self) -> bool {
+        self.rules_profile
+            .iter()
+            .any(|rule| rule.id == "E3" && rule.enabled)
     }
 
     /// 按建筑定义 ID 查询数值定义

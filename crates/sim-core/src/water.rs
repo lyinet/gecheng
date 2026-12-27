@@ -1,8 +1,8 @@
-//! 道路伴随供水（sim-rules §3）。按需计算，不写回地块或城市状态。
+//! 道路伴随供水（sim-rules §3）。纯计算供 K3 和只读查询共用。
 
 use std::collections::BTreeMap;
 
-use sim_protocol::types::TileOccupancy;
+use sim_protocol::types::{TileOccupancy, TileSnapshot, TILE_FLAG_NO_WATER};
 
 use crate::{
     game_data::{BuildingDef, GameData},
@@ -57,6 +57,35 @@ pub struct TileWater {
 }
 
 impl WaterGrid {
+    /// 读档校验与 K3 写回只修改缺水位。施工格和零需求建筑都不属于缺水负荷。
+    pub(crate) fn tile_flags(&self, tile: &TileSnapshot) -> u8 {
+        if tile
+            .building_id
+            .and_then(|id| self.buildings.get(&id))
+            .is_some_and(BuildingWater::is_unwatered_load)
+        {
+            tile.flags | TILE_FLAG_NO_WATER
+        } else {
+            tile.flags & !TILE_FLAG_NO_WATER
+        }
+    }
+
+    /// 已发布水网中，只有道路具备分量且没有建筑 ID。不能用暂停时刚改过的地图推算旧分量。
+    pub(crate) fn adjacent_road_components(&self, index: u16) -> impl Iterator<Item = u16> + '_ {
+        map::cardinal(map::index_to_coord(index))
+            .into_iter()
+            .filter_map(map::coord_to_index)
+            .map(|i| &self.tiles[usize::from(i)])
+            .filter(|tile| tile.building_id.is_none())
+            .filter_map(|tile| tile.component_id)
+    }
+
+    /// §5.2 只看四邻道路所在分量有无水源，拨款为零或分量满载也可开工。
+    pub(crate) fn is_water_reachable(&self, index: u16) -> bool {
+        self.adjacent_road_components(index)
+            .any(|id| self.components[&id].has_source)
+    }
+
     /// 道路和水塔查导体分量，终端的全部占格查整栋绑定的分量。
     pub fn component_for_tile(&self, index: u16) -> Option<(u16, WaterComponent)> {
         let id = self.tiles.get(usize::from(index))?.component_id?;

@@ -11,13 +11,15 @@ use serde::{Deserialize, Serialize};
 use crate::clock;
 use crate::command;
 use crate::demand::{self, CityCounts};
-use crate::game_data::GameData;
+use crate::game_data::{GameData, RuleOverrides};
 use crate::hash;
 use crate::map;
 use crate::rng::{DeterministicRng, RngState};
+use crate::water::{self, WaterGrid};
 use sim_protocol::types::{
     AiMode, CommandResult, FullSnapshot, HudSnapshot, MonthRecord, ReplayEntry, SimCommand,
     SimSpeed, StateFrame, TileInspection, TileOccupancy, TileSnapshot, TILE_FLAG_CONSTRUCTING,
+    TILE_FLAG_NO_POWER, TILE_FLAG_NO_WATER,
 };
 
 /// 开局初始国库余额：¥50,000（5,000,000 分，sim-rules §1）
@@ -87,7 +89,7 @@ pub struct SimState {
     pub zone_timers: BTreeMap<u16, crate::growth::ZoneTimer>,
     /// 当前人口（住宅入住合计，顶栏 `HudSnapshot.population`）
     pub population: i32,
-    /// 每栋住宅的常住人口。停电时保留，只有运转人口参与需求、就业与计税。
+    /// 每栋住宅的常住人口。断供时保留，只有运转人口参与需求、就业与计税。
     #[serde(default)]
     pub resident_by_building: BTreeMap<u64, u32>,
     /// 电网脏标记在下一个 Tick 开头消费，因此必须随存档保存。
@@ -95,11 +97,53 @@ pub struct SimState {
     pub power_topology_dirty: bool,
     #[serde(default)]
     pub power_capacity_dirty: bool,
+    /// 供水调度与连续断供天数在默认值时省略，保持 E3 存档逐字节兼容。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub water_topology_dirty: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub water_capacity_dirty: bool,
+    /// 仅存已落成区划建筑的非零 bad_days，键为 building_id。
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub bad_days_by_building: BTreeMap<u64, u16>,
     /// 回放流：按 `command_seq` 顺序记录指令所在 Tick 与全文（§5.3）
     pub replay_log: Vec<ReplayEntry>,
 }
 
 impl SimState {
+    pub(crate) fn water_dirty(&self) -> bool {
+        self.water_topology_dirty || self.water_capacity_dirty
+    }
+
+    pub fn bad_days(&self, building_id: u64) -> u16 {
+        self.bad_days_by_building
+            .get(&building_id)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// K1 提交成长前取快照。只保留仍断供的区划，恢复时清零。E4 暂不判荒废。
+    fn update_bad_days(&mut self, within_grace_period: bool) {
+        if within_grace_period {
+            self.bad_days_by_building.clear();
+            return;
+        }
+        self.bad_days_by_building = self
+            .tiles
+            .iter()
+            .filter(|tile| {
+                tile.zone.is_some()
+                    && tile.occupancy == TileOccupancy::Building
+                    && tile.level > 0
+                    && tile.flags & TILE_FLAG_CONSTRUCTING == 0
+                    && tile.flags & (TILE_FLAG_NO_POWER | TILE_FLAG_NO_WATER) != 0
+            })
+            .filter_map(|tile| {
+                let id = tile.building_id?;
+                Some((id, self.bad_days(id).saturating_add(1)))
+            })
+            .collect();
+    }
+
     fn resident_population(&self) -> i32 {
         self.resident_by_building
             .values()
@@ -152,12 +196,22 @@ pub struct SimEngine {
     pub(crate) command_seq: u64,
     power_topology: crate::power::PowerTopology,
     power_grid_cache: crate::power::PowerGrid,
+    /// E3 开启时为 None，否则保留最近一次 K3 的分配结果。缓存不入档。
+    water_grid_cache: Option<WaterGrid>,
 }
 
 impl SimEngine {
     /// 以固定 32 字节种子和城市 ID 初始化 64×64 平原新城。
     pub fn new_with_seed(seed: [u8; 32], city_id: impl Into<String>) -> Result<Self, String> {
-        let game_data = GameData::load_embedded()?;
+        Self::new_with_rules(seed, city_id, RuleOverrides::default())
+    }
+
+    pub fn new_with_rules(
+        seed: [u8; 32],
+        city_id: impl Into<String>,
+        rules: RuleOverrides,
+    ) -> Result<Self, String> {
+        let game_data = GameData::load_with_rules(rules)?;
         let rng = DeterministicRng::from_seed(seed);
 
         let state = SimState {
@@ -195,9 +249,14 @@ impl SimEngine {
             resident_by_building: BTreeMap::new(),
             power_topology_dirty: false,
             power_capacity_dirty: false,
+            water_topology_dirty: false,
+            water_capacity_dirty: false,
+            bad_days_by_building: BTreeMap::new(),
             replay_log: Vec::new(),
         };
 
+        let water_grid_cache =
+            (!game_data.e3_enabled()).then(|| water::evaluate(&state, &game_data));
         Ok(Self {
             game_data,
             state,
@@ -207,6 +266,7 @@ impl SimEngine {
             command_seq: 0,
             power_topology: crate::power::PowerTopology::default(),
             power_grid_cache: crate::power::PowerGrid::default(),
+            water_grid_cache,
         })
     }
 
@@ -216,7 +276,15 @@ impl SimEngine {
     }
 
     /// 从状态恢复引擎（内存往返 / 读档）：`city_epoch` 前进、渲染序号归零，前端据此拉全量（D-T-03）。
-    pub fn from_state(mut state: SimState) -> Result<Self, String> {
+    pub fn from_state(state: SimState) -> Result<Self, String> {
+        Self::from_state_with_rules(state, RuleOverrides::default())
+    }
+
+    /// 规则属于游戏数据，恢复时应传入与存档时相同的覆盖值。
+    pub fn from_state_with_rules(
+        mut state: SimState,
+        rules: RuleOverrides,
+    ) -> Result<Self, String> {
         if state.tiles.len() != map::COUNT {
             return Err(format!(
                 "地块数组长度不合法：期望 {}，实际 {}",
@@ -224,7 +292,7 @@ impl SimEngine {
                 state.tiles.len()
             ));
         }
-        let game_data = GameData::load_embedded()?;
+        let game_data = GameData::load_with_rules(rules)?;
         // 缺少逐栋记录的旧档只有在已有聚合人口时才回填，避免让未供电的新住宅提前入住。
         if state.resident_by_building.is_empty() && state.population > 0 {
             state.resident_by_building.extend(
@@ -249,6 +317,27 @@ impl SimEngine {
         {
             state.power_capacity_dirty = true;
         }
+        let water_grid_cache =
+            (!game_data.e3_enabled()).then(|| water::evaluate(&state, &game_data));
+        if let Some(grid) = &water_grid_cache {
+            // 水网只登记已落成建筑。清理无效归属，仍在断供中的有效计数留待 K1 更新。
+            state.bad_days_by_building.retain(|id, days| {
+                *days > 0
+                    && grid.buildings.get(id).is_some_and(|building| {
+                        state.tiles[usize::from(building.anchor_index)]
+                            .zone
+                            .is_some()
+                    })
+            });
+            if !state.water_dirty()
+                && state
+                    .tiles
+                    .iter()
+                    .any(|tile| tile.flags != grid.tile_flags(tile))
+            {
+                state.water_capacity_dirty = true;
+            }
+        }
         Ok(Self {
             game_data,
             state,
@@ -258,6 +347,7 @@ impl SimEngine {
             command_seq,
             power_topology,
             power_grid_cache,
+            water_grid_cache,
         })
     }
 
@@ -311,7 +401,16 @@ impl SimEngine {
         city_id: impl Into<String>,
         entries: &[ReplayEntry],
     ) -> Result<Self, String> {
-        let mut engine = Self::new_with_seed(seed, city_id)?;
+        Self::replay_with_rules(seed, city_id, entries, RuleOverrides::default())
+    }
+
+    pub fn replay_with_rules(
+        seed: [u8; 32],
+        city_id: impl Into<String>,
+        entries: &[ReplayEntry],
+        rules: RuleOverrides,
+    ) -> Result<Self, String> {
+        let mut engine = Self::new_with_rules(seed, city_id, rules)?;
         for entry in entries {
             if entry.tick > engine.state.tick {
                 let delta = entry.tick.saturating_sub(engine.state.tick);
@@ -326,9 +425,9 @@ impl SimEngine {
     ///
     /// 逐 Tick 按 `docs/ipc-v0.0.0.4.md` §2.1 执行序号推进：状态 `tick == t` 时执行 t 号 Tick，
     /// 顺序固定为 ① 指令（由外部在 `tick == t` 时调用 `apply_command`，不属于本函数）
-    /// → K3 电网重算与入住 → ② 计税累加（运转人口、岗位和设施维护）→ ③ 日结 K1（`t % 10 == 9`）
+    /// → K3 水电重算与入住 → ② 计税累加（运转人口、岗位和设施维护）→ ③ 日结 K1（`t % 10 == 9`）
     /// → ④ 月结 K2（`t % 300 == 299`，在日结之后）→ ⑤ `tick += 1`，日期取 `tick_to_date`。
-    /// 返回全部 Tick 累计的脏地块（电网、日结），按行主序去重。
+    /// 返回全部 Tick 累计的脏地块（水电、日结），按行主序去重。
     pub fn step_ticks(&mut self, ticks: u64) -> Vec<TileSnapshot> {
         self.step_batch(ticks, false)
     }
@@ -348,7 +447,7 @@ impl SimEngine {
         for _ in 0..ticks {
             changed |= self.step_one_tick(&mut dirty);
         }
-        // 内核离线推进仍只对电网、入住或脏格变化计序。合批期间不可跳号。
+        // 内核离线推进仍只对水电、入住或脏格变化计序。合批期间不可跳号。
         if publish_frame || changed || !dirty.is_empty() {
             self.state_seq = self.state_seq.saturating_add(1);
         }
@@ -366,8 +465,9 @@ impl SimEngine {
     fn step_one_tick(&mut self, dirty: &mut Vec<TileSnapshot>) -> bool {
         let t = self.state.tick;
 
-        // K3：脏标记在 Tick 开头统一消费，之后的人口和计税都使用同一份电网结果。
+        // K3：先消费两个网络的脏标记，入住、计税和日结共用本次分配结果。
         let power_changed = self.refresh_power_if_dirty(dirty);
+        let water_changed = self.refresh_water_if_dirty(dirty);
         let occupancy_changed = self.sync_resident_occupancy();
 
         // ② 计税累加：用本 Tick 开始时（指令后、日结前）的运转人口、岗位与设施。
@@ -378,8 +478,8 @@ impl SimEngine {
         if day_boundary {
             self.run_day_step(dirty);
         }
-        // 日结和有效电网变化在同一 Tick 最多使图层失效一次（tech-architecture §5.2）。
-        if day_boundary || power_changed {
+        // 日结和有效水电变化在同一 Tick 最多使图层失效一次（tech-architecture §5.2）。
+        if day_boundary || power_changed || water_changed {
             self.overlay_rev = self.overlay_rev.wrapping_add(1);
         }
 
@@ -394,7 +494,7 @@ impl SimEngine {
         self.state.year = date.year;
         self.state.month = date.month;
         self.state.day = date.day;
-        power_changed || occupancy_changed
+        power_changed || water_changed || occupancy_changed
     }
 
     /// ② 每 Tick 计税累加（sim-rules §7.2，`docs/ipc-v0.0.1.0.md` §2.3）：
@@ -470,10 +570,21 @@ impl SimEngine {
         upkeep
     }
 
+    /// E3 视为已供水。入住与计税只用 K3 实际分配结果。
+    fn has_water(&self, id: u64) -> bool {
+        self.water_grid_cache.as_ref().is_none_or(|grid| {
+            grid.buildings
+                .get(&id)
+                .is_some_and(|building| !building.is_unwatered_load())
+        })
+    }
+
     /// 只统计运转住宅的实际入住人口和运转商业、工业的岗位。
     fn city_counts(&self) -> CityCounts {
         let mut counts = CityCounts::default();
-        let mut completed = BTreeMap::<u16, (u32, CityCounts)>::new();
+        let mut new_power = BTreeMap::<u16, u32>::new();
+        let mut new_water = BTreeMap::<u16, u32>::new();
+        let mut completed = BTreeMap::<(u16, Option<u16>), CityCounts>::new();
         let mut seen_buildings = std::collections::BTreeSet::new();
         for tile in &self.state.tiles {
             let Some(id) = tile.building_id else {
@@ -492,18 +603,27 @@ impl SimEngine {
                 continue;
             };
             let target = match self.power_grid_cache.buildings.get(&id) {
-                Some(building) if !building.is_unpowered_load() => &mut counts,
+                Some(building) if !building.is_unpowered_load() && self.has_water(id) => {
+                    &mut counts
+                }
                 // 仅日结后、下一 Tick 前的 HUD 会看到尚未入网的落成区划。
-                // 只确认已发布分量能覆盖的整批新增负荷，涉及并网或切负荷时等待 K3。
+                // 两网分别累计整批需求，另一网断供也不释放配额。终端绑定最小邻路分量。
                 None if self.state.power_topology_dirty && tile.zone.is_some() => {
-                    let Some(component) =
-                        self.power_grid_cache.single_adjacent_component(tile.index)
+                    let water = self
+                        .water_grid_cache
+                        .as_ref()
+                        .and_then(|grid| grid.adjacent_road_components(tile.index).min());
+                    if let Some(id) = water {
+                        let load = new_water.entry(id).or_default();
+                        *load = load.saturating_add(def.water_delta.min(0).unsigned_abs());
+                    }
+                    let Some(power) = self.power_grid_cache.single_adjacent_component(tile.index)
                     else {
                         continue;
                     };
-                    let (load, jobs) = completed.entry(component).or_default();
+                    let load = new_power.entry(power).or_default();
                     *load = load.saturating_add(def.power_delta.min(0).unsigned_abs());
-                    jobs
+                    completed.entry((power, water)).or_default()
                 }
                 _ => continue,
             };
@@ -523,14 +643,35 @@ impl SimEngine {
                 _ => {}
             }
         }
-        for (id, (load, jobs)) in completed {
-            let component = self.power_grid_cache.components[&id];
-            if component.supply.saturating_sub(component.demand) >= load {
+        // 岗位按水电分量组合统计。任一分量余量不足，等下一次 K3 确认。
+        for ((power, water), jobs) in completed {
+            let component = self.power_grid_cache.components[&power];
+            let water_ok = self.water_grid_cache.as_ref().is_none_or(|grid| {
+                water.is_some_and(|id| {
+                    let component = grid.components[&id];
+                    component.supply.saturating_sub(component.demand) >= new_water[&id]
+                })
+            });
+            if water_ok && component.supply.saturating_sub(component.demand) >= new_power[&power] {
                 counts.jobs_commercial += jobs.jobs_commercial;
                 counts.jobs_industrial_raw += jobs.jobs_industrial_raw;
             }
         }
         counts
+    }
+
+    pub(crate) fn mark_network_topology_dirty(&mut self) {
+        self.state.power_topology_dirty = true;
+        if self.water_grid_cache.is_some() {
+            self.state.water_topology_dirty = true;
+        }
+    }
+
+    fn mark_network_capacity_dirty(&mut self) {
+        self.state.power_capacity_dirty = true;
+        if self.water_grid_cache.is_some() {
+            self.state.water_capacity_dirty = true;
+        }
     }
 
     fn refresh_power_if_dirty(&mut self, dirty: &mut Vec<TileSnapshot>) -> bool {
@@ -564,6 +705,30 @@ impl SimEngine {
         }
     }
 
+    fn refresh_water_if_dirty(&mut self, dirty: &mut Vec<TileSnapshot>) -> bool {
+        let Some(cache) = &mut self.water_grid_cache else {
+            return false;
+        };
+        if !self.state.water_dirty() {
+            return false;
+        }
+        // P0 两种脏标记均全量重算。
+        let grid = water::evaluate(&self.state, &self.game_data);
+        self.state.water_topology_dirty = false;
+        self.state.water_capacity_dirty = false;
+        let mut changed = *cache != grid;
+        *cache = grid;
+        for tile in &mut self.state.tiles {
+            let flags = cache.tile_flags(tile);
+            if tile.flags != flags {
+                tile.flags = flags;
+                dirty.push(tile.clone());
+                changed = true;
+            }
+        }
+        changed
+    }
+
     fn sync_resident_occupancy(&mut self) -> bool {
         let mut changed = false;
         for tile in &self.state.tiles {
@@ -574,7 +739,8 @@ impl SimEngine {
                 .power_grid_cache
                 .buildings
                 .get(&id)
-                .is_some_and(|building| !building.is_unpowered_load());
+                .is_some_and(|building| !building.is_unpowered_load())
+                && self.has_water(id);
             let entry = self.state.resident_by_building.entry(id).or_insert(0);
             if *entry == 0 && should_fill {
                 *entry = capacity;
@@ -585,7 +751,7 @@ impl SimEngine {
         self.state.population = self.state.resident_population();
         changed |= self.state.population != before;
         if changed {
-            self.state.power_capacity_dirty = true;
+            self.mark_network_capacity_dirty();
         }
         changed
     }
@@ -664,16 +830,20 @@ impl SimEngine {
         }
         self.state.rng = rng.snapshot();
 
+        let within_grace_period = self.state.tick < clock::TICKS_PER_DAY * 90;
+        if self.water_grid_cache.is_some() {
+            self.state.update_bad_days(within_grace_period);
+        }
         let residents_lv1 = self.res_lv1_residents();
-        let power_reachable = self.power_reachable_tiles();
-        let outcome = crate::growth::zone_day_step_with_power(
+        let reachable = self.utility_reachable_tiles();
+        let outcome = crate::growth::zone_day_step_with_utilities(
             &mut self.state.tiles,
             &mut self.state.zone_timers,
             &rng_u32,
             demands.as_array(),
             residents_lv1,
-            &power_reachable,
-            self.state.tick < clock::TICKS_PER_DAY * 90,
+            &reachable,
+            within_grace_period,
         );
         let completed_building_ids = outcome.completed_building_ids;
         for &id in &completed_building_ids {
@@ -681,15 +851,27 @@ impl SimEngine {
             self.state.resident_by_building.entry(id).or_insert(0);
         }
         if !completed_building_ids.is_empty() {
-            self.state.power_topology_dirty = true;
-            self.state.power_capacity_dirty = true;
+            self.mark_network_topology_dirty();
+            self.mark_network_capacity_dirty();
         }
         dirty.extend(outcome.dirty_tiles);
     }
 
-    fn power_reachable_tiles(&self) -> Vec<bool> {
-        (0..self.state.tiles.len())
-            .map(|index| self.power_topology.is_power_reachable(index as u16))
+    fn utility_reachable_tiles(&self) -> Vec<bool> {
+        self.state
+            .tiles
+            .iter()
+            .enumerate()
+            .map(|(index, tile)| {
+                let index = index as u16;
+                tile.zone.is_some()
+                    && tile.building_id.is_none()
+                    && self.power_topology.is_power_reachable(index)
+                    && self
+                        .water_grid_cache
+                        .as_ref()
+                        .is_none_or(|grid| grid.is_water_reachable(index))
+            })
             .collect()
     }
 
@@ -738,12 +920,19 @@ impl SimEngine {
         }
     }
 
-    /// 读档开启新纪元时，电网已重建，脏存档中的旧断电位仍须留到 Tick 写回。
+    /// 读档开启新纪元时，水电已重建，脏存档中的旧标记仍须留到 Tick 写回。
     /// 仅同步下发副本，保持状态哈希、回放及下一 Tick 的脏格集合不变。
     fn published_tiles(&self, mut tiles: Vec<TileSnapshot>) -> Vec<TileSnapshot> {
         if self.state.power_topology_dirty || self.state.power_capacity_dirty {
             for tile in &mut tiles {
                 tile.flags = self.power_grid_cache.tile_flags(tile);
+            }
+        }
+        if self.state.water_dirty() {
+            if let Some(grid) = &self.water_grid_cache {
+                for tile in &mut tiles {
+                    tile.flags = grid.tile_flags(tile);
+                }
             }
         }
         tiles
@@ -898,11 +1087,15 @@ impl SimEngine {
         }
         let changed = (state.budget_power, state.budget_water) != before;
         let power_changed = state.budget_power != before.0;
+        let water_changed = state.budget_water != before.1;
         if changed {
             self.state_seq = self.state_seq.saturating_add(1);
         }
         if power_changed {
             self.state_mut().power_capacity_dirty = true;
+        }
+        if water_changed && self.water_grid_cache.is_some() {
+            self.state.water_capacity_dirty = true;
         }
         (
             command_success(command_id, epoch, self.state_seq),

@@ -7,7 +7,7 @@
 //! 本版口径（详见 `docs/ipc-v0.0.1.0.md` §2.2）：
 //! - E1 已关闭：住宅需求改用 sim-rules §6.3 公式，名额 `Q = floor((D + 19) / 20)`，每类各算各的；
 //! - 本类需求 ≤ 0 的日子，该类空区划 `ready_days` 清零且当日不计数、不开工；已开工的照常落成；
-//! - E2 已关闭：宽限期后开工要求电网可达，落成后的入住和运转由引擎按供电结果处理；
+//! - 宽容期后开工要求电网可达，E3 关闭时还要求水网可达。落成后按实际分配入住、运转；
 //! - E4：只长到 Lv1，不判升级、不判荒废；
 //! - 落成建筑的 `def_id` 按区划类别取 `res_lv1` / `com_lv1` / `ind_lv1`，居民与岗位数一律从
 //!   `buildings.json` 读（由调用方传入，本模块不写死第二份）。
@@ -110,26 +110,20 @@ pub fn zone_day_step(
     demands: [i32; 3],
     residents_lv1: i64,
 ) -> GrowthOutcome {
-    let power_reachable = vec![true; tiles.len()];
-    zone_day_step_with_power(
-        tiles,
-        timers,
-        rng_u32,
-        demands,
-        residents_lv1,
-        &power_reachable,
-        true,
-    )
+    zone_day_step_with_utilities(tiles, timers, rng_u32, demands, residents_lv1, &[], true)
 }
 
-/// 带电网可达性和开局宽容期的日结成长。
-pub fn zone_day_step_with_power(
+/// 保留仅检查电网时的调用入口。
+pub use zone_day_step_with_utilities as zone_day_step_with_power;
+
+/// 带水电可达性和开局宽容期的日结成长。
+pub fn zone_day_step_with_utilities(
     tiles: &mut [TileSnapshot],
     timers: &mut BTreeMap<u16, ZoneTimer>,
     rng_u32: &[u32],
     demands: [i32; 3],
     residents_lv1: i64,
-    power_reachable: &[bool],
+    reachable: &[bool],
     within_grace_period: bool,
 ) -> GrowthOutcome {
     let mut outcome = GrowthOutcome::default();
@@ -175,9 +169,8 @@ pub fn zone_day_step_with_power(
             continue;
         };
         let slot = zone_slot(zone);
-        let power_ok =
-            within_grace_period || power_reachable.get(position).copied().unwrap_or(false);
-        let conditions_ok = has_adjacent_road(tiles, idx) && demands[slot] > 0 && power_ok;
+        let utilities_ok = within_grace_period || reachable.get(position).copied().unwrap_or(false);
+        let conditions_ok = has_adjacent_road(tiles, idx) && demands[slot] > 0 && utilities_ok;
         if !conditions_ok {
             // 任一条件中断：计数器清零（不邻路，或本类需求 ≤ 0），当日不计数、不开工
             if let Some(timer) = timers.get_mut(&idx) {

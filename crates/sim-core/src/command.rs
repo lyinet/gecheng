@@ -399,6 +399,7 @@ impl SimEngine {
             if let Some(id) = tile.building_id {
                 state.building_order.by_id.remove(&id);
                 state.resident_by_building.remove(&id);
+                state.bad_days_by_building.remove(&id);
                 removed_settled_building = true;
             }
             let result = growth::clear_zone_tile(tile, residents);
@@ -457,7 +458,7 @@ impl SimEngine {
         if !accepted.is_empty() {
             self.state_seq = self.state_seq.saturating_add(1);
             if topology_dirty {
-                self.state_mut().power_topology_dirty = true;
+                self.mark_network_topology_dirty();
             }
         }
         (

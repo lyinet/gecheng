@@ -127,6 +127,20 @@ pub fn compute_state_hash(state: &SimState, game_data_hash: &str) -> String {
         hasher.update(timer.construct_days.to_le_bytes());
     }
 
+    // 默认状态不追加任何字节，保留 E3 的原编码。非默认时按建筑 ID 升序编码。
+    if state.water_dirty() || !state.bad_days_by_building.is_empty() {
+        hasher.update(b"WATER_V1");
+        hasher.update([
+            u8::from(state.water_topology_dirty),
+            u8::from(state.water_capacity_dirty),
+        ]);
+        hasher.update((state.bad_days_by_building.len() as u64).to_le_bytes());
+        for (&id, &days) in &state.bad_days_by_building {
+            hasher.update(id.to_le_bytes());
+            hasher.update(days.to_le_bytes());
+        }
+    }
+
     hex_encode(&hasher.finalize())
 }
 
