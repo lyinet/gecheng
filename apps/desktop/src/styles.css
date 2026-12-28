@@ -1390,8 +1390,9 @@ html[data-e2e="1"] *::after {
   z-index: 9;
 }
 
-/* 右侧财政抽屉：严格 340px 宽度，在布局流内占位（T7、D-T-34、ipc-v0.0.0.4 §7） */
-.finance-drawer {
+/* 财政和顾问抽屉共用 340px 宽度，在布局流内占位（T7、D-T-34） */
+.finance-drawer,
+.advisor-drawer {
   flex: 0 0 340px;
   width: 340px;
   height: 100%;
@@ -1403,7 +1404,8 @@ html[data-e2e="1"] *::after {
   z-index: 8;
 }
 
-.finance-drawer-header {
+.finance-drawer-header,
+.advisor-drawer-header {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
@@ -1577,7 +1579,8 @@ html[data-e2e="1"] *::after {
   text-align: center;
 }
 
-.finance-drawer-title {
+.finance-drawer-title,
+.advisor-drawer-header h2 {
   font-size: 15px;
   font-weight: 700;
   color: #0f172a;
@@ -1600,7 +1603,8 @@ html[data-e2e="1"] *::after {
   color: #0f172a;
 }
 
-.finance-drawer-body {
+.finance-drawer-body,
+.advisor-drawer-body {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
@@ -1688,7 +1692,8 @@ html[data-e2e="1"] *::after {
   font-variant-numeric: tabular-nums;
 }
 
-.finance-error {
+.finance-error,
+.advisor-error {
   grid-column: 1 / -1;
   font-size: 12px;
   line-height: 1.5;
@@ -1768,7 +1773,8 @@ html[data-e2e="1"] *::after {
   color: #64748b;
 }
 
-.finance-primary {
+.finance-primary,
+.advisor-primary {
   border: 0;
   border-radius: 7px;
   background: #0f766e;
@@ -1779,8 +1785,120 @@ html[data-e2e="1"] *::after {
   cursor: pointer;
 }
 
-.finance-primary:hover {
+.finance-primary:hover,
+.advisor-primary:enabled:hover {
   background: #115e59;
+}
+
+.advisor-drawer-header {
+  gap: 8px;
+}
+
+.advisor-badge,
+.advisor-status {
+  padding: 2px 7px;
+  border-radius: 999px;
+  color: #475569;
+  background: #e2e8f0;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.advisor-badge {
+  margin-right: auto;
+}
+
+.advisor-badge,
+.advisor-status[data-status="applied"] {
+  color: #115e59;
+  background: #ccfbf1;
+}
+
+.advisor-status[data-status="pending"] {
+  color: #92400e;
+  background: #fef3c7;
+}
+
+.advisor-drawer-body {
+  color: #475569;
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.advisor-questions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.advisor-questions button:first-child {
+  grid-column: 1 / -1;
+}
+
+.advisor-hint {
+  margin: 6px 0 12px;
+  color: #64748b;
+  font-size: 12px;
+}
+
+.advisor-summary {
+  padding: 9px 10px;
+  border-radius: 8px;
+  background: #eff6ff;
+  color: #1e40af;
+  font-weight: 600;
+}
+
+.advisor-rule {
+  margin-top: 14px;
+}
+
+.advisor-rule h3 {
+  margin-bottom: 3px;
+  font-size: 14px;
+  color: #0f172a;
+}
+
+.advisor-card {
+  display: grid;
+  gap: 7px;
+  margin-top: 7px;
+  padding: 10px;
+  border: 1px solid #e2e8f0;
+  border-radius: 9px;
+  background: #f8fafc;
+  color: #334155;
+}
+
+.advisor-card-heading,
+.advisor-changes div,
+.advisor-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.advisor-card-heading,
+.advisor-changes div {
+  justify-content: space-between;
+}
+
+.advisor-changes dd {
+  color: #0f172a;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.advisor-primary {
+  padding: 0 12px;
+  height: 28px;
+}
+
+.advisor-primary:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .emergency-aid {

@@ -66,6 +66,8 @@ import {
 import { createUtilityOverlayController, createTileInspector, type InspectionView } from "./power-ui";
 import { createFinanceController, EMPTY_FINANCE } from "./finance-ui";
 import { BankruptBuildNotice, EmergencyAidDialog, FinanceDrawer, FinanceHudAlerts } from "./finance-panels";
+import { createAdvisorController, EMPTY_ADVISOR, shouldShowAdvisor } from "./advisor-ui";
+import { AdvisorDrawer } from "./advisor-panel";
 import { TileInspectorPanel, UtilityHud } from "./utility-panels";
 import { HappinessHud, OverlayControls } from "./environment-panels";
 import { AlertStrip } from "./alerts-panel";
@@ -108,6 +110,7 @@ declare global {
 }
 
 type ActiveTool = "none" | BuildTool;
+type WorkspaceDrawer = "finance" | "slots" | "advisor" | null;
 
 interface ZoneToolMeta {
   readonly tool: ZoneTool;
@@ -468,6 +471,8 @@ export function App() {
   const [buildInput] = useState(createBuildInput);
   const financeRef = useRef<ReturnType<typeof createFinanceController> | null>(null);
   const [finance, setFinance] = useState(EMPTY_FINANCE);
+  const advisorRef = useRef<ReturnType<typeof createAdvisorController> | null>(null);
+  const [advisor, setAdvisor] = useState(EMPTY_ADVISOR);
   const [saveUi, setSaveUi] = useState<SaveUiState>(EMPTY_SAVE_UI_STATE);
   const [saveSlotsUi, setSaveSlotsUi] = useState<SaveSlotsUiState>(EMPTY_SAVE_SLOTS_UI_STATE);
   const hudRef = useRef<HudSnapshot | null>(null);
@@ -495,8 +500,11 @@ export function App() {
   const [hoverReadout, setHoverReadout] = useState<HoverReadout | null>(null);
   const [previewBanner, setPreviewBanner] = useState<BuildPreviewBanner | null>(null);
   const [pendingConfirm, setPendingConfirm] = useState<PendingBulldozeConfirm | null>(null);
-  const [financeDrawerOpen, setFinanceDrawerOpen] = useState<boolean>(false);
-  const [saveSlotsPanelOpen, setSaveSlotsPanelOpen] = useState<boolean>(false);
+  const [drawer, setDrawer] = useState<WorkspaceDrawer>(null);
+  const financeDrawerOpen = drawer === "finance";
+  const saveSlotsPanelOpen = drawer === "slots";
+  const advisorVisible = shouldShowAdvisor(milestones.mask, lobbyMode);
+  const advisorDrawerOpen = advisorVisible && drawer === "advisor";
 
   const toggleStarterCollapsed = useCallback(() => {
     const next = !starterCollapsed;
@@ -754,7 +762,7 @@ export function App() {
   // 右侧抽屉展开/收起改变主画布宽度时，立即同步 Three.js 画布尺寸与正交投影比例
   useEffect(() => {
     viewportRef.current?.resize();
-  }, [financeDrawerOpen]);
+  }, [financeDrawerOpen, saveSlotsPanelOpen, advisorDrawerOpen]);
 
   // 全局快捷键：Space 切换暂停/倍速；拖拽中 Tab 翻转折弯方向；Esc 作废拖拽 / 关闭确认框 / 退回检查模式
   useEffect(() => {
@@ -764,7 +772,7 @@ export function App() {
         event.stopPropagation();
         return;
       }
-      if (event.target instanceof Element && event.target.closest(".finance-drawer")) return;
+      if (event.target instanceof Element && event.target.closest(".finance-drawer, .advisor-drawer")) return;
       if (
         (event.code === "Space" || event.key === " ") &&
         !event.ctrlKey &&
@@ -843,6 +851,8 @@ export function App() {
       setFinance(next);
     });
     financeRef.current = controls;
+    const advisorController = createAdvisorController(bundle.bridge, setAdvisor);
+    advisorRef.current = advisorController;
     const inspector = createTileInspector(bundle.bridge, () => syncStateRef.current.cityEpoch, setInspection);
     inspectorRef.current = inspector;
     const overlay = createUtilityOverlayController(bundle.bridge, (layer, cells) => {
@@ -906,7 +916,8 @@ export function App() {
       hoveredCoordRef.current = null;
       setPendingConfirm(null);
       setPreviewBanner(null);
-      setFinanceDrawerOpen(false);
+      setDrawer((current) => current === "slots" ? current : null);
+      advisorController.reset();
       resetBuildInput();
       viewportRef.current?.setHoverPreviewStatus("inspect");
     };
@@ -1188,7 +1199,7 @@ export function App() {
           if (activeToolRef.current !== "none") return;
           const index = tileIndex(coord);
           const tile = tileCacheRef.current.get(index);
-          if (tile && tile.occupancy !== "empty") setFinanceDrawerOpen(false);
+          if (tile && tile.occupancy !== "empty") setDrawer((current) => current === "slots" ? current : null);
           void inspector.select(index, tile);
         },
         onBuildDragStart: handleBuildDragStart,
@@ -1227,6 +1238,8 @@ export function App() {
       disposed = true;
       controls.dispose();
       financeRef.current = null;
+      advisorController.dispose();
+      advisorRef.current = null;
       overlay.reset();
       overlayRef.current = null;
       unsubscribeSaveUi();
@@ -1252,18 +1265,16 @@ export function App() {
     viewportRef.current?.resetCamera();
   };
 
-  const showFinanceDrawer = (open: boolean) => {
-    if (open) {
-      inspectorRef.current?.clear();
-      setSaveSlotsPanelOpen(false);
-    }
-    setFinanceDrawerOpen(open);
+  const showDrawer = (next: WorkspaceDrawer) => {
+    if (next) inspectorRef.current?.clear();
+    if (next === "slots") void saveSlotsControllerRef.current?.refresh();
+    if (next === "advisor") void advisorRef.current?.refresh();
+    setDrawer(next);
   };
 
   const focusAlertTile = (index: number) => {
     inspectorRef.current?.clear();
-    setFinanceDrawerOpen(false);
-    setSaveSlotsPanelOpen(false);
+    setDrawer(null);
     selectTool("none");
     viewportRef.current?.focusTile(index);
   };
@@ -1302,19 +1313,9 @@ export function App() {
   const saveControlsBusy = saveUi.saveBusy || saveUi.loadBusy;
   const loadDisabled = !saveUiControllerRef.current || isLoadDisabled(saveUi);
   const returnToLobby = () => {
-    setFinanceDrawerOpen(false);
-    setSaveSlotsPanelOpen(false);
+    setDrawer(null);
     setLobbyMode("return");
     void lobbyController?.refresh();
-  };
-  const toggleSaveSlotsPanel = () => {
-    const nextOpen = !saveSlotsPanelOpen;
-    setSaveSlotsPanelOpen(nextOpen);
-    if (nextOpen) {
-      inspectorRef.current?.clear();
-      setFinanceDrawerOpen(false);
-      void saveSlotsControllerRef.current?.refresh();
-    }
   };
 
   return (
@@ -1337,6 +1338,7 @@ export function App() {
             data-testid="btn-open-lobby"
             disabled={!lobbyController || saveControlsBusy || saveSlotsUi.busy}
             onClick={() => {
+              if (advisorDrawerOpen) setDrawer(null);
               if (closeGuardRef.current?.getCachedUnsavedProgress()) setLobbyMode("confirm");
               else returnToLobby();
             }}
@@ -1418,6 +1420,22 @@ export function App() {
         </div>
 
         <div className="hud-group hud-group-right">
+          {advisorVisible && (
+            <button
+              type="button"
+              className="hud-action-button"
+              data-testid="advisor-toggle"
+              data-active={advisorDrawerOpen}
+              aria-expanded={advisorDrawerOpen}
+              aria-controls={advisorDrawerOpen ? "advisor-drawer" : undefined}
+              onClick={(event) => {
+                event.currentTarget.blur();
+                showDrawer(advisorDrawerOpen ? null : "advisor");
+              }}
+            >
+              AI 顾问
+            </button>
+          )}
           <div className="speed-control" data-testid="speed-control" role="group" aria-label="模拟倍速">
             {SPEED_OPTIONS.map((opt) => (
               <button
@@ -1477,7 +1495,7 @@ export function App() {
                 aria-expanded={saveSlotsPanelOpen}
                 onClick={(event) => {
                   event.currentTarget.blur();
-                  toggleSaveSlotsPanel();
+                  showDrawer(saveSlotsPanelOpen ? null : "slots");
                 }}
               >
                 存档槽
@@ -1507,7 +1525,7 @@ export function App() {
             title="查看财政收支、调整税率与拨款"
             onClick={(event) => {
               event.currentTarget.blur();
-              showFinanceDrawer(!financeDrawerOpen);
+              showDrawer(financeDrawerOpen ? null : "finance");
             }}
           >
             财政
@@ -1535,7 +1553,7 @@ export function App() {
 
       <div
         className="workspace-shell"
-        data-drawer-open={financeDrawerOpen || saveSlotsPanelOpen ? "true" : "false"}
+        data-drawer-open={financeDrawerOpen || saveSlotsPanelOpen || advisorDrawerOpen ? "true" : "false"}
       >
         <main className="viewport-stage" ref={stageRef}>
         <div className="canvas-host" ref={canvasHostRef} />
@@ -1566,7 +1584,7 @@ export function App() {
           <AlertStrip
             alerts={hud?.alerts ?? []}
             onFocusTile={focusAlertTile}
-            onOpenFinance={() => showFinanceDrawer(true)}
+            onOpenFinance={() => showDrawer("finance")}
           />
           {activeTool === "none" && inspection && (
             <TileInspectorPanel view={inspection} hud={hud} onClose={() => inspectorRef.current?.clear()} />
@@ -1661,7 +1679,7 @@ export function App() {
               <button
                 type="button"
                 className="finance-close-button"
-                onClick={() => setSaveSlotsPanelOpen(false)}
+                onClick={() => setDrawer(null)}
               >
                 关闭
               </button>
@@ -1846,7 +1864,17 @@ export function App() {
             view={finance}
             onChange={(field, value) => void financeRef.current?.change(field, value)}
             onOpenAid={() => financeRef.current?.openAid()}
-            onClose={() => setFinanceDrawerOpen(false)}
+            onClose={() => setDrawer(null)}
+          />
+        )}
+        {advisorDrawerOpen && (
+          <AdvisorDrawer
+            view={advisor}
+            tick={hud?.tick ?? 0}
+            onDiagnose={(query) => void advisorRef.current?.diagnose(query, milestones.cityEpoch)}
+            onDecide={(id, decision) => void advisorRef.current?.decide(id, decision)}
+            onRefresh={() => void advisorRef.current?.refresh()}
+            onClose={() => setDrawer(null)}
           />
         )}
       </div>
