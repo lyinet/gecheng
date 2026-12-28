@@ -287,7 +287,24 @@ fn bad_months_is_usage_error() {
         "--months",
         "0",
     ]);
-    assert_ne!(out.status.code(), Some(0));
+    assert_eq!(out.status.code(), Some(2));
+    assert!(out.stdout.is_empty());
+}
+
+#[test]
+fn bench_rejects_mid_run_commands() {
+    let out = run(&[
+        "bench",
+        "--seed",
+        "1",
+        "--script",
+        "bankrupt_recover",
+        "--ticks",
+        "1",
+    ]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("tick 300"));
+    assert!(out.stdout.is_empty());
 }
 
 #[test]
@@ -317,4 +334,125 @@ fn out_writes_file_and_keeps_stdout_clean() {
     let written = std::fs::read_to_string(&path).unwrap();
     assert!(written.starts_with("month,treasury,net,population"));
     let _ = std::fs::remove_file(&path);
+}
+
+/// S3/S4 从真实开局建造，不能靠修改存档、忽略部分拒绝或提前领取援助造出场景。
+#[derive(serde::Deserialize)]
+struct ScriptStep {
+    tick: u64,
+    command: sim_protocol::types::SimCommand,
+}
+
+fn finance_opening(name: &str) -> (sim_core::SimEngine, Vec<ScriptStep>) {
+    use sim_protocol::types::SimCommand;
+
+    #[derive(serde::Deserialize)]
+    struct Scenario {
+        commands: Vec<ScriptStep>,
+    }
+
+    let script = repo_root().join(format!("tools/sim-cli/scripts/{name}.json"));
+    let scenario: Scenario = serde_json::from_slice(&std::fs::read(script).unwrap()).unwrap();
+    let mut seed = [0; 32];
+    seed[0] = 1;
+    let mut engine = sim_core::SimEngine::new_from_seed(seed).unwrap();
+    let mut steps = scenario.commands.into_iter().peekable();
+    while let Some(step) = steps.next_if(|s| s.tick == 0) {
+        assert!(matches!(
+            step.command,
+            SimCommand::PlaceRoadPath { .. }
+                | SimCommand::PlaceBuilding { .. }
+                | SimCommand::PlaceZoneRect { .. }
+        ));
+        let (result, _) = engine.apply_command(step.command);
+        assert!(result.ok && result.rejected_tiles.is_empty(), "{result:?}");
+    }
+    (engine, steps.collect())
+}
+
+/// 用种子 1 重跑两次 CLI，并与直接驱动内核的月结和终态交叉核对。
+fn check_finance_run(name: &str, engine: &sim_core::SimEngine) {
+    let state = engine.state();
+    let months = state.tick / sim_core::clock::TICKS_PER_MONTH;
+    let count = months.to_string();
+    let args = ["run", "--seed", "1", "--script", name, "--months", &count];
+    let out = run(&args);
+    let again = run(&args);
+    for result in [&out, &again] {
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert_eq!(stderr_hash(result).unwrap(), engine.compute_state_hash());
+    }
+    assert_eq!(out.stdout, again.stdout);
+    let csv = String::from_utf8(out.stdout).unwrap();
+    let rows = csv.lines().skip(1).collect::<Vec<_>>();
+    assert_eq!(rows.len(), months as usize);
+    for (i, row) in rows.iter().enumerate() {
+        let fields = row.split(',').collect::<Vec<_>>();
+        assert_eq!(fields[0], (i + 1).to_string());
+        assert_eq!(fields[2], state.monthly_records[i].net_cents.to_string());
+        if i + 1 == rows.len() {
+            assert_eq!(fields[1], state.treasury_cents.to_string());
+            assert_eq!(fields[3], state.population.to_string());
+        }
+    }
+}
+
+#[test]
+fn s3_opening_poor_survives_twelve_months_without_an_aid_offer() {
+    let (mut engine, steps) = finance_opening("opening_poor");
+    assert!(steps.is_empty());
+    let mut first_bankruptcy = None;
+    for tick in 0..=12 * sim_core::clock::TICKS_PER_MONTH {
+        if tick != 0 {
+            engine.step_ticks(1);
+        }
+        assert!(!engine.emergency_aid_available(), "tick {tick}");
+        if engine.is_bankrupt() {
+            first_bankruptcy.get_or_insert(tick);
+        }
+    }
+    // 防止空城或正常供水的布局也能靠“没有援助”通过。
+    assert!(engine.state().population > 0);
+    assert!(engine.hud_snapshot().water_outage);
+    eprintln!("S3 首次破产 Tick：{first_bankruptcy:?}");
+    check_finance_run("opening_poor", &engine);
+}
+
+#[test]
+fn s4_bankrupt_recover_profits_with_only_taxes_and_budget_cuts() {
+    use sim_core::clock::TICKS_PER_MONTH;
+    use sim_protocol::types::SimCommand;
+
+    let (mut engine, steps) = finance_opening("bankrupt_recover");
+    assert!(!engine.is_bankrupt());
+    engine.step_ticks(TICKS_PER_MONTH);
+    assert!(engine.state().treasury_cents <= 0 && engine.state().population > 0);
+    // 短跑必须停在破产月末，不能越界执行次月调参。
+    check_finance_run("bankrupt_recover", &engine);
+
+    for step in steps {
+        assert_eq!(step.tick, engine.state().tick);
+        match step.command {
+            SimCommand::SetTaxRates { .. } => {}
+            SimCommand::SetBudget { power, water } => {
+                assert!(power.is_none_or(|p| p < engine.state().budget_power));
+                assert!(water.is_none_or(|w| w < engine.state().budget_water));
+            }
+            other => panic!("禁止的自救指令：{other:?}"),
+        }
+        let (result, _) = engine.apply_command(step.command);
+        assert!(result.ok, "{result:?}");
+    }
+    let city = engine.state();
+    assert_eq!((city.tax_r, city.tax_c, city.tax_i), (12, 12, 12));
+    assert_eq!((city.budget_power, city.budget_water), (25, 25));
+    engine.step_ticks(3 * TICKS_PER_MONTH);
+    assert!(engine.state().monthly_records[1..]
+        .iter()
+        .any(|m| m.net_cents > 0));
+    check_finance_run("bankrupt_recover", &engine);
 }

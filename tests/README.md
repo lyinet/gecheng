@@ -2,6 +2,33 @@
 
 本目录是各版本的自动化测试，按 `tech-architecture.md` §10 分层，接进 `pnpm check` 第 5 / 9 / 10 步。
 
+## v0.0.4.0 财政面板与破产自救（开发中）
+
+[路线图](../docs/roadmap.md) 的第 5 项仍缺“重开城市”。当前可领取或继续，继续后可从抽屉再打开。九个 HUD 字段、维护费合计、全量快照别名和同值不出帧的约定见 [财政 IPC 补充](../docs/ipc-v0.0.4.0.md)。
+
+### S3、S4 跑批
+
+从仓库根运行，脚本在 `tools/sim-cli/scripts/<名>.json`。CSV 的国库与净额单位为分。以下数据使用种子 1，按 [规则 §14](../docs/sim-rules.md) 从首跑版本起判定。
+
+```sh
+cargo run -q -p sim-cli -- run --seed 1 --script opening_poor --months 12
+cargo run -q -p sim-cli -- run --seed 1 --script bankrupt_recover --months 4
+cargo test -p sim-cli --test cli -- s3_ s4_ --nocapture
+```
+
+| 场景 | 开局与操作 | 判定及实测（元） |
+| --- | --- | --- |
+| S3 `opening_poor` | 两条各 55 格的路分隔住宅与工商区，各有一座电站，只有住宅侧有水塔 | 逐 Tick 检查 12 个月均无援助资格，另记是否破产。200 人，首月净 −994，之后每月 −760，第 12 月余额 10,246，未破产。通过 |
+| S4 `bankrupt_recover` | 两条路、四座电站、两座水塔、40 格区划。第 1 月结算后（Tick 300）三税从 9% 调至 12%，水电拨款从 100% 降至 25% | 第 1 月有 240 人，国库 −717.60。只允许调税和降拨款，随后 3 个月内须有盈利月。第 2–4 月净额各 +482，第 3 月国库转正。通过 |
+
+`tools/sim-cli/tests/cli.rs` 断言开局指令全部接受、S3 期末有人口且仍有缺水建筑、每个场景两次 CLI 的 CSV 和状态哈希相同，并与直接驱动内核的月报净额和哈希核对。S4 还验证 1 个月的短跑停在自救前。完整门禁的 Rust 测试已包含两项，设置 `SIMCITY_SIMCLI_CMD="cargo test -p sim-cli --test cli"` 可在 F1 再跑 CLI 测试。S6 黄金轨迹另由 `v0020_power_grid.rs` 校验。
+
+### 交互与协议
+
+- `crates/sim-core/tests/v0040_finance_core.rs` 覆盖按 Tick 计税、拨款与产能、预警、破产、援助、存读档和回放。`tests/unit/v0040-finance-ui.test.ts` 覆盖滑块和援助的回执时序。
+- `pnpm exec playwright test v0040-finance` 覆盖跨年月报、五项滑块、拒绝回退、破产时的建造与拆除、援助领取及 Esc。Mock 不计算财政结果，`emitFrame` 和 `presetRefundOnNextDispatch` 接受 `finance` 下的蛇形字段覆盖，默认三税各 9、水电各 100、四个状态均为假。
+- 按 [浏览器验收](../docs/browser-acceptance.md) 启动 `sim_http`，设置 `SIMCITY_BROWSER_HTTP=1` 可同时验证真内核下的调税、快照与重复提交。独立检查测试类型用 `pnpm exec tsc -p tests/tsconfig.json`。
+
 ## v0.0.1.0（当前版本：商业/工业区划、岗位与失业率、RCI 需求、三类计税）
 
 | 路径 | 层 | 覆盖 |

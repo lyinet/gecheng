@@ -85,6 +85,7 @@ fn main() -> ExitCode {
     }
 }
 
+#[derive(Debug)]
 enum CliError {
     Usage(String),
     Runtime(String),
@@ -123,31 +124,7 @@ fn run_command(args: &[OsString]) -> Result<(), CliError> {
 
     let mut engine = SimEngine::new_from_seed(seed).map_err(CliError::Runtime)?;
 
-    // 执行循环：while state.tick < entry.tick { step } → apply_command(entry.command)。
-    for entry in &script.commands {
-        if entry.tick > engine.state().tick {
-            let delta = entry.tick - engine.state().tick;
-            engine.step_ticks(delta);
-        }
-        // 被拒绝的指令不使跑批失败（与回放语义一致）。
-        let _ = engine.apply_command(entry.command.clone());
-    }
-
-    let target_tick = parsed.months.saturating_mul(TICKS_PER_MONTH);
-    let mut rows: Vec<String> = vec![CSV_HEADER.to_string()];
-
-    // 逐 Tick 推进到 target_tick，在每个 300n 处取一行。
-    while engine.state().tick < target_tick {
-        engine.step_ticks(1);
-        let tick = engine.state().tick;
-        if tick > 0 && tick % TICKS_PER_MONTH == 0 {
-            let month = tick / TICKS_PER_MONTH;
-            let record = month_record(&engine, month)?;
-            rows.push(csv_row(month, &engine, &record));
-        }
-    }
-
-    let csv = rows.join("\n") + "\n";
+    let csv = run_months(&mut engine, script, parsed.months)?;
     match parsed.out {
         Some(path) => {
             if !path.is_empty() && path != "-" {
@@ -165,6 +142,30 @@ fn run_command(args: &[OsString]) -> Result<(), CliError> {
     eprintln!("engine_rules_version={ENGINE_RULES_VERSION}");
     eprintln!("game_data_hash={game_data_hash}");
     Ok(())
+}
+
+fn run_months(engine: &mut SimEngine, script: Script, months: u64) -> Result<String, CliError> {
+    let target_tick = months.saturating_mul(TICKS_PER_MONTH);
+    let mut rows = vec![CSV_HEADER.to_string()];
+    let mut commands = script.commands.into_iter().peekable();
+
+    // tick t 的指令在完成 t 步后、下一步之前按脚本顺序执行。
+    // 因此月末先采样，再应用次月的调参；不执行请求时段之外的指令。
+    while engine.state().tick < target_tick {
+        while let Some(entry) = commands.next_if(|entry| entry.tick == engine.state().tick) {
+            // 被拒绝的指令不使跑批失败（与回放语义一致）。
+            let _ = engine.apply_command(entry.command);
+        }
+        engine.step_ticks(1);
+        let tick = engine.state().tick;
+        if tick > 0 && tick.is_multiple_of(TICKS_PER_MONTH) {
+            let month = tick / TICKS_PER_MONTH;
+            let record = month_record(engine, month)?;
+            rows.push(csv_row(month, engine, &record));
+        }
+    }
+
+    Ok(rows.join("\n") + "\n")
 }
 
 /// 取第 `month` 个月（1-based）对应的月度记录；该月月结须已发生，且年月一致。
@@ -374,4 +375,51 @@ fn parse_run_args(args: &[OsString]) -> Result<RunArgs, CliError> {
         months: months.ok_or_else(|| CliError::Usage("缺少 --months".into()))?,
         out,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_script_still_closes_the_requested_month() {
+        let mut engine = SimEngine::new_from_seed([0; 32]).unwrap();
+        let csv = run_months(&mut engine, Script { commands: vec![] }, 1).unwrap();
+        assert_eq!(engine.state().tick, TICKS_PER_MONTH);
+        assert_eq!(csv.lines().count(), 2);
+        assert!(csv.lines().nth(1).unwrap().starts_with("1,5000000,0,0,"));
+    }
+
+    #[test]
+    fn run_samples_before_boundary_commands_and_stops_at_the_requested_close() {
+        let mut engine = SimEngine::new_from_seed([0; 32]).unwrap();
+        let script = serde_json::from_value(serde_json::json!({"commands": [
+            {"tick": 0, "command": {"type": "PlaceBuilding", "def_id": "power_coal_s",
+                "anchor": {"x": 4, "y": 8}, "rotation": 0}},
+            {"tick": 150, "command": {"type": "SetBudget", "power": 60}},
+            {"tick": 150, "command": {"type": "SetBudget", "power": 40}},
+            {"tick": 150, "command": {"type": "SetBudget", "power": 101}},
+            {"tick": 300, "command": {"type": "SetBudget", "power": 100}},
+            {"tick": 600, "command": {"type": "SetBudget", "power": 10}},
+            {"tick": 601, "command": {"type": "SetBudget", "power": 20}}
+        ]}))
+        .unwrap();
+        let csv = run_months(&mut engine, script, 2).unwrap();
+        let rows: Vec<_> = csv
+            .lines()
+            .skip(1)
+            .map(|r| r.split(',').collect::<Vec<_>>())
+            .collect();
+        assert_eq!(rows.len(), 2);
+        // 同 Tick 最后一次合法拨款为 40%，越界提交被拒绝。首月维护 400 × (1 + 0.4) / 2。
+        assert_eq!((rows[0][2], rows[0][9]), ("-28000", "400"));
+        assert_eq!((rows[1][2], rows[1][9]), ("-40000", "1000"));
+        assert_eq!(engine.state().tick, 600);
+        assert_eq!(engine.state().budget_power, 100);
+        assert_eq!(
+            engine.state().command_seq,
+            5,
+            "拒绝也记流水，终点及以后的指令不执行"
+        );
+    }
 }

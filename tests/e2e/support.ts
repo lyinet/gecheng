@@ -1,5 +1,5 @@
 import { expect, type Page } from "@playwright/test";
-import type { OverlayLayer, PowerInspection, WaterInspection } from "../../packages/shared-protocol/src";
+import type { HudSnapshot, OverlayLayer, PowerInspection, WaterInspection } from "../../packages/shared-protocol/src";
 
 /**
  * v0.0.0.2 浏览器用例共用工具。
@@ -243,80 +243,103 @@ export async function setTileInspection(
   }, { index, power, water });
 }
 
+const financeDefaults = {
+  tax_r: 9,
+  tax_c: 9,
+  tax_i: 9,
+  budget_power: 100,
+  budget_water: 100,
+  deficit_warning: false,
+  is_bankrupt: false,
+  emergency_aid_available: false,
+  emergency_aid_claimed: false,
+};
+
+interface FrameOptions {
+  treasuryCents?: number;
+  tiles?: TileLike[];
+  speed?: "paused" | "x1" | "x2" | "x4";
+  population?: number;
+  tick?: number;
+  year?: number;
+  month?: number;
+  day?: number;
+  /** 顶栏「上月净收支」（分，v0.0.0.4）。 */
+  lastMonthNetCents?: number;
+  /** 财政抽屉的月度表（内核时间升序，v0.0.0.4）。 */
+  monthlyRecords?: MonthRecordLike[];
+  /** 顶栏失业率（万分比，v0.0.1.0）。 */
+  unemploymentBp?: number;
+  /** 顶栏 RCI 三项需求（−100..100，v0.0.1.0）。 */
+  demandR?: number;
+  demandC?: number;
+  demandI?: number;
+  powerSupply?: number;
+  powerDemand?: number;
+  powerOutage?: boolean;
+  waterSupply?: number;
+  waterDemand?: number;
+  waterOutage?: boolean;
+  overlayRev?: number;
+  /** 按协议字段覆盖，薄桩不根据国库或月报推导预警和援助资格。 */
+  finance?: Partial<typeof financeDefaults>;
+}
+
+function mockHud(opts: FrameOptions): HudSnapshot {
+  return {
+    ...financeDefaults,
+    ...opts.finance,
+    tick: opts.tick ?? 0,
+    year: opts.year ?? 1,
+    month: opts.month ?? 1,
+    day: opts.day ?? 1,
+    speed: opts.speed ?? "paused",
+    treasury_cents: opts.treasuryCents ?? 5_000_000,
+    last_month_net_cents: opts.lastMonthNetCents ?? 0,
+    monthly_records: opts.monthlyRecords ?? [],
+    population: opts.population ?? 0,
+    unemployment_bp: opts.unemploymentBp ?? 0,
+    happiness_avg: null,
+    demand_r: opts.demandR ?? 0,
+    demand_c: opts.demandC ?? 0,
+    demand_i: opts.demandI ?? 0,
+    power_supply: opts.powerSupply ?? 0,
+    power_demand: opts.powerDemand ?? 0,
+    power_outage: opts.powerOutage ?? false,
+    water_supply: opts.waterSupply ?? 0,
+    water_demand: opts.waterDemand ?? 0,
+    water_outage: opts.waterOutage ?? false,
+    alerts_count: 0,
+    milestone_mask: 0,
+    pending_proposals: 0,
+    ai_mode: "local_rule",
+  };
+}
+
 /** 注入一帧：国库、地块、人口、日期与倍速都可按需指定（v0.0.0.3 起）。 */
-export async function emitFrame(
-  page: Page,
-  options: {
-    treasuryCents?: number;
-    tiles?: TileLike[];
-    speed?: "paused" | "x1" | "x2" | "x4";
-    population?: number;
-    tick?: number;
-    year?: number;
-    month?: number;
-    day?: number;
-    /** 顶栏「上月净收支」（分，v0.0.0.4）。 */
-    lastMonthNetCents?: number;
-    /** 财政抽屉的月度表（内核时间升序，v0.0.0.4）。 */
-    monthlyRecords?: MonthRecordLike[];
-    /** 顶栏失业率（万分比，v0.0.1.0）。 */
-    unemploymentBp?: number;
-    /** 顶栏 RCI 三项需求（−100..100，v0.0.1.0）。 */
-    demandR?: number;
-    demandC?: number;
-    demandI?: number;
-    powerSupply?: number;
-    powerDemand?: number;
-    powerOutage?: boolean;
-    waterSupply?: number;
-    waterDemand?: number;
-    waterOutage?: boolean;
-    overlayRev?: number;
-  } = {},
-): Promise<void> {
-  await page.evaluate((opts) => {
-    const w = window as Record<string, any>;
-    const debug = w.__SIMCITY_DEBUG__;
+export async function emitFrame(page: Page, options: FrameOptions = {}): Promise<void> {
+  await page.evaluate(({ hud, tiles, overlayRev }) => {
+    const debug = (window as Record<string, any>).__SIMCITY_DEBUG__;
     const stats = debug.getIpcStats();
     debug.mock.emitStateFrame({
       city_epoch: stats.lastCityEpoch || 1,
       state_seq: stats.lastStateSeq + 1,
-      hud: {
-        tick: opts.tick ?? 0,
-        year: opts.year ?? 1,
-        month: opts.month ?? 1,
-        day: opts.day ?? 1,
-        speed: opts.speed ?? "paused",
-        treasury_cents: opts.treasuryCents ?? 5_000_000,
-        last_month_net_cents: opts.lastMonthNetCents ?? 0,
-        monthly_records: opts.monthlyRecords ?? [],
-        population: opts.population ?? 0,
-        unemployment_bp: opts.unemploymentBp ?? 0,
-        happiness_avg: null,
-        demand_r: opts.demandR ?? 0,
-        demand_c: opts.demandC ?? 0,
-        demand_i: opts.demandI ?? 0,
-        power_supply: opts.powerSupply ?? 0,
-        power_demand: opts.powerDemand ?? 0,
-        power_outage: opts.powerOutage ?? false,
-        water_supply: opts.waterSupply ?? 0,
-        water_demand: opts.waterDemand ?? 0,
-        water_outage: opts.waterOutage ?? false,
-        alerts_count: 0,
-        milestone_mask: 0,
-        pending_proposals: 0,
-        ai_mode: "local_rule",
-      },
-      dirty_tiles: opts.tiles ?? [],
-      overlay_rev: opts.overlayRev ?? 0,
+      hud,
+      dirty_tiles: tiles ?? [],
+      overlay_rev: overlayRev ?? 0,
     });
-  }, options);
+  }, { hud: mockHud(options), tiles: options.tiles, overlayRev: options.overlayRev });
 }
 
 /** 注入一帧拆除结果：国库、清空的地块、并让下一次 dispatch 返回预置返还结果。 */
 export async function presetRefundOnNextDispatch(
   page: Page,
-  options: { treasuryCents: number; refundCents: number; clearedTiles: TileLike[] },
+  options: {
+    treasuryCents: number;
+    refundCents: number;
+    clearedTiles: TileLike[];
+    finance?: FrameOptions["finance"];
+  },
 ): Promise<void> {
   await page.evaluate((opts) => {
     const w = window as Record<string, any>;
@@ -327,31 +350,7 @@ export async function presetRefundOnNextDispatch(
       debug.mock.emitStateFrame({
         city_epoch: stats.lastCityEpoch || 1,
         state_seq: stats.lastStateSeq + 1,
-        hud: {
-          tick: 0,
-          year: 1,
-          month: 1,
-          day: 1,
-          speed: "paused",
-          treasury_cents: opts.treasuryCents,
-          last_month_net_cents: 0,
-          monthly_records: [],
-          population: 0,
-          unemployment_bp: 0,
-          happiness_avg: null,
-          demand_r: 0,
-          demand_c: 0,
-          demand_i: 0,
-          power_supply: 0,
-          power_demand: 0,
-          power_outage: false,
-          water_supply: 0,
-          water_demand: 0,
-          alerts_count: 0,
-          milestone_mask: 0,
-          pending_proposals: 0,
-          ai_mode: "local_rule",
-        },
+        hud: opts.hud,
         dirty_tiles: opts.clearedTiles,
         overlay_rev: 0,
       });
@@ -366,6 +365,5 @@ export async function presetRefundOnNextDispatch(
         error: null,
       };
     });
-  }, options);
+  }, { hud: mockHud(options), refundCents: options.refundCents, clearedTiles: options.clearedTiles });
 }
-

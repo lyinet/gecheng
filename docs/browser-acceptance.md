@@ -62,14 +62,14 @@ curl -X POST http://127.0.0.1:8787/api/sim_reset -H 'Content-Type: application/j
 2. **Mock 注入类必须留 Mock**（`__SIMCITY_DEBUG__.mock.setNextCommandResult/emitStateFrame`）：v0001（10 条，7 处注入）、v0002-toasts（3 条，1 处）、v0003-zone（5 条，1 处）等靠薄桩截获指令或伪造错误帧——真模式下 `mock` 是 `undefined`，这些用例测的是「前端面对野生帧是否自洽」，本来就不该跑真内核。
 3. **纯点击类可迁真模式，但预期要重定**：v0002-drag、v0003-speed、v0004-finance 等靠真实鼠标操作触发指令的用例，可以在真模式跑真手感，但国库/税额预期是 Mock 简化值，与内核算出的数不同，逐条核对后改预期再迁移，不要整批平移。与数值无关的（画布占比、FPS、按钮高亮）可直接在真模式复跑。
 
-真内核模式自动化模板已落地 `tests/e2e/specs/browser-http.spec.ts`（3 条：模式自证、拖拽铺路真扣款、倍速推进），未设环境变量时自动跳过、不影响 44 条：
+`tests/e2e/specs/browser-http.spec.ts` 现有 4 条真内核用例，覆盖模式自证、拖拽铺路扣款、倍速推进和暂停调税。财政用例核对 [快照别名和同值不出帧](ipc-v0.0.4.0.md)。未设 `SIMCITY_BROWSER_HTTP=1` 时这些用例自动跳过。
 
 ```bash
 pnpm dev:browser   # 终端一：真内核服务 + 前端
 SIMCITY_BROWSER_HTTP=1 pnpm exec playwright test tests/e2e/specs/browser-http.spec.ts  # 终端二
 ```
 
-模板要点（后来者照抄）：每条用例开始前先 `POST /api/sim_reset`（服务是共享单城市，不重置会串扰）；页面开 `index.html?backend=http`；断言以「真内核才会变的量」为准（国库变化、mode=http），不注入任何帧。T-15 门禁建议：44 条 Mock 照跑 release 档第 10 步不变 + 本文件 3 条真内核 + 上面人工验收步骤 1–7；真包冒烟仍需真机点一遍——浏览器测不出 Tauri 壳层、签名与打包问题（v0.0.0.4 点不动正属此类），这遍由团队做，不再留给试玩者。
+模板要点（后来者照抄）：每条用例开始前先 `POST /api/sim_reset`（服务是共享单城市，不重置会串扰）；页面开 `index.html?backend=http`；断言以「真内核才会变的量」为准（国库变化、mode=http），不注入任何帧。T-15 门禁建议：Mock 照跑 release 档第 10 步不变 + 本文件的真内核用例 + 上面人工验收步骤 1–7；真包冒烟仍需真机点一遍——浏览器测不出 Tauri 壳层、签名与打包问题（v0.0.0.4 点不动正属此类），这遍由团队做，不再留给试玩者。
 
 ## 对打包流程的影响：不变
 

@@ -38,6 +38,8 @@ function makeTile(
     zone: null,
     def_id: null,
     level: 0,
+    building_id: null,
+    rotation: 0,
     road_mask: 0,
     flags: 0,
     is_anchor: true,
