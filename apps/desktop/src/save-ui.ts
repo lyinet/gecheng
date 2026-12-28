@@ -6,6 +6,7 @@ import type {
   SaveSlotInfo,
   SimBridge,
 } from "@gecheng/shared-protocol";
+import type { ProgressPosition } from "./close-guard";
 
 export interface SaveFeedback {
   kind: "success" | "error";
@@ -41,6 +42,7 @@ export function shouldApplyFullSnapshot(
 export interface SaveUiControllerOptions {
   bridge: Pick<SimBridge, "saveGame" | "loadGame" | "getSaveSlotInfo">;
   onLoadSnapshot: (snapshot: FullSnapshot) => void | Promise<void>;
+  onProgressChanged?: (position: ProgressPosition) => void | Promise<void>;
 }
 
 export type SaveUiListener = () => void;
@@ -95,7 +97,7 @@ export function formatSaveSlotSummary(info: SaveSlotInfo | null, hud: HudSnapsho
   return `存档异常：${info.message || "存档槽位信息不可用"}`;
 }
 
-export function createSaveUiController({ bridge, onLoadSnapshot }: SaveUiControllerOptions) {
+export function createSaveUiController({ bridge, onLoadSnapshot, onProgressChanged }: SaveUiControllerOptions) {
   let state: SaveUiState = EMPTY_SAVE_UI_STATE;
   let lastHud: HudSnapshot | null = null;
   const listeners = new Set<SaveUiListener>();
@@ -120,9 +122,11 @@ export function createSaveUiController({ bridge, onLoadSnapshot }: SaveUiControl
   const save = async (): Promise<SaveGameResponse | null> => {
     if (state.saveBusy || state.loadBusy) return null;
     update({ saveBusy: true });
+    let savedPosition: ProgressPosition | null = null;
     try {
       const response = await bridge.saveGame();
       lastHud = response.hud;
+      savedPosition = { cityEpoch: response.city_epoch, stateSeq: response.state_seq };
       update({
         saveFeedback: { kind: "success", text: `保存成功：${formatHudSummary(response.hud)}` },
       });
@@ -134,6 +138,7 @@ export function createSaveUiController({ bridge, onLoadSnapshot }: SaveUiControl
       return null;
     } finally {
       await refreshSlotInfo();
+      if (savedPosition) await onProgressChanged?.(savedPosition);
       update({ saveBusy: false });
     }
   };
@@ -141,10 +146,15 @@ export function createSaveUiController({ bridge, onLoadSnapshot }: SaveUiControl
   const load = async (): Promise<LoadGameResponse | null> => {
     if (state.saveBusy || state.loadBusy) return null;
     update({ loadBusy: true });
+    let loadedPosition: ProgressPosition | null = null;
     try {
       const response = await bridge.loadGame();
       lastHud = response.snapshot.hud;
       await onLoadSnapshot(response.snapshot);
+      loadedPosition = {
+        cityEpoch: response.snapshot.city_epoch,
+        stateSeq: response.snapshot.state_seq,
+      };
       update({
         saveFeedback: { kind: "success", text: `读取成功：${formatHudSummary(response.snapshot.hud)}` },
       });
@@ -156,6 +166,7 @@ export function createSaveUiController({ bridge, onLoadSnapshot }: SaveUiControl
       return null;
     } finally {
       await refreshSlotInfo();
+      if (loadedPosition) await onProgressChanged?.(loadedPosition);
       update({ loadBusy: false });
     }
   };

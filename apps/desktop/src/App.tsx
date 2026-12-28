@@ -71,6 +71,14 @@ import {
   shouldApplyFullSnapshot,
   type SaveUiState,
 } from "./save-ui";
+import {
+  createSaveSlotsUiController,
+  EMPTY_SAVE_SLOTS_UI_STATE,
+  formatSaveSlotStatus,
+  formatSaveSlotTime,
+  type SaveSlotsUiState,
+} from "./save-slots-ui";
+import { createCloseGuard, handleBeforeUnload, shouldBlockClose } from "./close-guard";
 
 declare global {
   interface Window {
@@ -222,6 +230,8 @@ const SPEED_OPTIONS: ReadonlyArray<{ speed: SimSpeed; label: string; testId: str
   { speed: "x4", label: "4x", testId: "speed-x4" },
 ];
 
+const MANUAL_SAVE_SLOTS = ["slot-1", "slot-2", "slot-3"] as const;
+
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   const tag = target.tagName;
@@ -368,6 +378,8 @@ export function App() {
   const viewportRef = useRef<CityViewport | null>(null);
   const bridgeBundleRef = useRef<BridgeBundle | null>(null);
   const saveUiControllerRef = useRef<ReturnType<typeof createSaveUiController> | null>(null);
+  const saveSlotsControllerRef = useRef<ReturnType<typeof createSaveSlotsUiController> | null>(null);
+  const closeGuardRef = useRef<ReturnType<typeof createCloseGuard> | null>(null);
   const activeToolRef = useRef<ActiveTool>("road");
   const inspectorRef = useRef<ReturnType<typeof createTileInspector> | null>(null);
   const [inspection, setInspection] = useState<InspectionView | null>(null);
@@ -377,6 +389,7 @@ export function App() {
   const financeRef = useRef<ReturnType<typeof createFinanceController> | null>(null);
   const [finance, setFinance] = useState(EMPTY_FINANCE);
   const [saveUi, setSaveUi] = useState<SaveUiState>(EMPTY_SAVE_UI_STATE);
+  const [saveSlotsUi, setSaveSlotsUi] = useState<SaveSlotsUiState>(EMPTY_SAVE_SLOTS_UI_STATE);
   const hudRef = useRef<HudSnapshot | null>(null);
   const tileCacheRef = useRef<Map<number, TileSnapshot>>(new Map());
   const hoveredCoordRef = useRef<TileCoord | null>(null);
@@ -397,6 +410,7 @@ export function App() {
   const [previewBanner, setPreviewBanner] = useState<BuildPreviewBanner | null>(null);
   const [pendingConfirm, setPendingConfirm] = useState<PendingBulldozeConfirm | null>(null);
   const [financeDrawerOpen, setFinanceDrawerOpen] = useState<boolean>(false);
+  const [saveSlotsPanelOpen, setSaveSlotsPanelOpen] = useState<boolean>(false);
 
   const showToast = useCallback(
     (next: ToastMessage | null) => {
@@ -580,6 +594,40 @@ export function App() {
     };
   }, [isE2e]);
 
+  // 浏览器只能在同步 beforeunload 事件中读取缓存。Tauri 关闭事件则显式拦截并确认。
+  useEffect(() => {
+    const tauriRuntime = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+    if (!tauriRuntime) {
+      const handleWindowBeforeUnload = (event: BeforeUnloadEvent) => {
+        handleBeforeUnload(event, closeGuardRef.current?.getCachedUnsavedProgress() ?? false);
+      };
+      window.addEventListener("beforeunload", handleWindowBeforeUnload);
+      return () => window.removeEventListener("beforeunload", handleWindowBeforeUnload);
+    }
+
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+    const registerTauriCloseGuard = async () => {
+      const { getCurrentWindow } = await import("@tauri-apps/api/window");
+      if (disposed) return;
+      const currentWindow = getCurrentWindow();
+      const remove = await currentWindow.onCloseRequested(async (event) => {
+        if (!shouldBlockClose(closeGuardRef.current?.getCachedUnsavedProgress() ?? false)) return;
+        event.preventDefault();
+        if (window.confirm("当前有未保存的进度，确定关闭游戏吗？")) {
+          await currentWindow.destroy();
+        }
+      });
+      if (disposed) remove();
+      else unlisten = remove;
+    };
+    void registerTauriCloseGuard();
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
+
   // 同步当前工具模式至渲染视口，并刷新悬停红绿反馈
   useEffect(() => {
     if (activeTool !== "none") inspectorRef.current?.clear();
@@ -672,6 +720,8 @@ export function App() {
     let disposed = false;
     const bundle = createSimBridge();
     bridgeBundleRef.current = bundle;
+    const closeGuard = createCloseGuard();
+    closeGuardRef.current = closeGuard;
     const controls = createFinanceController(bundle.bridge, (next) => {
       // 援助可能在拖建途中弹出，避免弹窗上的松手事件提交地图操作。
       if (next.aid?.status === "open" && buildInput.drag) resetBuildInput();
@@ -742,6 +792,7 @@ export function App() {
       if (force || sync.cityEpoch !== snapshot.city_epoch) resetTransientUi(force);
       sync.cityEpoch = snapshot.city_epoch;
       sync.stateSeq = snapshot.state_seq;
+      closeGuard.updateCurrent({ cityEpoch: snapshot.city_epoch, stateSeq: snapshot.state_seq });
       setDisplayVersion(snapshot.display_version);
       updateHudFromKernel(snapshot);
       applySnapshotTiles(snapshot.tiles, true);
@@ -764,6 +815,7 @@ export function App() {
 
     const handleStateFrame = (frame: StateFrame) => {
       if (disposed) return;
+      closeGuard.updateCurrent({ cityEpoch: frame.city_epoch, stateSeq: frame.state_seq });
       const sync = syncStateRef.current;
       // 城市纪元切换或状态帧跳号时触发全量快照兜底（tech-architecture §5.2）
       if (frame.city_epoch !== sync.cityEpoch) {
@@ -796,12 +848,25 @@ export function App() {
     const saveUiController = createSaveUiController({
       bridge: bundle.bridge,
       onLoadSnapshot: (snapshot) => applyFullSnapshot(snapshot, true),
+      onProgressChanged: (position) => closeGuard.setBaseline(position),
     });
     saveUiControllerRef.current = saveUiController;
     const unsubscribeSaveUi = saveUiController.subscribe(() => {
       setSaveUi(saveUiController.getSnapshot());
     });
     setSaveUi(saveUiController.getSnapshot());
+
+    const saveSlotsController = createSaveSlotsUiController({
+      bridge: bundle.bridge,
+      onLoadSnapshot: (snapshot) => applyFullSnapshot(snapshot, true),
+      onSlotsChanged: () => saveUiController.refreshSlotInfo(),
+      onProgressChanged: (position) => closeGuard.setBaseline(position),
+    });
+    saveSlotsControllerRef.current = saveSlotsController;
+    const unsubscribeSaveSlotsUi = saveSlotsController.subscribe(() => {
+      setSaveSlotsUi(saveSlotsController.getSnapshot());
+    });
+    setSaveSlotsUi(saveSlotsController.getSnapshot());
 
     const handleBuildDragStart = (coord: TileCoord) => {
       const tool = activeToolRef.current;
@@ -995,8 +1060,14 @@ export function App() {
 
     const bootstrap = async () => {
       unsubscribe = await bundle.bridge.subscribeState(handleStateFrame);
-      applyFullSnapshot(await bundle.bridge.getFullSnapshot());
+      const initialSnapshot = await bundle.bridge.getFullSnapshot();
+      applyFullSnapshot(initialSnapshot);
+      closeGuard.initialize({
+        cityEpoch: initialSnapshot.city_epoch,
+        stateSeq: initialSnapshot.state_seq,
+      });
       void saveUiController.refreshSlotInfo();
+      void saveSlotsController.refresh();
     };
 
     void bootstrap();
@@ -1009,6 +1080,9 @@ export function App() {
       overlayRef.current = null;
       unsubscribeSaveUi();
       saveUiControllerRef.current = null;
+      unsubscribeSaveSlotsUi();
+      saveSlotsControllerRef.current = null;
+      closeGuardRef.current = null;
       inspector.clear();
       inspectorRef.current = null;
       handleStateFrameRef.current = null;
@@ -1060,6 +1134,15 @@ export function App() {
     ?? formatSaveSlotSummary(saveUi.saveSlotInfo);
   const saveControlsBusy = saveUi.saveBusy || saveUi.loadBusy;
   const loadDisabled = !saveUiControllerRef.current || isLoadDisabled(saveUi);
+  const toggleSaveSlotsPanel = () => {
+    const nextOpen = !saveSlotsPanelOpen;
+    setSaveSlotsPanelOpen(nextOpen);
+    if (nextOpen) {
+      inspectorRef.current?.clear();
+      setFinanceDrawerOpen(false);
+      void saveSlotsControllerRef.current?.refresh();
+    }
+  };
 
   return (
     <div
@@ -1201,6 +1284,19 @@ export function App() {
               >
                 {saveUi.loadBusy ? "读取中…" : "读取"}
               </button>
+              <button
+                type="button"
+                className="hud-action-button"
+                data-testid="btn-save-slots"
+                data-active={saveSlotsPanelOpen ? "true" : "false"}
+                aria-expanded={saveSlotsPanelOpen}
+                onClick={(event) => {
+                  event.currentTarget.blur();
+                  toggleSaveSlotsPanel();
+                }}
+              >
+                存档槽
+              </button>
             </div>
             {saveUi.saveFeedback && (
               <span
@@ -1253,7 +1349,10 @@ export function App() {
         </div>
       </header>
 
-      <div className="workspace-shell" data-drawer-open={financeDrawerOpen ? "true" : "false"}>
+      <div
+        className="workspace-shell"
+        data-drawer-open={financeDrawerOpen || saveSlotsPanelOpen ? "true" : "false"}
+      >
         <main className="viewport-stage" ref={stageRef}>
         <div className="canvas-host" ref={canvasHostRef} />
 
@@ -1373,6 +1472,191 @@ export function App() {
           </span>
         </nav>
         </main>
+
+        {saveSlotsPanelOpen && (
+          <aside className="save-slots-drawer" data-testid="save-slots-panel" aria-label="存档槽面板">
+            <div className="save-slots-drawer-header">
+              <div className="finance-drawer-title">存档槽</div>
+              <button
+                type="button"
+                className="finance-close-button"
+                onClick={() => setSaveSlotsPanelOpen(false)}
+              >
+                关闭
+              </button>
+            </div>
+            <div className="save-slots-drawer-body">
+              {saveSlotsUi.list?.has_unsaved_progress && (
+                <div className="save-slots-unsaved" data-testid="unsaved-progress-indicator" role="status">
+                  有未保存的进度
+                </div>
+              )}
+
+              {saveSlotsUi.listError && (
+                <div className="save-slots-error" role="alert">{saveSlotsUi.listError}</div>
+              )}
+
+              {saveSlotsUi.pendingConfirmation && (
+                <div className="save-slots-confirm" role="dialog" aria-label="确认存档操作">
+                  <span>
+                    {saveSlotsUi.pendingConfirmation.action === "save"
+                      ? `确认覆盖 ${saveSlotsUi.pendingConfirmation.slot}？`
+                      : `确认删除 ${saveSlotsUi.pendingConfirmation.slot}？`}
+                  </span>
+                  <div className="save-slots-confirm-actions">
+                    <button
+                      type="button"
+                      className="confirm-btn confirm-btn-cancel"
+                      data-testid="btn-slot-cancel"
+                      onClick={() => saveSlotsControllerRef.current?.cancelPending()}
+                    >
+                      取消
+                    </button>
+                    <button
+                      type="button"
+                      className="confirm-btn confirm-btn-danger"
+                      data-testid="btn-slot-confirm"
+                      disabled={saveSlotsUi.busy}
+                      onClick={() => void saveSlotsControllerRef.current?.confirmPending()}
+                    >
+                      {saveSlotsUi.pendingConfirmation.action === "save" ? "确认覆盖" : "确认删除"}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <section className="save-slots-section" aria-labelledby="manual-save-slots-title">
+                <h3 id="manual-save-slots-title">手动存档</h3>
+                <div className="save-slots-list">
+                  {MANUAL_SAVE_SLOTS.map((slot) => {
+                    const info = saveSlotsUi.list?.manual_slots.find((item) => item.slot === slot) ?? null;
+                    const empty = !info || info.status === "empty";
+                    const reason = info?.status === "corrupted"
+                      ? info.message || "无法读取此存档"
+                      : info?.status === "incompatible"
+                        ? info.message || "当前版本无法读取此存档"
+                        : null;
+                    return (
+                      <article className="save-slot-card" data-testid={`manual-slot-${slot}`} key={slot}>
+                        <div className="save-slot-card-heading">
+                          <strong>{slot}</strong>
+                          <span className={`save-slot-status save-slot-status-${info?.status ?? "empty"}`}>
+                            {info ? formatSaveSlotStatus(info.status) : "加载中"}
+                          </span>
+                        </div>
+                        <div className="save-slot-card-meta">
+                          <span>Tick：{info?.tick ?? "-"}</span>
+                          <span>保存时间：{formatSaveSlotTime(info?.saved_at_unix_ms ?? null)}</span>
+                          {reason && <span>原因：{reason}</span>}
+                        </div>
+                        <div className="save-slot-card-actions">
+                          <button
+                            type="button"
+                            className="hud-action-button"
+                            data-testid={`btn-slot-save-${slot}`}
+                            disabled={saveSlotsUi.busy || !info}
+                            onClick={() => void saveSlotsControllerRef.current?.requestSave(slot)}
+                          >
+                            保存到此槽
+                          </button>
+                          <button
+                            type="button"
+                            className="hud-action-button"
+                            data-testid={`btn-slot-load-${slot}`}
+                            disabled={saveSlotsUi.busy || empty}
+                            onClick={() => void saveSlotsControllerRef.current?.loadSlot(slot)}
+                          >
+                            读取
+                          </button>
+                          <button
+                            type="button"
+                            className="hud-action-button"
+                            data-testid={`btn-slot-delete-${slot}`}
+                            disabled={saveSlotsUi.busy || empty}
+                            onClick={() => saveSlotsControllerRef.current?.requestDelete(slot)}
+                          >
+                            删除
+                          </button>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              </section>
+
+              <section className="save-slots-section" aria-labelledby="autosave-slots-title">
+                <h3 id="autosave-slots-title">自动存档 <span>只读，新到旧</span></h3>
+                <div className="save-slots-list">
+                  {saveSlotsUi.list?.autosaves.length ? saveSlotsUi.list.autosaves.map((info) => (
+                    <article className="save-slot-card" data-testid={`autosave-${info.slot}`} key={info.slot}>
+                      <div className="save-slot-card-heading">
+                        <strong>{info.slot}</strong>
+                        <span className={`save-slot-status save-slot-status-${info.status}`}>
+                          {formatSaveSlotStatus(info.status)}
+                        </span>
+                      </div>
+                      <div className="save-slot-card-meta">
+                        <span>Tick：{info.tick ?? "-"}</span>
+                        <span>保存时间：{formatSaveSlotTime(info.saved_at_unix_ms)}</span>
+                        {(info.status === "corrupted" || info.status === "incompatible") && (
+                          <span>
+                            原因：{info.message || (info.status === "corrupted" ? "无法读取此存档" : "当前版本无法读取此存档")}
+                          </span>
+                        )}
+                      </div>
+                      <div className="save-slot-card-actions">
+                        <button
+                          type="button"
+                          className="hud-action-button"
+                          data-testid={`btn-slot-load-${info.slot}`}
+                          disabled={saveSlotsUi.busy || info.status === "empty"}
+                          onClick={() => void saveSlotsControllerRef.current?.loadSlot(info.slot)}
+                        >
+                          读取
+                        </button>
+                      </div>
+                    </article>
+                  )) : <div className="save-slots-empty">暂无自动存档</div>}
+                </div>
+              </section>
+
+              {saveSlotsUi.loadFailure && (
+                <div className="save-slots-load-error" role="alert">
+                  <strong>读取失败：{saveSlotsUi.loadFailure.message}</strong>
+                  {saveSlotsUi.loadFailure.fallback && (
+                    <>
+                      <span>
+                        候选：{saveSlotsUi.loadFailure.fallback.slot} · 保存时间：{formatSaveSlotTime(saveSlotsUi.loadFailure.fallback.saved_at_unix_ms)} · Tick {saveSlotsUi.loadFailure.fallback.tick}
+                        {saveSlotsUi.loadFailure.fallback.month !== null && ` · 第 ${saveSlotsUi.loadFailure.fallback.month} 月`}
+                      </span>
+                      <button
+                        type="button"
+                        className="hud-action-button"
+                        data-testid="btn-restore-fallback"
+                        disabled={saveSlotsUi.busy}
+                        onClick={() => void saveSlotsControllerRef.current?.loadSlot(saveSlotsUi.loadFailure!.fallback!.slot)}
+                      >
+                        恢复最近自动存档
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+
+              {saveSlotsUi.feedback && (
+                <div
+                  className="save-slots-feedback"
+                  data-testid="save-slots-feedback"
+                  data-kind={saveSlotsUi.feedback.kind}
+                  role="status"
+                  aria-live="polite"
+                >
+                  {saveSlotsUi.feedback.text}
+                </div>
+              )}
+            </div>
+          </aside>
+        )}
 
         {financeDrawerOpen && hud && (
           <FinanceDrawer
