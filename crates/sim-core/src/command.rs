@@ -25,12 +25,12 @@ pub const MAX_BATCH_TILES: u32 = 4_096;
 /// 本版道路定义 ID（`packages/game-data/buildings.json`）。
 pub const ROAD_BASIC_DEF_ID: &str = "road_basic";
 
-const POWER_LINE_DEF_ID: &str = "power_line";
+pub(crate) const POWER_LINE_DEF_ID: &str = "power_line";
 const COAL_PLANT_DEF_ID: &str = "power_coal_s";
 const WATER_TOWER_DEF_ID: &str = "water_tower_s";
 const SMALL_PARK_DEF_ID: &str = "park_small";
 
-fn is_placeable_building(def_id: &str) -> bool {
+pub(crate) fn is_placeable_building(def_id: &str) -> bool {
     matches!(
         def_id,
         COAL_PLANT_DEF_ID | WATER_TOWER_DEF_ID | SMALL_PARK_DEF_ID
@@ -228,7 +228,7 @@ impl SimEngine {
             Err(err) => return (error_result(command_id, epoch, seq, err), Vec::new()),
         };
         // growth::provide_lv1 固定使用 index + 1。首次分配时才跳过整个区划 ID 段，
-        // 保持未放置单体建筑的城市（含旧回放）的 next_entity_id 不变。
+        // 即使还有区划尚未落成，也不得占用预留 ID。
         let id = self.state().next_entity_id.max(map::COUNT as u64 + 1);
         if check_safe_u64(id).is_err() {
             return (

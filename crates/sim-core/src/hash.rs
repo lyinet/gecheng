@@ -4,8 +4,7 @@
 //! - 最前面写 `ENGINE_RULES_VERSION`；
 //! - 覆盖所有影响未来模拟的状态（tick、PRNG 位置、国库、税率、地块、计数器、回放指令序号等）；
 //! - 排除展示版本号、保存时间、密钥、配额、`state_seq`、`city_epoch`、`overlay_rev` 这类渲染序号。
-//! - 显式排除 `replay_log` 全文：条目确定地由 `command_seq` 流水派生，且指令里含字符串，
-//!   这里改为纳入 `command_seq` 与条目数，避免为不变性引入 JSON 编码差异。
+//! - P0 存档不带回放流。规则 5 的累计条目数就是 command_seq，不能取读档后的局部日志长度。
 
 use sha2::{Digest, Sha256};
 
@@ -22,8 +21,8 @@ pub fn compute_state_hash(state: &SimState, game_data_hash: &str) -> String {
     // 城市身份与指令流水
     update_str(&mut hasher, &state.city_id);
     hasher.update(state.command_seq.to_le_bytes());
-    // 回放条目数（与 command_seq 不等说明有未入流指令，应暴露为差异）
-    hasher.update((state.replay_log.len() as u64).to_le_bytes());
+    // 每次分配序号都记一条（包括拒绝）。保留 S6 的第二个 u64。
+    hasher.update(state.command_seq.to_le_bytes());
 
     // 时钟
     hasher.update(state.tick.to_le_bytes());
@@ -77,7 +76,8 @@ pub fn compute_state_hash(state: &SimState, game_data_hash: &str) -> String {
     hasher.update(state.next_entity_id.to_le_bytes());
     hasher.update(state.proposal_seq.to_le_bytes());
     hasher.update(state.last_proposal_tick.to_le_bytes());
-    hasher.update([state.milestone_mask, state.pending_proposals]);
+    // 未决提案不跨存档，保留规则 5 的零字节。
+    hasher.update([state.milestone_mask, 0]);
     // 常住人口与逐栋入住状态影响断电后的复电、需求和税基。
     hasher.update(state.population.to_le_bytes());
     hasher.update((state.resident_by_building.len() as u64).to_le_bytes());

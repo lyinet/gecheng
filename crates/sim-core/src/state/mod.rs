@@ -5,6 +5,8 @@
 //! 因此放在 `SimEngine` 的独立字段上，不做进 `SimState`。
 
 mod day;
+mod publication;
+pub(crate) use publication::PublishedNetwork;
 pub mod satisfaction;
 
 use std::collections::BTreeMap;
@@ -232,6 +234,8 @@ pub struct SimEngine {
     power_grid_cache: crate::power::PowerGrid,
     /// E3 开启时为 None，否则保留最近一次 K3 的分配结果。缓存不入档。
     water_grid_cache: Option<WaterGrid>,
+    // 两次 K3 之间可能建拆或更改拨款。仅脏存档需要额外写入上次发布的输入。
+    pub(crate) published_network: PublishedNetwork,
     pollution_cache: PollutionField,
     land_value_cache: LandValueField,
 }
@@ -301,6 +305,7 @@ impl SimEngine {
             (!game_data.e3_enabled()).then(|| water::evaluate(&state, &game_data));
         let pollution_cache = PollutionField::default();
         Ok(Self {
+            published_network: PublishedNetwork::capture(&state),
             land_value_cache: LandValueField::new(&state.tiles, &pollution_cache),
             pollution_cache,
             game_data,
@@ -326,18 +331,16 @@ impl SimEngine {
     }
 
     /// 规则属于游戏数据，恢复时应传入与存档时相同的覆盖值。
-    pub fn from_state_with_rules(
-        mut state: SimState,
-        rules: RuleOverrides,
-    ) -> Result<Self, String> {
-        if state.tiles.len() != map::COUNT {
-            return Err(format!(
-                "地块数组长度不合法：期望 {}，实际 {}",
-                map::COUNT,
-                state.tiles.len()
-            ));
-        }
+    pub fn from_state_with_rules(state: SimState, rules: RuleOverrides) -> Result<Self, String> {
         let game_data = GameData::load_with_rules(rules)?;
+        Self::from_state_with_data(state, game_data)
+    }
+
+    pub(crate) fn from_state_with_data(
+        mut state: SimState,
+        game_data: GameData,
+    ) -> Result<Self, String> {
+        state.validate_indices()?;
         // 缺少逐栋记录的旧档只有在已有聚合人口时才回填，避免让未供电的新住宅提前入住。
         if state.resident_by_building.is_empty() && state.population > 0 {
             state.resident_by_building.extend(
@@ -403,6 +406,7 @@ impl SimEngine {
         }
         let pollution_cache = PollutionField::restore(&state, &game_data)?;
         let mut engine = Self {
+            published_network: PublishedNetwork::capture(&state),
             land_value_cache: LandValueField::new(&state.tiles, &pollution_cache),
             pollution_cache,
             game_data,
@@ -628,6 +632,7 @@ impl SimEngine {
         total.checked_div_euclid(count).map(|value| value as u8)
     }
 
+    /// 当前会话记录的指令。P0 读档后从空日志和存档的下一指令序号开始。
     pub fn export_replay(&self) -> &[ReplayEntry] {
         &self.state.replay_log
     }
@@ -708,8 +713,12 @@ impl SimEngine {
         let t = self.state.tick;
 
         // K3：先消费两个网络的脏标记，入住、计税和日结共用本次分配结果。
+        let refresh = self.state.network_dirty();
         let power_changed = self.refresh_power_if_dirty(dirty);
         let water_changed = self.refresh_water_if_dirty(dirty);
+        if refresh {
+            self.published_network = PublishedNetwork::capture(&self.state);
+        }
         let occupancy_changed = self.sync_resident_occupancy();
 
         // ② 计税累加：用本 Tick 开始时（指令后、日结前）的运转人口、岗位与设施。

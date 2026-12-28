@@ -1,9 +1,15 @@
-//! 存档边界（V6、D-T-36）。内核负责版本校验和规范化 JSON，磁盘封装由壳层负责。
+//! 存档边界（V6、D-T-36）。内核负责内存封装和校验，磁盘提交由壳层负责。
 
+mod envelope;
+mod validation;
+
+pub use envelope::{decode_envelope, decode_envelope_with_rules, encode_envelope, DecodedSave};
 pub use sim_protocol::save::{
-    migrate_payload, SaveEnvelopeHeader, SaveError, ENGINE_RULES_VERSION, MIGRATIONS, SAVE_MAGIC,
+    migrate_payload, SaveEnvelopeHeader, SaveError, SaveMetadata, ENGINE_RULES_VERSION,
+    MAX_SAVE_PAYLOAD_BYTES, MIGRATIONS, SAVE_CITY_ID_BYTES, SAVE_HEADER_LEN, SAVE_MAGIC,
     SAVE_SCHEMA_VERSION,
 };
+pub(crate) use validation::validate_network;
 
 use crate::SimState;
 
@@ -33,17 +39,58 @@ pub fn validate_save_header(
     Ok(())
 }
 
-/// 按固定字段顺序和 BTreeMap 键序编码核心状态。
+fn check_size(size: usize) -> Result<(), SaveError> {
+    if size > MAX_SAVE_PAYLOAD_BYTES {
+        return Err(SaveError::PayloadTooLarge {
+            size,
+            max: MAX_SAVE_PAYLOAD_BYTES,
+        });
+    }
+    Ok(())
+}
+
+fn check_text(text: &str) -> Result<(), SaveError> {
+    for forbidden in [
+        "api_key",
+        "apiKey",
+        "ai_secrets",
+        "sk-",
+        "quota",
+        "city_epoch",
+        "state_seq",
+    ] {
+        if text.contains(forbidden) {
+            return Err(SaveError::InvalidStructure("存档包含禁止内容".into()));
+        }
+    }
+    Ok(())
+}
+
+fn json_bytes(value: &impl serde::Serialize) -> Result<Vec<u8>, SaveError> {
+    let json = serde_json::to_string(value).map_err(|e| SaveError::Serialization(e.to_string()))?;
+    check_size(json.len())?;
+    check_text(&json)?;
+    Ok(json.into_bytes())
+}
+
+/// D-T-29 内存往返用的原始状态（含会话回放，保留旧测试夹具的稀疏字段）。
+/// 手动存档必须用 encode_envelope，它排除回放且保留上次 K3 的发布输入。
 pub fn encode_state_payload(state: &SimState) -> Result<Vec<u8>, SaveError> {
-    serde_json::to_vec(state).map_err(|e| SaveError::Serialization(e.to_string()))
+    json_bytes(state)
 }
 
 /// 从规范化 JSON payload 解码核心状态。
 pub fn decode_state_payload(payload: &[u8]) -> Result<SimState, SaveError> {
-    serde_json::from_slice(payload).map_err(|e| SaveError::Serialization(e.to_string()))
+    check_size(payload.len())?;
+    let state: SimState =
+        serde_json::from_slice(payload).map_err(|e| SaveError::Serialization(e.to_string()))?;
+    state
+        .validate_indices()
+        .map_err(SaveError::InvalidStructure)?;
+    Ok(state)
 }
 
-/// 带头载荷先按 D-T-36 拒绝不兼容版本。长度、校验和由磁盘封装层负责。
+/// 旧内存夹具的版本校验入口，不用于读取 .simsave。完整文件由 decode_envelope 校验。
 pub fn decode_state_payload_with_header(
     header: &SaveEnvelopeHeader,
     game_data_hash: &str,

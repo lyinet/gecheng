@@ -9,6 +9,20 @@ pub const SAVE_SCHEMA_VERSION: u32 = 2;
 pub const ENGINE_RULES_VERSION: u32 = 5;
 /// 未压缩 payload 体积上限：32 MiB（tech-architecture §9.5）
 pub const MAX_SAVE_PAYLOAD_BYTES: usize = 32 * 1024 * 1024;
+/// cityId 的 UTF-8 字节右补零。兼容 UUID 和内核已有的种子派生 ID。
+pub const SAVE_CITY_ID_BYTES: usize = 64;
+/// 按 SaveEnvelopeHeader 字段顺序。整数小端，gameDataHash 为 64 字节小写十六进制，
+/// checksum 为 32 字节原始摘要。此长度不依赖 Rust 结构体的内存布局。
+pub const SAVE_HEADER_LEN: usize = 8 + 4 + 4 + 64 + SAVE_CITY_ID_BYTES + 8 + 8 + 32;
+
+/// 由调用方提供的展示信息。updated_at 为 Unix 毫秒，内核不读系统时钟。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SaveMetadata {
+    pub city_name: String,
+    pub updated_at: u64,
+    pub display_version: String,
+    pub map_preset: String,
+}
 
 /// 存档 Envelope 头部结构（tech-architecture §9.1）
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -28,6 +42,8 @@ pub struct SaveEnvelopeHeader {
 pub enum SaveError {
     #[error("存档体积超限：{size} 字节（上限 {max} 字节）")]
     PayloadTooLarge { size: usize, max: usize },
+    #[error("存档头不完整：需要 {expected} 字节，实际 {actual}")]
+    TruncatedHeader { expected: usize, actual: usize },
     #[error("存档魔数无效")]
     InvalidMagic,
     #[error("存档 payload 长度不匹配：声明 {declared}，实际 {actual}")]

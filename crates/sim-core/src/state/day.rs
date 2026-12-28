@@ -54,6 +54,8 @@ impl SimEngine {
 
         if !outcome.completed_building_ids.is_empty() {
             for id in outcome.completed_building_ids {
+                // 区划仍复用 index + 1，分配游标须大于所有在用 ID（§9.5）。
+                self.state.next_entity_id = self.state.next_entity_id.max(id + 1);
                 self.state.building_order.record(id);
                 self.state.resident_by_building.insert(id, 0);
             }
