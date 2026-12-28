@@ -146,6 +146,15 @@ pub fn compute_state_hash(state: &SimState, game_data_hash: &str) -> String {
         hasher.update(b"DEFICIT_HELD_V1");
     }
 
+    // 援助资格由月数和领取位决定。默认状态沿用原编码，其余追加标记和两个定宽字节。
+    if state.emergency_aid_months != 0 || state.emergency_aid_claimed {
+        hasher.update(b"EMERGENCY_AID_V1");
+        hasher.update([
+            state.emergency_aid_months,
+            u8::from(state.emergency_aid_claimed),
+        ]);
+    }
+
     hex_encode(&hasher.finalize())
 }
 

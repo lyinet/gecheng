@@ -11,21 +11,26 @@ use serde::{Deserialize, Serialize};
 use crate::clock;
 use crate::command;
 use crate::demand::{self, CityCounts};
+use crate::finance;
 use crate::game_data::{GameData, RuleOverrides};
 use crate::hash;
 use crate::map;
 use crate::rng::{DeterministicRng, RngState};
 use crate::water::{self, WaterGrid};
 use sim_protocol::types::{
-    AiMode, CommandResult, FullSnapshot, HudSnapshot, MonthRecord, ReplayEntry, SimCommand,
-    SimSpeed, StateFrame, TileInspection, TileOccupancy, TileSnapshot, TILE_FLAG_CONSTRUCTING,
-    TILE_FLAG_NO_POWER, TILE_FLAG_NO_WATER, WATER_OVERLAY_NONE,
+    AiMode, CommandErrorCode, CommandResult, FullSnapshot, HudSnapshot, MonthRecord, ReplayEntry,
+    SimCommand, SimSpeed, StateFrame, TileInspection, TileOccupancy, TileSnapshot,
+    TILE_FLAG_CONSTRUCTING, TILE_FLAG_NO_POWER, TILE_FLAG_NO_WATER, WATER_OVERLAY_NONE,
 };
 
 /// 开局初始国库余额：¥50,000（5,000,000 分，sim-rules §1）
 pub const INITIAL_TREASURY_CENTS: i64 = 5_000_000;
 /// 国库严格低于 ¥2,000 时立即预警（sim-rules §7.5）。
 const DEFICIT_WARNING_CENTS: i64 = 200_000;
+/// 紧急援助按连续三次月结判定，每城一次（§7.5、0.0.4.0 验收 5）。
+const EMERGENCY_AID_THRESHOLD_CENTS: i64 = -1_000_000;
+const EMERGENCY_AID_MONTHS: u8 = 3;
+const EMERGENCY_AID_CENTS: i64 = 2_000_000;
 /// 默认基础税率 9%（sim-rules §7）
 pub const DEFAULT_TAX_RATE: u8 = 9;
 /// 默认水电拨款 100%（P0 只有电力、供水两项，D-G-07）
@@ -60,6 +65,11 @@ pub struct SimState {
     /// 仅记录国库回升后仍须保留、且不能从最近两期月报推导的预警（§15）。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deficit_warning_held: bool,
+    /// 连续月结国库达标且未盈利的月数，封顶 3。月中退款不改变上次月结的资格。
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub emergency_aid_months: u8,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub emergency_aid_claimed: bool,
     /// 住宅税累加器分子（v0.0.0.4；每 Tick 累加，月结除 3,000,000，余数留存）
     pub acc_tax_r: i64,
     /// 商业税累加器分子（v0.0.1.0 新增，D-T-49；每 Tick 按运转商业岗位累加，月结除 3,000,000，余数留存；逻辑由后端实现）
@@ -114,7 +124,25 @@ pub struct SimState {
     pub replay_log: Vec<ReplayEntry>,
 }
 
+fn is_zero(value: &u8) -> bool {
+    *value == 0
+}
+
 impl SimState {
+    /// 月报能排除盈利月，但不含月末国库。读档只缩短不可信的计数，不从当前余额补算。
+    fn restored_emergency_aid_months(&self) -> u8 {
+        if self.emergency_aid_claimed || self.last_month_net_cents > 0 {
+            return 0;
+        }
+        let months = self.emergency_aid_months.min(EMERGENCY_AID_MONTHS);
+        self.monthly_records
+            .iter()
+            .rev()
+            .take(usize::from(months))
+            .take_while(|month| month.net_cents <= 0)
+            .count() as u8
+    }
+
     pub(crate) fn water_dirty(&self) -> bool {
         self.water_topology_dirty || self.water_capacity_dirty
     }
@@ -230,6 +258,8 @@ impl SimEngine {
             treasury_cents: INITIAL_TREASURY_CENTS,
             last_month_net_cents: 0,
             deficit_warning_held: false,
+            emergency_aid_months: 0,
+            emergency_aid_claimed: false,
             acc_tax_r: 0,
             acc_tax_c: 0,
             acc_tax_i: 0,
@@ -309,6 +339,7 @@ impl SimEngine {
             );
         }
         state.population = state.resident_population();
+        state.emergency_aid_months = state.restored_emergency_aid_months();
         let command_seq = state.command_seq;
         let power_topology = crate::power::build_topology(&state, &game_data);
         let power_grid_cache =
@@ -389,6 +420,11 @@ impl SimEngine {
     /// 破产仅限制付费建造（§7.5）。
     pub fn is_bankrupt(&self) -> bool {
         self.state.treasury_cents <= 0
+    }
+
+    /// 最近三次月结均满足 §7.5 且本城尚未领取。
+    pub fn emergency_aid_available(&self) -> bool {
+        !self.state.emergency_aid_claimed && self.state.emergency_aid_months == EMERGENCY_AID_MONTHS
     }
 
     pub(crate) fn state_mut(&mut self) -> &mut SimState {
@@ -857,8 +893,16 @@ impl SimEngine {
             self.state.monthly_records.remove(0);
         }
 
-        // 第 5 步：按结算后的余额和本期月报更新预警，破产直接由余额判定。
+        // 第 5 步：按结算后的余额和本期月报更新预警与援助，破产直接由余额判定。
         self.update_deficit_warning(was_warning);
+        self.state.emergency_aid_months = if !self.state.emergency_aid_claimed
+            && self.state.treasury_cents <= EMERGENCY_AID_THRESHOLD_CENTS
+            && net <= 0
+        {
+            (self.state.emergency_aid_months + 1).min(EMERGENCY_AID_MONTHS)
+        } else {
+            0
+        };
     }
 
     /// K1 日结：三类区划成长与落成（sim-rules §5、§6.3，`docs/ipc-v0.0.1.0.md` §2.1–§2.2）。
@@ -1031,8 +1075,6 @@ impl SimEngine {
         self.command_seq = self.command_seq.saturating_add(1);
         self.state.command_seq = self.command_seq;
         let command_id = self.command_seq;
-        let epoch = self.city_epoch;
-        let seq = self.state_seq;
 
         // 每条指令一分配 command_seq 就写入回放流，不论接受、跳过还是拒绝
         // （tech-architecture §5.3、§6.2）。回放时被拒绝的指令会重新执行并得到同样的结果。
@@ -1061,16 +1103,35 @@ impl SimEngine {
             } => self.place_building(command_id, &def_id, anchor, rotation),
             SimCommand::SetTaxRates { r, c, i } => self.set_tax_rates(command_id, r, c, i),
             SimCommand::SetBudget { power, water } => self.set_budget(command_id, power, water),
-            SimCommand::AcceptEmergencyAid => (
-                command::unsupported_result(command_id, epoch, seq, "accept_emergency_aid"),
-                Vec::new(),
-            ),
+            SimCommand::AcceptEmergencyAid => (self.accept_emergency_aid(command_id), Vec::new()),
         };
-        // 月中建造扣款、拆除退款立即生效，暂停时也不等下一 Tick。
+        // 月中建造扣款、拆除退款和援助立即生效，暂停时也不等下一 Tick。
         if result.ok {
             self.update_deficit_warning(was_warning);
         }
         (result, dirty)
+    }
+
+    fn accept_emergency_aid(&mut self, command_id: u64) -> CommandResult {
+        let reject =
+            |error| command::error_result(command_id, self.city_epoch, self.state_seq, error);
+        if !self.emergency_aid_available() {
+            return reject(CommandErrorCode::InvalidArgument {
+                message: "当前无法领取紧急援助".to_string(),
+            });
+        }
+        self.state.treasury_cents =
+            match finance::credit(self.state.treasury_cents, EMERGENCY_AID_CENTS) {
+                Ok(balance) => balance,
+                Err(error) => return reject(error),
+            };
+        self.state.emergency_aid_claimed = true;
+        self.state.emergency_aid_months = 0;
+        self.state_seq = self.state_seq.saturating_add(1);
+        CommandResult {
+            total_cost_cents: -EMERGENCY_AID_CENTS,
+            ..command_success(command_id, self.city_epoch, self.state_seq)
+        }
     }
 
     /// 计算确定性状态哈希（tech-architecture §6.3）。
@@ -1093,7 +1154,7 @@ impl SimEngine {
                     command_id,
                     epoch,
                     old_seq,
-                    sim_protocol::types::CommandErrorCode::InvalidArgument {
+                    CommandErrorCode::InvalidArgument {
                         message: "税率必须在 0..=20 范围内".to_string(),
                     },
                 ),
@@ -1138,7 +1199,7 @@ impl SimEngine {
                     command_id,
                     epoch,
                     old_seq,
-                    sim_protocol::types::CommandErrorCode::InvalidArgument {
+                    CommandErrorCode::InvalidArgument {
                         message: "拨款必须在 0..=100 范围内".to_string(),
                     },
                 ),

@@ -1,4 +1,4 @@
-//! P0-14 / P0-15：分类税率、拨款、赤字预警与破产限制（sim-rules §7、§15）。
+//! P0-14 / P0-15：分类税率、拨款、赤字预警、破产限制与紧急援助（sim-rules §7、§15）。
 mod common;
 
 use common::{coal_plant, water_tower};
@@ -414,4 +414,304 @@ fn refund_after_one_loss_preserves_warning_across_save_and_replay_until_break_ev
     assert!(!previous.deficit_warning());
     assert_ne!(previous.compute_state_hash(), e.compute_state_hash());
     assert!(serde_json::to_value(previous.state()).unwrap() == legacy);
+}
+
+fn aid_round_trip(e: &SimEngine) -> SimEngine {
+    let payload = save::encode_state_payload(e.state()).unwrap();
+    let restored = SimEngine::from_state(save::decode_state_payload(&payload).unwrap()).unwrap();
+    assert!(restored.state() == e.state());
+    assert_eq!(restored.compute_state_hash(), e.compute_state_hash());
+    restored
+}
+
+#[test]
+fn aid_requires_three_consecutive_deep_closes_including_break_even() {
+    let mut e = with_treasury(-999_999);
+    e.step_ticks(3 * TICKS_PER_MONTH);
+    assert_eq!(e.state().treasury_cents, -999_999);
+    assert!(e.state().monthly_records.iter().all(|m| m.net_cents == 0));
+    assert_eq!(e.state().emergency_aid_months, 0);
+    assert!(!e.emergency_aid_available());
+
+    // 最近三个月都未盈利，但只有最后一个月的国库达标，不能立刻领取。
+    let mut state = e.state().clone();
+    state.acc_upkeep = 30_000;
+    let mut e = SimEngine::from_state(state).unwrap();
+    e.step_ticks(TICKS_PER_MONTH);
+    assert_eq!(e.state().treasury_cents, -1_000_000);
+    assert_eq!(e.state().last_month_net_cents, -1);
+    assert_eq!(e.state().emergency_aid_months, 1);
+    assert!(!e.emergency_aid_available());
+    let mut e = aid_round_trip(&e);
+    e.step_ticks(TICKS_PER_MONTH);
+    assert_eq!(e.state().last_month_net_cents, 0);
+    assert_eq!(e.state().emergency_aid_months, 2);
+    assert!(!e.emergency_aid_available());
+    assert!(matches!(
+        reject(&mut e, SimCommand::AcceptEmergencyAid),
+        CommandErrorCode::InvalidArgument { .. }
+    ));
+    let mut e = aid_round_trip(&e);
+    e.step_ticks(TICKS_PER_MONTH - 1);
+    assert!(!e.emergency_aid_available());
+    e.step_ticks(1);
+    assert!(e.emergency_aid_available());
+    e.step_ticks(TICKS_PER_MONTH);
+    assert_eq!(e.state().emergency_aid_months, 3);
+    assert!(e.emergency_aid_available());
+}
+
+#[test]
+fn profitable_month_resets_the_wait_and_withdraws_unclaimed_aid() {
+    for months in [2, 3] {
+        let mut e = with_treasury(-1_500_000);
+        e.step_ticks(months * TICKS_PER_MONTH);
+        assert_eq!(e.emergency_aid_available(), months == 3);
+        let mut state = e.state().clone();
+        state.acc_tax_r = 3_000_000;
+        let mut e = SimEngine::from_state(state).unwrap();
+        e.step_ticks(TICKS_PER_MONTH);
+        assert_eq!(e.state().last_month_net_cents, 1);
+        assert_eq!(e.state().treasury_cents, -1_499_999);
+        assert_eq!(e.state().emergency_aid_months, 0);
+        assert!(!e.emergency_aid_available());
+        e.step_ticks(2 * TICKS_PER_MONTH);
+        assert!(!e.emergency_aid_available());
+        e.step_ticks(TICKS_PER_MONTH);
+        assert!(e.emergency_aid_available());
+    }
+}
+
+#[test]
+fn mid_month_refund_preserves_aid_only_until_the_next_close() {
+    let mut e = fresh();
+    apply(&mut e, road(at(0, 0), at(0, 0)));
+    let mut state = e.state().clone();
+    state.treasury_cents = -999_800;
+    let mut e = SimEngine::from_state(state).unwrap();
+    e.step_ticks(3 * TICKS_PER_MONTH);
+    assert_eq!(e.state().treasury_cents, -1_000_400);
+    assert!(e.emergency_aid_available());
+    apply(&mut e, remove(at(0, 0)));
+    assert_eq!(e.state().treasury_cents, -997_400);
+    assert!(e.emergency_aid_available());
+    let mut restored = aid_round_trip(&e);
+    apply(&mut restored, SimCommand::AcceptEmergencyAid);
+    assert_eq!(restored.state().treasury_cents, 1_002_600);
+    e.step_ticks(TICKS_PER_MONTH);
+    assert_eq!(e.state().last_month_net_cents, 0);
+    assert_eq!(e.state().emergency_aid_months, 0);
+    assert!(!e.emergency_aid_available());
+}
+
+#[test]
+fn aid_credits_once_and_rechecks_bankruptcy_and_warning_immediately() {
+    for balance in [-1_500_000, -1_800_000, -1_800_001, -2_000_000, -3_000_000] {
+        let mut e = with_treasury(balance);
+        e.step_ticks(3 * TICKS_PER_MONTH);
+        assert!(e.is_bankrupt() && e.deficit_warning());
+        let seq = e.state_seq();
+        let (result, dirty) = e.apply_command(SimCommand::AcceptEmergencyAid);
+        assert!(result.ok && result.error.is_none() && dirty.is_empty());
+        assert!(result.accepted_tiles.is_empty() && result.rejected_tiles.is_empty());
+        assert_eq!(result.total_cost_cents, -2_000_000);
+        assert_eq!(result.state_seq, seq + 1);
+        assert_eq!(e.state_seq(), seq + 1);
+        let credited = balance + 2_000_000;
+        assert_eq!(e.state().treasury_cents, credited);
+        assert_eq!(e.is_bankrupt(), credited <= 0);
+        assert_eq!(e.deficit_warning(), credited < 200_000);
+        assert!(e.state().emergency_aid_claimed);
+        assert_eq!(e.state().emergency_aid_months, 0);
+        assert!(!e.emergency_aid_available());
+        assert!(matches!(
+            reject(&mut e, SimCommand::AcceptEmergencyAid),
+            CommandErrorCode::InvalidArgument { .. }
+        ));
+        // 最后一座城领取后仍在深度破产线，连续三次持平也不能再领。
+        e.step_ticks(3 * TICKS_PER_MONTH);
+        assert!(!e.emergency_aid_available());
+        assert_eq!(e.state().emergency_aid_months, 0);
+    }
+}
+
+#[test]
+fn aid_after_one_loss_holds_warning_until_break_even() {
+    let mut e = with_treasury(-1_499_999);
+    e.step_ticks(2 * TICKS_PER_MONTH);
+    let mut state = e.state().clone();
+    state.acc_upkeep = 30_000;
+    let mut e = SimEngine::from_state(state).unwrap();
+    e.step_ticks(TICKS_PER_MONTH);
+    apply(&mut e, SimCommand::AcceptEmergencyAid);
+    assert_eq!(e.state().treasury_cents, 500_000);
+    assert_eq!(e.state().last_month_net_cents, -1);
+    assert!(!e.is_bankrupt());
+    assert!(e.deficit_warning() && e.state().deficit_warning_held);
+    let mut e = aid_round_trip(&e);
+    e.step_ticks(TICKS_PER_MONTH);
+    assert!(!e.deficit_warning());
+}
+
+#[test]
+fn warning_hold_and_aid_have_independent_hash_encodings() {
+    // 保持其他字段完全相同，直接检查编码，避免读档校正把保留位清掉。
+    let e = fresh();
+    let mut state = e.state().clone();
+    let mut hashes = std::collections::BTreeSet::new();
+    for held in [false, true] {
+        state.deficit_warning_held = held;
+        for (months, claimed) in [(0, false), (1, false), (2, false), (3, false), (0, true)] {
+            state.emergency_aid_months = months;
+            state.emergency_aid_claimed = claimed;
+            let hash = sim_core::hash::compute_state_hash(&state, &e.game_data().game_data_hash);
+            assert!(
+                hashes.insert(hash),
+                "held={held}, months={months}, claimed={claimed}"
+            );
+        }
+    }
+}
+
+#[test]
+fn aid_credit_overflow_does_not_consume_the_offer() {
+    let mut e = with_treasury(-1_000_000);
+    e.step_ticks(3 * TICKS_PER_MONTH);
+    let mut state = e.state().clone();
+    state.treasury_cents = i64::MAX;
+    let mut e = SimEngine::from_state(state).unwrap();
+    assert_eq!(
+        reject(&mut e, SimCommand::AcceptEmergencyAid),
+        CommandErrorCode::IntegerOverflow
+    );
+    assert!(e.emergency_aid_available());
+}
+
+#[test]
+fn legacy_payload_omits_aid_and_both_fields_affect_the_hash() {
+    let mut e = with_treasury(-1_000_000);
+    let bytes = save::encode_state_payload(e.state()).unwrap();
+    assert!(!std::str::from_utf8(&bytes)
+        .unwrap()
+        .contains("emergency_aid"));
+    let old = save::decode_state_payload(&bytes).unwrap();
+    assert_eq!(old.emergency_aid_months, 0);
+    assert!(!old.emergency_aid_claimed);
+    assert!(save::encode_state_payload(&old).unwrap() == bytes);
+
+    // 旧月报没有月末国库。缺少计数不能从当前余额推断出曾经满足条件。
+    e.step_ticks(3 * TICKS_PER_MONTH);
+    let mut legacy = serde_json::to_value(e.state()).unwrap();
+    assert_eq!(
+        legacy
+            .as_object_mut()
+            .unwrap()
+            .remove("emergency_aid_months"),
+        Some(3.into())
+    );
+    assert!(legacy.get("emergency_aid_claimed").is_none());
+    let bytes = serde_json::to_vec(&legacy).unwrap();
+    let old = SimEngine::from_state(save::decode_state_payload(&bytes).unwrap()).unwrap();
+    assert!(!old.emergency_aid_available());
+    assert_eq!(old.state().emergency_aid_months, 0);
+
+    // 其余状态（包括指令流水）相同，计数 0 到 3 以及已领取应有五种哈希。
+    let mut hashes = std::collections::BTreeSet::new();
+    for months in 0..=3 {
+        let mut state = old.state().clone();
+        state.emergency_aid_months = months;
+        assert!(hashes.insert(SimEngine::from_state(state).unwrap().compute_state_hash()));
+    }
+    let mut claimed = old.state().clone();
+    claimed.emergency_aid_claimed = true;
+    assert!(hashes.insert(SimEngine::from_state(claimed).unwrap().compute_state_hash()));
+}
+
+#[test]
+fn loading_bounds_aid_months_by_recent_records_and_prior_claim() {
+    let mut e = with_treasury(-1_000_000);
+    e.step_ticks(3 * TICKS_PER_MONTH);
+    let mut state = e.state().clone();
+    state.emergency_aid_months = u8::MAX;
+    let capped = SimEngine::from_state(state.clone()).unwrap();
+    assert!(capped.emergency_aid_available());
+    assert_eq!(capped.compute_state_hash(), e.compute_state_hash());
+
+    state.monthly_records[1].net_cents = 1;
+    let shortened = SimEngine::from_state(state.clone()).unwrap();
+    assert_eq!(shortened.state().emergency_aid_months, 1);
+    assert!(!shortened.emergency_aid_available());
+
+    state.emergency_aid_claimed = true;
+    let claimed = SimEngine::from_state(state).unwrap();
+    assert_eq!(claimed.state().emergency_aid_months, 0);
+    assert!(!claimed.emergency_aid_available());
+}
+
+#[test]
+fn loading_aid_never_invents_history_or_counts_past_a_profit() {
+    let mut e = with_treasury(-1_000_000);
+    for available in 0..=2 {
+        let mut state = e.state().clone();
+        state.emergency_aid_months = 3;
+        let restored = SimEngine::from_state(state).unwrap();
+        assert_eq!(restored.state().emergency_aid_months, available);
+        assert!(!restored.emergency_aid_available());
+        e.step_ticks(TICKS_PER_MONTH);
+    }
+
+    let mut state = e.state().clone();
+    state.last_month_net_cents = 1;
+    let restored = SimEngine::from_state(state).unwrap();
+    assert_eq!(restored.state().emergency_aid_months, 0);
+    assert!(!restored.emergency_aid_available());
+
+    // 比计数窗口更早的盈利不应清除或扩大当前连续月数。
+    for months in [1, 2] {
+        let mut state = e.state().clone();
+        state.emergency_aid_months = months;
+        state.monthly_records[2 - usize::from(months)].net_cents = 1;
+        let restored = SimEngine::from_state(state).unwrap();
+        assert_eq!(restored.state().emergency_aid_months, months);
+        assert!(!restored.emergency_aid_available());
+    }
+}
+
+#[test]
+fn aid_survives_save_and_replays_twice_from_seed() {
+    let mut e = fresh();
+    for x in (0..12).step_by(2) {
+        apply(&mut e, coal_plant(x, 0));
+    }
+    // 余额 200,000 分，每月维护 240,000 分，第 5 月首次达标。
+    e.step_ticks(6 * TICKS_PER_MONTH);
+    assert_eq!(e.state().emergency_aid_months, 2);
+    assert!(matches!(
+        reject(&mut e, SimCommand::AcceptEmergencyAid),
+        CommandErrorCode::InvalidArgument { .. }
+    ));
+    e.step_ticks(TICKS_PER_MONTH);
+    assert!(aid_round_trip(&e).emergency_aid_available());
+    apply(&mut e, SimCommand::AcceptEmergencyAid);
+    assert_eq!(e.state().treasury_cents, 520_000);
+    assert!(!e.is_bankrupt() && e.deficit_warning());
+    let mut e = aid_round_trip(&e);
+    assert!(e.state().emergency_aid_claimed);
+    // 第 14–16 月再次连续三次跌过门槛。跨越 12 条月报窗口后仍不得重复领取。
+    for _ in 0..9 {
+        e.step_ticks(TICKS_PER_MONTH);
+        assert_eq!(e.state().emergency_aid_months, 0);
+        assert!(!e.emergency_aid_available());
+    }
+    assert_eq!(e.state().treasury_cents, -1_640_000);
+    assert!(matches!(
+        reject(&mut e, SimCommand::AcceptEmergencyAid),
+        CommandErrorCode::InvalidArgument { .. }
+    ));
+    for _ in 0..2 {
+        let replay = SimEngine::replay_from_seed(SEED, CITY, e.export_replay()).unwrap();
+        assert!(replay.state().emergency_aid_claimed);
+        assert!(replay.state() == e.state());
+        assert_eq!(replay.compute_state_hash(), e.compute_state_hash());
+    }
 }

@@ -230,31 +230,29 @@ fn drag_road_path_builds_l_path_in_v0_0_0_2() {
 }
 
 #[test]
-fn unopened_commands_are_unsupported_in_version() {
+fn unopened_building_is_unsupported_and_emergency_aid_requires_eligibility() {
     let mut engine = fresh();
-    let cases = vec![
-        (
-            SimCommand::PlaceBuilding {
-                def_id: "road_basic".to_string(),
-                anchor: TileCoord { x: 0, y: 0 },
-                rotation: 0,
-            },
-            "place_building",
-        ),
-        (SimCommand::AcceptEmergencyAid, "accept_emergency_aid"),
-    ];
-    for (cmd, feature) in cases {
-        let (result, dirty) = engine.apply_command(cmd);
-        assert!(!result.ok, "{feature} 应拒绝");
-        assert_eq!(
-            result.error,
-            Some(CommandErrorCode::UnsupportedInVersion {
-                feature: feature.to_string()
-            }),
-            "{feature}"
-        );
-        assert!(dirty.is_empty());
-    }
+    let (result, dirty) = engine.apply_command(SimCommand::PlaceBuilding {
+        def_id: "road_basic".to_string(),
+        anchor: TileCoord { x: 0, y: 0 },
+        rotation: 0,
+    });
+    assert!(!result.ok);
+    assert_eq!(
+        result.error,
+        Some(CommandErrorCode::UnsupportedInVersion {
+            feature: "place_building".to_string()
+        })
+    );
+    assert!(dirty.is_empty());
+
+    let (result, dirty) = engine.apply_command(SimCommand::AcceptEmergencyAid);
+    assert!(!result.ok);
+    assert!(matches!(
+        result.error,
+        Some(CommandErrorCode::InvalidArgument { .. })
+    ));
+    assert!(dirty.is_empty());
     assert_eq!(engine.state().treasury_cents, INITIAL_TREASURY_CENTS);
 }
 
