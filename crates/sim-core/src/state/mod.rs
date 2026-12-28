@@ -29,7 +29,7 @@ use sim_protocol::types::{
     encode_environment_value, AiMode, BuildingInspection, CommandErrorCode, CommandResult,
     FullSnapshot, HudSnapshot, MonthRecord, ReplayEntry, SimCommand, SimSpeed, StateFrame,
     TileInspection, TileOccupancy, TileSnapshot, ZoneKind, TILE_FLAG_ABANDONED,
-    TILE_FLAG_CONSTRUCTING, TILE_FLAG_STALLED, WATER_OVERLAY_NONE,
+    TILE_FLAG_CONSTRUCTING, TILE_FLAG_NO_WATER, TILE_FLAG_STALLED, WATER_OVERLAY_NONE,
 };
 
 /// 开局初始国库余额：¥50,000（5,000,000 分，sim-rules §1）
@@ -232,7 +232,7 @@ impl SimState {
 }
 
 /// 旧档回填和运行时入住都只认已落成住宅，施工格即使带有建筑 ID 也不计入。
-fn completed_residence(tile: &TileSnapshot, data: &GameData) -> Option<(u64, u32)> {
+pub(crate) fn completed_residence(tile: &TileSnapshot, data: &GameData) -> Option<(u64, u32)> {
     let id = tile.building_id?;
     if tile.occupancy != TileOccupancy::Building
         || tile.level == 0
@@ -902,7 +902,7 @@ impl SimEngine {
     }
 
     /// 只统计运转住宅的实际入住人口和运转商业、工业的岗位。
-    fn city_counts(&self) -> CityCounts {
+    pub(crate) fn city_counts(&self) -> CityCounts {
         self.city_counts_with_supply(|_, id, building| {
             !building.is_unpowered_load() && self.has_water(id)
         })
@@ -1228,19 +1228,22 @@ impl SimEngine {
     }
 
     /// 读档开启新纪元时，水电已重建，脏存档中的旧标记仍须留到 Tick 写回。
-    /// 仅同步下发副本，保持状态哈希、回放及下一 Tick 的脏格集合不变。
-    fn published_tiles(&self, mut tiles: Vec<TileSnapshot>) -> Vec<TileSnapshot> {
+    /// 快照和预警共用发布值，保持状态哈希、回放及下一 Tick 的脏格集合不变。
+    pub(crate) fn published_flags(&self, tile: &TileSnapshot) -> u8 {
+        let mut flags = tile.flags;
         if self.state.power_topology_dirty || self.state.power_capacity_dirty {
-            for tile in &mut tiles {
-                tile.flags = self.power_grid_cache.tile_flags(tile);
-            }
+            flags = self.power_grid_cache.tile_flags(tile);
         }
-        if self.state.water_dirty() {
-            if let Some(grid) = &self.water_grid_cache {
-                for tile in &mut tiles {
-                    tile.flags = grid.tile_flags(tile);
-                }
-            }
+        if let (true, Some(grid)) = (self.state.water_dirty(), &self.water_grid_cache) {
+            // 两网都从原格读取，只合入缺水位，保留刚同步的断电位。
+            flags = (flags & !TILE_FLAG_NO_WATER) | (grid.tile_flags(tile) & TILE_FLAG_NO_WATER);
+        }
+        flags
+    }
+
+    fn published_tiles(&self, mut tiles: Vec<TileSnapshot>) -> Vec<TileSnapshot> {
+        for tile in &mut tiles {
+            tile.flags = self.published_flags(tile);
         }
         tiles
     }
