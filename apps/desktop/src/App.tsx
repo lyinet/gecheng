@@ -1,12 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   CityViewport,
-  FINANCE_EMPTY_MESSAGE,
-  FINANCE_TABLE_COLUMNS,
   computeDemandBarMetrics,
   expandRectTiles,
   formatGameDate,
-  formatMonthLabel,
   formatPopulation,
   formatShortfall,
   formatSignedCurrencyYuan,
@@ -15,7 +12,6 @@ import {
   previewZoneCost,
   resolveSpaceToggleSpeed,
   resolveTileVisualKind,
-  selectRecentMonthlyRecords,
   type HoverPreviewStatus,
   type PreviewTileItem,
   type RunningSimSpeed,
@@ -44,8 +40,8 @@ import {
   ROAD_COST_CENTS,
   WATER_TOWER_COST_CENTS,
   ZONE_COST_CENTS,
+  commandErrorToast,
   createBuildInput,
-  describeCommandError,
   describeRejectedReason,
   flipBend,
   isFacilityTool,
@@ -61,6 +57,8 @@ import {
   type ZoneTool,
 } from "./build-tools";
 import { createUtilityOverlayController, createTileInspector, type InspectionView } from "./power-ui";
+import { createFinanceController, EMPTY_FINANCE } from "./finance-ui";
+import { BankruptBuildNotice, EmergencyAidDialog, FinanceDrawer, FinanceHudAlerts } from "./finance-panels";
 import { TileInspectorPanel, UtilityHud } from "./utility-panels";
 
 declare global {
@@ -359,6 +357,8 @@ export function App() {
   const overlayRef = useRef<ReturnType<typeof createUtilityOverlayController> | null>(null);
   const [activeOverlay, setActiveOverlay] = useState<OverlayLayer | null>(null);
   const [buildInput] = useState(createBuildInput);
+  const financeRef = useRef<ReturnType<typeof createFinanceController> | null>(null);
+  const [finance, setFinance] = useState(EMPTY_FINANCE);
   const hudRef = useRef<HudSnapshot | null>(null);
   const tileCacheRef = useRef<Map<number, TileSnapshot>>(new Map());
   const hoveredCoordRef = useRef<TileCoord | null>(null);
@@ -509,7 +509,7 @@ export function App() {
       const result = await bundle.bridge.dispatch(command);
 
       if (!result.ok && result.error) {
-        showToast({ text: describeCommandError(result), tone: "error" });
+        showToast(commandErrorToast(result));
         return;
       }
 
@@ -578,6 +578,12 @@ export function App() {
   // 全局快捷键：Space 切换暂停/倍速；拖拽中 Tab 翻转折弯方向；Esc 作废拖拽 / 关闭确认框 / 退回检查模式
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
+      // 等待领取期间按钮禁用，焦点可能落到 body。保留 dialog 原生 Esc 取消行为。
+      if (document.querySelector("dialog[open]")) {
+        event.stopPropagation();
+        return;
+      }
+      if (event.target instanceof Element && event.target.closest(".finance-drawer")) return;
       if (
         (event.code === "Space" || event.key === " ") &&
         !event.ctrlKey &&
@@ -648,6 +654,12 @@ export function App() {
     let disposed = false;
     const bundle = createSimBridge();
     bridgeBundleRef.current = bundle;
+    const controls = createFinanceController(bundle.bridge, (next) => {
+      // 援助可能在拖建途中弹出，避免弹窗上的松手事件提交地图操作。
+      if (next.aid?.status === "open" && buildInput.drag) resetBuildInput();
+      setFinance(next);
+    });
+    financeRef.current = controls;
     const inspector = createTileInspector(bundle.bridge, () => syncStateRef.current.cityEpoch, setInspection);
     inspectorRef.current = inspector;
     const overlay = createUtilityOverlayController(bundle.bridge, (layer, cells) => {
@@ -675,7 +687,12 @@ export function App() {
       if (buildInput.drag) syncDragPreview(buildInput.drag);
     };
 
-    const updateHudFromKernel = (nextHud: HudSnapshot) => {
+    const updateHudFromKernel = (source: StateFrame | FullSnapshot) => {
+      const nextHud = source.hud;
+      if (hudRef.current?.is_bankrupt && !nextHud.is_bankrupt) {
+        setToast((current) => current?.bankrupt ? null : current);
+      }
+      controls.sync(source);
       hudRef.current = nextHud;
       if (nextHud.speed !== "paused") {
         lastRunningSpeedRef.current = nextHud.speed;
@@ -689,13 +706,14 @@ export function App() {
       const sync = syncStateRef.current;
       if (disposed || sync.resyncing) return;
       if (sync.cityEpoch !== snapshot.city_epoch) {
+        showToast(null);
         inspector.clear();
         resetBuildInput();
       }
       sync.cityEpoch = snapshot.city_epoch;
       sync.stateSeq = snapshot.state_seq;
       setDisplayVersion(snapshot.display_version);
-      updateHudFromKernel(snapshot.hud);
+      updateHudFromKernel(snapshot);
       applySnapshotTiles(snapshot.tiles, true);
       void overlay.sync(snapshot);
       void inspector.refresh(snapshot.tiles);
@@ -735,7 +753,7 @@ export function App() {
         return;
       }
       sync.stateSeq = frame.state_seq;
-      updateHudFromKernel(frame.hud);
+      updateHudFromKernel(frame);
       if (frame.dirty_tiles.length > 0) {
         applySnapshotTiles(frame.dirty_tiles, false);
       }
@@ -811,7 +829,7 @@ export function App() {
         if (disposed) return;
 
         if (!result.ok && result.error) {
-          showToast({ text: describeCommandError(result), tone: "error" });
+          showToast(commandErrorToast(result));
           return;
         }
 
@@ -852,7 +870,7 @@ export function App() {
         if (disposed) return;
 
         if (!result.ok && result.error) {
-          showToast({ text: describeCommandError(result), tone: "error" });
+          showToast(commandErrorToast(result));
           return;
         }
 
@@ -944,6 +962,8 @@ export function App() {
 
     return () => {
       disposed = true;
+      controls.dispose();
+      financeRef.current = null;
       overlay.reset();
       overlayRef.current = null;
       inspector.clear();
@@ -967,10 +987,6 @@ export function App() {
   const modeAttr = activeTool === "none" ? "inspect" : "build";
   const modeLabel = TOOL_BUTTONS.find((meta) => meta.tool === activeTool)?.modeLabel;
   const currentSpeed: SimSpeed = hud?.speed ?? "paused";
-  const monthlyRows = useMemo(
-    () => selectRecentMonthlyRecords(hud?.monthly_records ?? []),
-    [hud?.monthly_records],
-  );
   const demandBars = useMemo(
     () => [
       {
@@ -1019,6 +1035,7 @@ export function App() {
               {hud ? formatYuan(hud.treasury_cents) : "¥--"}
             </span>
           </div>
+          <FinanceHudAlerts hud={hud} />
           <div className="hud-item">
             <span className="hud-label">人口</span>
             <span className="hud-value" data-testid="hud-population">
@@ -1114,7 +1131,7 @@ export function App() {
             data-testid="finance-entry"
             data-active={financeDrawerOpen ? "true" : "false"}
             aria-expanded={financeDrawerOpen}
-            title="打开或关闭月度财政收支抽屉"
+            title="查看财政收支、调整税率与拨款"
             onClick={(event) => {
               event.currentTarget.blur();
               setFinanceDrawerOpen((prev) => !prev);
@@ -1216,6 +1233,8 @@ export function App() {
           </div>
         )}
 
+        <BankruptBuildNotice hud={hud} rejected={!!toast?.bankrupt} />
+
         {toast && (
           <div
             className="status-toast"
@@ -1277,93 +1296,22 @@ export function App() {
         </nav>
         </main>
 
-        {financeDrawerOpen && (
-          <aside
-            className="finance-drawer"
-            data-testid="finance-drawer"
-            aria-label="月度收支表"
-          >
-            <div className="finance-drawer-header">
-              <div className="finance-drawer-heading">
-                <h2 className="finance-drawer-title">财政收支</h2>
-                <span className="finance-drawer-subtitle">最近 12 个月</span>
-              </div>
-              <button
-                type="button"
-                className="finance-close-button"
-                data-testid="finance-close"
-                aria-label="关闭财政抽屉"
-                onClick={(event) => {
-                  event.currentTarget.blur();
-                  setFinanceDrawerOpen(false);
-                }}
-              >
-                关闭
-              </button>
-            </div>
-
-            <div className="finance-drawer-body">
-              <table className="finance-table" data-testid="finance-table">
-                <thead>
-                  <tr>
-                    {FINANCE_TABLE_COLUMNS.map((col) => (
-                      <th
-                        key={col.key}
-                        scope="col"
-                        className={col.key === "month" ? undefined : "finance-num-col"}
-                        data-testid={col.testId}
-                      >
-                        {col.label}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {monthlyRows.map((record, index) => {
-                    const netSign =
-                      record.net_cents > 0
-                        ? "positive"
-                        : record.net_cents < 0
-                          ? "negative"
-                          : "zero";
-                    return (
-                      <tr
-                        key={`${record.year}-${record.month}-${index}`}
-                        data-testid="finance-row"
-                        data-year={String(record.year)}
-                        data-month={String(record.month)}
-                      >
-                        <td>{formatMonthLabel(record.year, record.month)}</td>
-                        <td className="finance-num-col">
-                          {formatYuan(record.residential_tax_cents)}
-                        </td>
-                        <td className="finance-num-col">
-                          {formatYuan(record.commercial_tax_cents)}
-                        </td>
-                        <td className="finance-num-col">
-                          {formatYuan(record.industrial_tax_cents)}
-                        </td>
-                        <td className="finance-num-col">
-                          {formatYuan(record.road_upkeep_cents)}
-                        </td>
-                        <td className="finance-num-col finance-net-cell" data-sign={netSign}>
-                          {formatSignedCurrencyYuan(record.net_cents)}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-
-              {monthlyRows.length === 0 && (
-                <div className="finance-empty" data-testid="finance-empty">
-                  {FINANCE_EMPTY_MESSAGE}
-                </div>
-              )}
-            </div>
-          </aside>
+        {financeDrawerOpen && hud && (
+          <FinanceDrawer
+            key={finance.cityEpoch}
+            hud={hud}
+            view={finance}
+            onChange={(field, value) => void financeRef.current?.change(field, value)}
+            onOpenAid={() => financeRef.current?.openAid()}
+            onClose={() => setFinanceDrawerOpen(false)}
+          />
         )}
       </div>
+      <EmergencyAidDialog
+        aid={finance.aid}
+        onAccept={() => void financeRef.current?.acceptAid()}
+        onDismiss={() => financeRef.current?.dismissAid()}
+      />
     </div>
   );
 }

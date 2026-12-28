@@ -25,6 +25,7 @@ import type {
 export interface ToastMessage {
   text: string;
   tone: "info" | "success" | "error";
+  bankrupt?: boolean;
 }
 
 export const BUILDINGS_DATA = rawBuildingsData as unknown as BuildingsGameDataFile;
@@ -239,6 +240,7 @@ export function utilityCommand(
 }
 
 export function utilityFeedback(tool: UtilityTool, result: CommandResult): ToastMessage {
+  if (result.error?.type === "Bankrupt") return commandErrorToast(result);
   const rejected = result.rejected_tiles[0];
   const reason = rejected ? describeRejectedReason(rejected.reason, tool) : "";
   if (!result.ok || result.accepted_tiles.length === 0) {
@@ -283,6 +285,10 @@ export function describeRejectedReason(reason: RejectedTile["reason"], tool?: Ut
 /**
  * 严格按内核 CommandResult 格式化错误提示（12-12 裁定，前端不自行推算金额）
  */
+export function commandErrorToast(result: CommandResult): ToastMessage {
+  return { text: describeCommandError(result), tone: "error", bankrupt: result.error?.type === "Bankrupt" };
+}
+
 export function describeCommandError(result: CommandResult): string {
   if (!result.error) return "操作未生效";
   switch (result.error.type) {
