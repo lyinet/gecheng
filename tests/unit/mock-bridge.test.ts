@@ -4,6 +4,10 @@ import {
   MAP_WIDTH,
   MockSimBridge,
   TILE_COUNT,
+  TILE_FLAG_ABANDONED,
+  TILE_FLAG_CONSTRUCTING,
+  TILE_FLAG_NO_POWER,
+  TILE_FLAG_NO_WATER,
   type CommandResult,
   type SimCommand,
   type StateFrame,
@@ -11,7 +15,7 @@ import {
 
 /**
  * MockSimBridge 薄桩契约（D-T-16、tech-architecture §10.2、接口文档 §3.6）：
- * 只注入场景快照、原样返回预置 CommandResult、原样推送测试给的 StateFrame；
+ * 只注入场景快照、原样返回预置 CommandResult、合并脏格后随 StateFrame 发布预警；
  * 不扣款、不判占用/余额、不算道路掩码。游戏规则由 cargo 的
  * crates/sim-core/tests/v0001_acceptance.rs 覆盖。
  */
@@ -47,6 +51,84 @@ describe("MockSimBridge 薄桩注入契约（接口文档 §3.6）", () => {
     bridge = new MockSimBridge({ displayVersion: "0.0.0.1" });
     frames = [];
     void bridge.subscribeState((frame) => frames.push(frame));
+  });
+
+  it("预警按建筑锚点聚合，跨帧保留未变地块，按占格均值和全市阈值解除", async () => {
+    const { hud, tiles, city_epoch } = await bridge.getFullSnapshot();
+    expect(hud.alerts).toEqual([]);
+    const cells = new Uint8Array(TILE_COUNT);
+    cells.fill(90);
+    cells[4] = 12;
+    bridge.controller.setPollutionOverlay({ city_epoch, state_seq: 1, cells });
+    const home = (index: number, flags: number) => ({
+      ...tiles[index]!, occupancy: "building" as const, def_id: "res_lv1", level: 1,
+      building_id: index + 1, is_anchor: true, flags,
+    });
+    const both = TILE_FLAG_NO_POWER | TILE_FLAG_NO_WATER;
+    bridge.controller.emitStateFrame({
+      city_epoch, state_seq: 1, overlay_rev: 1,
+      hud: { ...hud, power_outage: true, water_outage: true, deficit_warning: true, unemployment_bp: 1801 },
+      dirty_tiles: [
+        home(12, TILE_FLAG_ABANDONED), home(8, TILE_FLAG_CONSTRUCTING),
+        { ...home(5, both), is_anchor: false, building_id: 5 },
+        home(4, both), home(0, TILE_FLAG_NO_POWER | TILE_FLAG_ABANDONED),
+      ],
+    });
+    const expected = [
+      { kind: "power_outage", affected_count: 2, target_index: 0 },
+      { kind: "water_shortage", affected_count: 1, target_index: 4 },
+      { kind: "fiscal_deficit", affected_count: 0, target_index: null },
+      { kind: "residential_pollution", affected_count: 1, target_index: 4 },
+      { kind: "high_unemployment", affected_count: 0, target_index: null },
+      { kind: "abandoned", affected_count: 2, target_index: 0 },
+    ];
+    expect(frames[0]?.hud.alerts).toEqual(expected);
+    expect(frames[0]?.hud.alerts_count).toBe(2);
+    expect((await bridge.getFullSnapshot()).hud.alerts).toEqual(expected);
+
+    cells[4] = 11;
+    bridge.controller.setPollutionOverlay({ city_epoch, state_seq: 2, cells });
+    bridge.controller.emitStateFrame({
+      city_epoch, state_seq: 2, overlay_rev: 2,
+      hud: { ...hud, power_outage: true, water_outage: true, unemployment_bp: 1800 },
+      dirty_tiles: [tiles[0]!, tiles[12]!],
+    });
+    expect(frames[1]?.hud.alerts).toEqual([
+      { kind: "power_outage", affected_count: 1, target_index: 4 },
+      { kind: "water_shortage", affected_count: 1, target_index: 4 },
+    ]);
+  });
+
+  it("污染图层缺失、损坏或属于其他城市时，不用旧检查结果触发住宅重污染", async () => {
+    const { hud, tiles, city_epoch } = await bridge.getFullSnapshot();
+    const home = {
+      ...tiles[2]!, occupancy: "building" as const, def_id: "res_lv1", level: 1,
+      building_id: 3, is_anchor: true,
+    };
+    bridge.controller.setBuildingInspection({
+      city_epoch, state_seq: 0, index: 2, anchor_index: 2, building_id: 3,
+      def_id: "res_lv1", level: 1, abandoned: false, residents: 8, resident_capacity: 10,
+      jobs: 0, job_capacity: 0, powered: true, watered: true, land_value: 40, pollution: 90,
+      good_days: 0, bad_days: 1, recover_days: 0, satisfaction: null,
+    });
+    const cells = new Uint8Array(TILE_COUNT);
+    cells[2] = 90;
+    const overlay = { city_epoch, state_seq: 1, cells };
+    bridge.controller.setPollutionOverlay(overlay);
+    bridge.controller.emitStateFrame({
+      city_epoch, state_seq: 1, overlay_rev: 1, hud, dirty_tiles: [home],
+    });
+    expect(frames[0]?.hud.alerts).toEqual([
+      { kind: "residential_pollution", affected_count: 1, target_index: 2 },
+    ]);
+    for (const invalid of [null, new Uint8Array(1), { ...overlay, city_epoch: city_epoch + 1 }]) {
+      bridge.controller.setPollutionOverlay(invalid);
+      const seq = frames.length + 1;
+      bridge.controller.emitStateFrame({
+        city_epoch, state_seq: seq, overlay_rev: seq, hud, dirty_tiles: [],
+      });
+      expect(frames.at(-1)?.hud.alerts).toEqual([]);
+    }
   });
 
   it("默认开局与 0.0.0.1 冻结值一致", async () => {

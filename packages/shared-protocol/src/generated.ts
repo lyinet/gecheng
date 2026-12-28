@@ -167,6 +167,18 @@ road_upkeep_cents: number,
  */
 net_cents: number, };
 
+export type ConditionAlertKind = "power_outage" | "water_shortage" | "fiscal_deficit" | "residential_pollution" | "high_unemployment" | "abandoned";
+
+export type ConditionAlert = { kind: ConditionAlertKind,
+/**
+ * 按栋计数，全市指标为 0。
+ */
+affected_count: number,
+/**
+ * 受影响建筑的最小锚点下标，全市指标为 None。
+ */
+target_index: number | null, };
+
 export type HudSnapshot = { tick: number, year: number, month: number, day: number, speed: SimSpeed,
 /**
  * 国库余额（单位：分，¥1 = 100 分）
@@ -235,7 +247,11 @@ water_outage: boolean,
 /**
  * 按活动告警类别计数。停电和缺水各计一次，与受影响的分量或建筑数量无关。
  */
-alerts_count: number, milestone_mask: number, pending_proposals: number, ai_mode: AiMode, };
+alerts_count: number,
+/**
+ * 当前生效的条件预警，按展示顺序排列，每类至多一条。
+ */
+alerts: Array<ConditionAlert>, milestone_mask: number, pending_proposals: number, ai_mode: AiMode, };
 
 export type StateFrame = { city_epoch: number, state_seq: number, hud: HudSnapshot, dirty_tiles: Array<TileSnapshot>, overlay_rev: number, };
 

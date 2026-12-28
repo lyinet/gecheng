@@ -1,6 +1,8 @@
 import type {
   BuildingInspection,
   CommandResult,
+  ConditionAlert,
+  ConditionAlertKind,
   DeleteSlotResponse,
   FallbackCandidate,
   FullSnapshot,
@@ -21,7 +23,16 @@ import type {
   StateFrame,
   TileSnapshot,
 } from "./generated";
-import { MAP_HEIGHT, MAP_WIDTH, OVERLAY_HEADER_BYTES, TILE_COUNT } from "./generated";
+import {
+  MAP_HEIGHT,
+  MAP_WIDTH,
+  OVERLAY_HEADER_BYTES,
+  TILE_COUNT,
+  TILE_FLAG_ABANDONED,
+  TILE_FLAG_CONSTRUCTING,
+  TILE_FLAG_NO_POWER,
+  TILE_FLAG_NO_WATER,
+} from "./generated";
 import {
   assertOverlayLayer,
   assertSafeInteger,
@@ -213,10 +224,65 @@ function createInitialHud(treasuryCents: number, speed: SimSpeed = "paused"): Hu
     water_demand: 0,
     water_outage: false,
     alerts_count: 0,
+    alerts: [],
     milestone_mask: 0,
     pending_proposals: 0,
     ai_mode: "local_rule",
   };
+}
+
+/** 只读取已注入的图层。损坏的预置仍由 getOverlay 在显式读取时报告。 */
+function pollutionCells(packet: OverlayBytes | undefined, epoch: number): Uint8Array | undefined {
+  if (!packet) return;
+  try {
+    const overlay = parseOverlay(packet);
+    if (overlay.city_epoch === epoch) return overlay.cells;
+  } catch {
+    return;
+  }
+}
+
+function conditionAlerts(
+  hud: HudSnapshot,
+  tiles: TileSnapshot[],
+  pollution: Uint8Array | undefined,
+): ConditionAlert[] {
+  const samples = new Map<number, { sum: number; count: number }>();
+  if (pollution) {
+    for (const tile of tiles) {
+      if (tile.building_id === null) continue;
+      const sample = samples.get(tile.building_id) ?? { sum: 0, count: 0 };
+      sample.sum += pollution[tile.index]!;
+      sample.count += 1;
+      samples.set(tile.building_id, sample);
+    }
+  }
+
+  // 地块缓存按下标排列，过滤后首个锚点即最小定位下标。
+  const anchors = tiles.filter((tile) => tile.is_anchor && tile.occupancy === "building");
+  const alerts: ConditionAlert[] = [];
+  function buildings(kind: ConditionAlertKind, affected: TileSnapshot[]) {
+    const first = affected[0];
+    if (first) alerts.push({ kind, affected_count: affected.length, target_index: first.index });
+  }
+  function citywide(kind: ConditionAlertKind, active: boolean) {
+    if (active) alerts.push({ kind, affected_count: 0, target_index: null });
+  }
+
+  buildings("power_outage", anchors.filter((tile) => tile.flags & TILE_FLAG_NO_POWER));
+  buildings("water_shortage", anchors.filter((tile) => tile.flags & TILE_FLAG_NO_WATER));
+  citywide("fiscal_deficit", hud.deficit_warning);
+  buildings("residential_pollution", anchors.filter((tile) => {
+    if (!pollution) return false;
+    if (tile.level === 0 || tile.flags & (TILE_FLAG_CONSTRUCTING | TILE_FLAG_ABANDONED)) return false;
+    if (tile.zone !== "residential" && !tile.def_id?.startsWith("res_lv")) return false;
+    const sample = tile.building_id === null ? undefined : samples.get(tile.building_id);
+    const average = sample ? Math.floor(sample.sum / sample.count) : pollution[tile.index]!;
+    return average > 50;
+  }));
+  citywide("high_unemployment", hud.unemployment_bp > 1_800);
+  buildings("abandoned", anchors.filter((tile) => tile.flags & TILE_FLAG_ABANDONED));
+  return alerts;
 }
 
 function throwIpcError(error: IpcError): never {
@@ -225,7 +291,7 @@ function throwIpcError(error: IpcError): never {
 
 /**
  * 薄桩内存模拟桥接（D-T-16、tech-architecture §10.2）：
- * 负责注入初始场景、预设地图地形、透传测试预置的 CommandResult 与手动推送的 StateFrame；
+ * 注入初始场景、预设地图地形、透传测试预置的 CommandResult，按已发布的地块和指标汇总预警；
  * 不在 TypeScript 侧复写城市经营规则（不扣款、不校验占用/余额、不计算道路掩码）。
  */
 export class MockSimBridge implements SimBridge {
@@ -330,7 +396,10 @@ export class MockSimBridge implements SimBridge {
   }
 
   private buildHud(): HudSnapshot {
-    return structuredClone(this.hud);
+    const hud = structuredClone(this.hud);
+    hud.alerts_count = Number(hud.power_outage) + Number(hud.water_outage);
+    hud.alerts = conditionAlerts(hud, this.tiles, pollutionCells(this.overlays.get("pollution"), this.cityEpoch));
+    return hud;
   }
 
   private buildFullSnapshotSync(): FullSnapshot {
@@ -349,7 +418,7 @@ export class MockSimBridge implements SimBridge {
     };
   }
 
-  private emitFrame(frame: StateFrame): void {
+  private emitFrame(frame: StateFrame): StateFrame {
     this.cityEpoch = frame.city_epoch;
     this.stateSeq = frame.state_seq;
     this.overlayRev = frame.overlay_rev;
@@ -357,9 +426,11 @@ export class MockSimBridge implements SimBridge {
     for (const tile of frame.dirty_tiles) {
       this.tiles[tile.index] = structuredClone(tile);
     }
+    const published = { ...frame, hud: this.buildHud() };
     for (const listener of this.listeners) {
-      listener(frame);
+      listener(published);
     }
+    return published;
   }
 
   async getFullSnapshot(): Promise<FullSnapshot> {
@@ -437,15 +508,13 @@ export class MockSimBridge implements SimBridge {
     this.speed = speed;
     this.hud.speed = speed;
     this.stateSeq += 1;
-    const frame: StateFrame = {
+    return this.emitFrame({
       city_epoch: this.cityEpoch,
       state_seq: this.stateSeq,
-      hud: this.buildHud(),
+      hud: this.hud,
       dirty_tiles: [],
       overlay_rev: this.overlayRev,
-    };
-    this.emitFrame(frame);
-    return frame;
+    });
   }
 
   private assertSlot(slot: string, allowAutosave: boolean): void {
@@ -469,7 +538,7 @@ export class MockSimBridge implements SimBridge {
       cityEpoch: this.cityEpoch,
       stateSeq: this.stateSeq,
       commandSeq: this.commandSeq,
-      hud: structuredClone(this.hud),
+      hud: this.buildHud(),
       tiles: structuredClone(this.tiles),
       overlays: [...this.overlays.entries()].map(([layer, value]) => [layer, structuredClone(value)]),
       revision,

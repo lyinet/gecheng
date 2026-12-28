@@ -16,6 +16,7 @@ use sim_protocol::types::{
     TILE_FLAG_NO_POWER, TILE_FLAG_NO_WATER, TILE_FLAG_STALLED, WATER_OVERLAY_NONE,
     WATER_OVERLAY_SOURCE, WATER_OVERLAY_UNWATERED, WATER_OVERLAY_WATERED,
 };
+use sim_protocol::types::{ConditionAlert, ConditionAlertKind};
 use ts_rs::TS;
 
 /// 生成单文件 TypeScript 协议声明，供前后端共享并在 CI 中校验无漂移
@@ -38,6 +39,8 @@ fn build_generated_ts() -> String {
         SatisfactionBreakdown::decl(),
         BuildingInspection::decl(),
         MonthRecord::decl(),
+        ConditionAlertKind::decl(),
+        ConditionAlert::decl(),
         HudSnapshot::decl(),
         StateFrame::decl(),
         FullSnapshot::decl(),

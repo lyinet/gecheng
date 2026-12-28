@@ -310,6 +310,7 @@ function mockHud(opts: FrameOptions): HudSnapshot {
     water_demand: opts.waterDemand ?? 0,
     water_outage: opts.waterOutage ?? false,
     alerts_count: 0,
+    alerts: [],
     milestone_mask: 0,
     pending_proposals: 0,
     ai_mode: "local_rule",

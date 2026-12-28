@@ -644,6 +644,10 @@ export class CityViewport {
     this.cameraController.resetView();
   }
 
+  public focusTile(tileIndex: number): void {
+    this.cameraController.focusTile(tileIndex);
+  }
+
   public setHeatmapMode(enabled: boolean): void {
     // 视口持续逐帧绘制，下一帧直接读取共享值，无需重新编译或更新实例。
     this.heatmapUniform.value = enabled ? 1 : 0;

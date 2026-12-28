@@ -320,6 +320,28 @@ pub struct MonthRecord {
     pub net_cents: i64,
 }
 
+/// 声明顺序即预警展示顺序（sim-rules §15）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ConditionAlertKind {
+    PowerOutage,
+    WaterShortage,
+    FiscalDeficit,
+    ResidentialPollution,
+    HighUnemployment,
+    Abandoned,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub struct ConditionAlert {
+    pub kind: ConditionAlertKind,
+    /// 按栋计数，全市指标为 0。
+    pub affected_count: u32,
+    /// 受影响建筑的最小锚点下标，全市指标为 None。
+    pub target_index: Option<u16>,
+}
+
 /// 顶栏与全局 HUD 快照（tech-architecture §5.2）
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct HudSnapshot {
@@ -373,6 +395,9 @@ pub struct HudSnapshot {
     pub water_outage: bool,
     /// 按活动告警类别计数。停电和缺水各计一次，与受影响的分量或建筑数量无关。
     pub alerts_count: u16,
+    /// 当前生效的条件预警，按展示顺序排列，每类至多一条。
+    #[serde(default)]
+    pub alerts: Vec<ConditionAlert>,
     pub milestone_mask: u8,
     pub pending_proposals: u8,
     pub ai_mode: AiMode,

@@ -5,25 +5,7 @@ use sim_protocol::types::{
     TileOccupancy, TILE_FLAG_ABANDONED, TILE_FLAG_NO_POWER, TILE_FLAG_NO_WATER,
 };
 
-/// 声明顺序即预警展示顺序。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ConditionAlertKind {
-    PowerOutage,
-    WaterShortage,
-    FiscalDeficit,
-    ResidentialPollution,
-    HighUnemployment,
-    Abandoned,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ConditionAlert {
-    pub kind: ConditionAlertKind,
-    /// 按栋计数，全市指标为 0。
-    pub affected_count: u32,
-    /// 受影响建筑的最小锚点下标，全市指标为 None。
-    pub target_index: Option<u16>,
-}
+pub use sim_protocol::types::{ConditionAlert, ConditionAlertKind};
 
 #[derive(Default)]
 struct AffectedBuildings {

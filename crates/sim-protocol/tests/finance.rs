@@ -12,8 +12,18 @@ fn hud_wire() -> Value {
         "demand_r": 0, "demand_c": 0, "demand_i": 0,
         "power_supply": 0, "power_demand": 0, "power_outage": false,
         "water_supply": 0, "water_demand": 0, "water_outage": false,
-        "alerts_count": 0, "milestone_mask": 0, "pending_proposals": 0, "ai_mode": "local_rule"
+        "alerts_count": 0,
+        "alerts": [{"kind": "fiscal_deficit", "affected_count": 0, "target_index": null}],
+        "milestone_mask": 0, "pending_proposals": 0, "ai_mode": "local_rule"
     })
+}
+
+#[test]
+fn legacy_hud_defaults_to_no_condition_alerts() {
+    let mut wire = hud_wire();
+    wire.as_object_mut().unwrap().remove("alerts");
+    let hud: HudSnapshot = serde_json::from_value(wire).unwrap();
+    assert!(hud.alerts.is_empty());
 }
 
 #[test]

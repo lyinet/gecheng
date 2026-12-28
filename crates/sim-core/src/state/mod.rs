@@ -1221,6 +1221,7 @@ impl SimEngine {
             water_demand,
             water_outage,
             alerts_count: u16::from(power_outage) + u16::from(water_outage),
+            alerts: self.condition_alerts(),
             milestone_mask: self.state.milestone_mask,
             pending_proposals: self.state.pending_proposals,
             ai_mode: self.state.ai_mode,

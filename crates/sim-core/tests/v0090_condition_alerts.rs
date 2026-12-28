@@ -93,6 +93,7 @@ fn assert_alerts(city: &SimEngine, expected: &[ConditionAlert]) {
     let alerts = city.condition_alerts();
     assert_eq!(alerts, expected, "tick {}", city.state().tick);
     let hud = city.hud_snapshot();
+    assert_eq!(hud.alerts, expected);
     let has = |kind| alerts.iter().any(|alert| alert.kind == kind);
     assert_eq!(hud.power_outage, has(PowerOutage), "{alerts:?}");
     assert_eq!(hud.water_outage, has(WaterShortage), "{alerts:?}");

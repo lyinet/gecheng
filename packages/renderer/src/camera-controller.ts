@@ -1,5 +1,5 @@
 import { OrthographicCamera, Vector3 } from "three";
-import { MAP_HEIGHT, MAP_WIDTH } from "@gecheng/shared-protocol";
+import { MAP_HEIGHT, MAP_WIDTH, TILE_COUNT } from "@gecheng/shared-protocol";
 
 /** 渲染器交互模式：检查模式（左键拖拽平移）或建造模式（左键放置，右/中键拖拽平移） */
 export type ViewportInteractionMode = "inspect" | "build";
@@ -143,8 +143,19 @@ export class IsometricCameraController {
 
   /** 视角回正至地图中心与默认缩放（H / Home） */
   public resetView(): void {
-    this.desiredTarget.set(DEFAULT_TARGET_X, 0, DEFAULT_TARGET_Z);
     this.desiredFrustum = DEFAULT_FRUSTUM_SIZE;
+    this.moveTarget(DEFAULT_TARGET_X, DEFAULT_TARGET_Z);
+  }
+
+  /** 保留当前缩放，将目标地块的地面中心移到画布中心。 */
+  public focusTile(tileIndex: number): void {
+    if (!Number.isInteger(tileIndex) || tileIndex < 0 || tileIndex >= TILE_COUNT) return;
+    this.moveTarget(tileIndex % MAP_WIDTH + 0.5, Math.floor(tileIndex / MAP_WIDTH) + 0.5);
+  }
+
+  private moveTarget(x: number, z: number): void {
+    this.desiredTarget.set(x, 0, z);
+    this.clampTarget(this.desiredTarget);
     if (this.instantTransitions) {
       this.currentTarget.copy(this.desiredTarget);
       this.currentFrustum = this.desiredFrustum;

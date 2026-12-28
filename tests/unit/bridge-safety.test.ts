@@ -43,6 +43,7 @@ function makeHud(overrides: Partial<HudSnapshot> = {}): HudSnapshot {
     water_demand: 0,
     water_outage: false,
     alerts_count: 0,
+    alerts: [],
     milestone_mask: 0,
     pending_proposals: 0,
     ai_mode: "local_rule",

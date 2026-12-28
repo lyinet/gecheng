@@ -66,6 +66,7 @@ import { createFinanceController, EMPTY_FINANCE } from "./finance-ui";
 import { BankruptBuildNotice, EmergencyAidDialog, FinanceDrawer, FinanceHudAlerts } from "./finance-panels";
 import { TileInspectorPanel, UtilityHud } from "./utility-panels";
 import { HappinessHud, OverlayControls } from "./environment-panels";
+import { AlertStrip } from "./alerts-panel";
 import {
   createSaveUiController,
   EMPTY_SAVE_UI_STATE,
@@ -1134,6 +1135,22 @@ export function App() {
     viewportRef.current?.resetCamera();
   };
 
+  const showFinanceDrawer = (open: boolean) => {
+    if (open) {
+      inspectorRef.current?.clear();
+      setSaveSlotsPanelOpen(false);
+    }
+    setFinanceDrawerOpen(open);
+  };
+
+  const focusAlertTile = (index: number) => {
+    inspectorRef.current?.clear();
+    setFinanceDrawerOpen(false);
+    setSaveSlotsPanelOpen(false);
+    selectTool("none");
+    viewportRef.current?.focusTile(index);
+  };
+
   const modeAttr = activeTool === "none" ? "inspect" : "build";
   const modeLabel = TOOL_BUTTONS.find((meta) => meta.tool === activeTool)?.modeLabel;
   const currentSpeed: SimSpeed = hud?.speed ?? "paused";
@@ -1373,8 +1390,7 @@ export function App() {
             title="查看财政收支、调整税率与拨款"
             onClick={(event) => {
               event.currentTarget.blur();
-              inspectorRef.current?.clear();
-              setFinanceDrawerOpen((prev) => !prev);
+              showFinanceDrawer(!financeDrawerOpen);
             }}
           >
             财政
@@ -1409,9 +1425,16 @@ export function App() {
 
         <OverlayControls active={activeOverlay} onSelect={selectOverlay} />
 
-        {activeTool === "none" && inspection && (
-          <TileInspectorPanel view={inspection} onClose={() => inspectorRef.current?.clear()} />
-        )}
+        <div className="viewport-panels">
+          <AlertStrip
+            alerts={hud?.alerts ?? []}
+            onFocusTile={focusAlertTile}
+            onOpenFinance={() => showFinanceDrawer(true)}
+          />
+          {activeTool === "none" && inspection && (
+            <TileInspectorPanel view={inspection} onClose={() => inspectorRef.current?.clear()} />
+          )}
+        </div>
 
         {previewBanner && (
           <div
