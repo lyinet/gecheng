@@ -63,6 +63,14 @@ import { createFinanceController, EMPTY_FINANCE } from "./finance-ui";
 import { BankruptBuildNotice, EmergencyAidDialog, FinanceDrawer, FinanceHudAlerts } from "./finance-panels";
 import { TileInspectorPanel, UtilityHud } from "./utility-panels";
 import { HappinessHud, OverlayControls } from "./environment-panels";
+import {
+  createSaveUiController,
+  EMPTY_SAVE_UI_STATE,
+  formatSaveSlotSummary,
+  isLoadDisabled,
+  shouldApplyFullSnapshot,
+  type SaveUiState,
+} from "./save-ui";
 
 declare global {
   interface Window {
@@ -359,6 +367,7 @@ export function App() {
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
   const viewportRef = useRef<CityViewport | null>(null);
   const bridgeBundleRef = useRef<BridgeBundle | null>(null);
+  const saveUiControllerRef = useRef<ReturnType<typeof createSaveUiController> | null>(null);
   const activeToolRef = useRef<ActiveTool>("road");
   const inspectorRef = useRef<ReturnType<typeof createTileInspector> | null>(null);
   const [inspection, setInspection] = useState<InspectionView | null>(null);
@@ -367,6 +376,7 @@ export function App() {
   const [buildInput] = useState(createBuildInput);
   const financeRef = useRef<ReturnType<typeof createFinanceController> | null>(null);
   const [finance, setFinance] = useState(EMPTY_FINANCE);
+  const [saveUi, setSaveUi] = useState<SaveUiState>(EMPTY_SAVE_UI_STATE);
   const hudRef = useRef<HudSnapshot | null>(null);
   const tileCacheRef = useRef<Map<number, TileSnapshot>>(new Map());
   const hoveredCoordRef = useRef<TileCoord | null>(null);
@@ -709,14 +719,25 @@ export function App() {
       if (buildInput.drag) syncDragPreview(buildInput.drag);
     };
 
-    const applyFullSnapshot = (snapshot: FullSnapshot) => {
+    const resetTransientUi = () => {
+      showToast(null);
+      inspector.clear();
+      overlay.reset();
+      setActiveOverlay(null);
+      setHoverReadout(null);
+      hoveredCoordRef.current = null;
+      setPendingConfirm(null);
+      setPreviewBanner(null);
+      setFinanceDrawerOpen(false);
+      resetBuildInput();
+      viewportRef.current?.setHoverPreviewStatus("inspect");
+    };
+
+    const applyFullSnapshot = (snapshot: FullSnapshot, force = false) => {
       const sync = syncStateRef.current;
-      if (disposed || sync.resyncing) return;
-      if (sync.cityEpoch !== snapshot.city_epoch) {
-        showToast(null);
-        inspector.clear();
-        resetBuildInput();
-      }
+      if (disposed || (!force && sync.resyncing)) return;
+      if (!shouldApplyFullSnapshot(sync.cityEpoch, snapshot.city_epoch, force)) return;
+      if (force || sync.cityEpoch !== snapshot.city_epoch) resetTransientUi();
       sync.cityEpoch = snapshot.city_epoch;
       sync.stateSeq = snapshot.state_seq;
       setDisplayVersion(snapshot.display_version);
@@ -744,11 +765,9 @@ export function App() {
       const sync = syncStateRef.current;
       // 城市纪元切换或状态帧跳号时触发全量快照兜底（tech-architecture §5.2）
       if (frame.city_epoch !== sync.cityEpoch) {
-        overlay.reset();
+        resetTransientUi();
         // 旧城缺电、缺水图标独立于图层开关，在等待新快照时一并清空。
         viewportRef.current?.applyTiles([], true);
-        inspector.clear();
-        resetBuildInput();
         void requestFullResync();
         return;
       }
@@ -771,6 +790,16 @@ export function App() {
       void inspector.syncFrame(frame, previous, revisionChanged);
     };
     handleStateFrameRef.current = handleStateFrame;
+
+    const saveUiController = createSaveUiController({
+      bridge: bundle.bridge,
+      onLoadSnapshot: (snapshot) => applyFullSnapshot(snapshot, true),
+    });
+    saveUiControllerRef.current = saveUiController;
+    const unsubscribeSaveUi = saveUiController.subscribe(() => {
+      setSaveUi(saveUiController.getSnapshot());
+    });
+    setSaveUi(saveUiController.getSnapshot());
 
     const handleBuildDragStart = (coord: TileCoord) => {
       const tool = activeToolRef.current;
@@ -965,6 +994,7 @@ export function App() {
     const bootstrap = async () => {
       unsubscribe = await bundle.bridge.subscribeState(handleStateFrame);
       applyFullSnapshot(await bundle.bridge.getFullSnapshot());
+      void saveUiController.refreshSlotInfo();
     };
 
     void bootstrap();
@@ -975,6 +1005,8 @@ export function App() {
       financeRef.current = null;
       overlay.reset();
       overlayRef.current = null;
+      unsubscribeSaveUi();
+      saveUiControllerRef.current = null;
       inspector.clear();
       inspectorRef.current = null;
       handleStateFrameRef.current = null;
@@ -1022,6 +1054,10 @@ export function App() {
     ],
     [hud?.demand_r, hud?.demand_c, hud?.demand_i],
   );
+  const saveSlotSummary = saveUiControllerRef.current?.getSlotSummary()
+    ?? formatSaveSlotSummary(saveUi.saveSlotInfo);
+  const saveControlsBusy = saveUi.saveBusy || saveUi.loadBusy;
+  const loadDisabled = !saveUiControllerRef.current || isLoadDisabled(saveUi);
 
   return (
     <div
@@ -1131,6 +1167,50 @@ export function App() {
                 {opt.label}
               </button>
             ))}
+          </div>
+          <div className="save-slot-control" aria-label="存档">
+            <span className="save-slot-summary" data-testid="save-slot-summary" title={saveSlotSummary}>
+              {saveSlotSummary}
+            </span>
+            <div className="save-slot-actions">
+              <button
+                type="button"
+                className="hud-action-button"
+                data-testid="btn-save-game"
+                disabled={!saveUiControllerRef.current || saveControlsBusy}
+                aria-busy={saveUi.saveBusy}
+                onClick={(event) => {
+                  event.currentTarget.blur();
+                  void saveUiControllerRef.current?.save();
+                }}
+              >
+                {saveUi.saveBusy ? "保存中…" : "保存"}
+              </button>
+              <button
+                type="button"
+                className="hud-action-button"
+                data-testid="btn-load-game"
+                disabled={loadDisabled}
+                aria-busy={saveUi.loadBusy}
+                onClick={(event) => {
+                  event.currentTarget.blur();
+                  void saveUiControllerRef.current?.load();
+                }}
+              >
+                {saveUi.loadBusy ? "读取中…" : "读取"}
+              </button>
+            </div>
+            {saveUi.saveFeedback && (
+              <span
+                className="save-feedback"
+                data-testid="save-feedback"
+                data-kind={saveUi.saveFeedback.kind}
+                role="status"
+                aria-live="polite"
+              >
+                {saveUi.saveFeedback.text}
+              </span>
+            )}
           </div>
           <span className="hud-mode-badge" data-mode={modeAttr} data-tool={activeTool}>
             {modeLabel}

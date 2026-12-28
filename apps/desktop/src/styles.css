@@ -340,6 +340,58 @@ html[data-e2e="1"] *::after {
   color: #ffffff;
 }
 
+.hud-action-button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.save-slot-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 360px;
+}
+
+.save-slot-summary {
+  max-width: 178px;
+  overflow: hidden;
+  color: #64748b;
+  font-size: 11px;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.save-slot-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.save-slot-actions .hud-action-button {
+  height: 27px;
+  padding: 0 8px;
+}
+
+.save-feedback {
+  max-width: 230px;
+  overflow: hidden;
+  padding: 3px 7px;
+  border-radius: 6px;
+  background: #ecfdf5;
+  color: #047857;
+  font-size: 11px;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.save-feedback[data-kind="error"] {
+  background: #fef2f2;
+  color: #b91c1c;
+}
+
 /* 主工作区壳层：左侧自适应主画布 + 右侧固定 340px 抽屉（布局流内占位，tech-architecture §8.4） */
 .workspace-shell {
   display: flex;
