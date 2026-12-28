@@ -84,12 +84,13 @@ fn twelve_months_csv_has_header_and_twelve_rows_with_expected_values() {
     assert_eq!(row1[10], "152", "power_demand");
     assert_eq!(row1[11], "600", "water_supply");
     assert_eq!(row1[12], "114", "water_demand");
-    assert_eq!(row1[13], "", "CSV 里程碑列暂留空");
+    assert_eq!(row1[13], "3", "首月已达成 MS1、MS2");
     // 第 2 行起城市已稳定在 800 名常住人口、300 电力需求和 220 用水需求。
     let row2: Vec<&str> = lines[2].split(',').collect();
     assert_eq!(row2[1], "3450632", "第 2 月国库再计入 MS3 奖励");
     assert_eq!(row2[2], "149664");
     assert_eq!(row2[3], "800");
+    assert_eq!(row2[13], "7", "次月累计达成 MS1–MS3");
     assert_eq!(row2[4], "1666", "第 2 月失业率 16.66%");
     assert_eq!(row2[5], "66", "第 2 月综合满意度");
     assert_eq!((row2[6], row2[7], row2[8]), ("23", "40", "34"));
@@ -347,7 +348,7 @@ fn out_writes_file_and_keeps_stdout_clean() {
     let _ = std::fs::remove_file(&path);
 }
 
-/// S3/S4 从真实开局建造，不能靠修改存档、忽略部分拒绝或提前领取援助造出场景。
+/// S3–S5 从真实开局建造，不能靠修改存档、忽略部分拒绝或提前领取援助造出场景。
 #[derive(serde::Deserialize)]
 struct ScriptStep {
     tick: u64,
@@ -372,6 +373,7 @@ fn finance_opening(name: &str) -> (sim_core::SimEngine, Vec<ScriptStep>) {
         assert!(matches!(
             step.command,
             SimCommand::PlaceRoadPath { .. }
+                | SimCommand::PlacePowerLinePath { .. }
                 | SimCommand::PlaceBuilding { .. }
                 | SimCommand::PlaceZoneRect { .. }
         ));
@@ -471,4 +473,222 @@ fn s4_bankrupt_recover_profits_with_only_taxes_and_budget_cuts() {
         .iter()
         .any(|m| m.net_cents > 0));
     check_finance_run("bankrupt_recover", &engine);
+}
+
+#[test]
+fn committed_fullbuild_fixture_matches_current_versions_and_loads() {
+    use std::path::Path;
+
+    use sim_core::game_data::GameData;
+    use sim_core::preset_maps::COASTAL_PLAIN;
+    use sim_core::save::{decode_envelope, ENGINE_RULES_VERSION, SAVE_SCHEMA_VERSION};
+    use sim_protocol::types::{TerrainKind, TileOccupancy};
+
+    // §10.5 只读仓库夹具，版本不符时由开发者显式重新生成。
+    let fixture_path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/fullbuild.simsave");
+    let bytes = std::fs::read(fixture_path).expect("读取满建夹具");
+    let saved = decode_envelope(&bytes).expect("满建夹具须通过完整读档校验");
+    let data = GameData::load_embedded().unwrap();
+    assert_eq!(saved.header.schema_version, SAVE_SCHEMA_VERSION);
+    assert_eq!(saved.header.engine_rules_version, ENGINE_RULES_VERSION);
+    assert_eq!(saved.header.game_data_hash, data.game_data_hash);
+
+    let state = saved.engine.state();
+    assert_eq!(state.map_id, COASTAL_PLAIN);
+    assert_eq!(state.milestone_mask, 15);
+    let mut buildable = 0;
+    let mut occupied = 0;
+    let mut zones = [0; 3];
+    for tile in &state.tiles {
+        if tile.terrain == TerrainKind::Plain {
+            buildable += 1;
+            if tile.occupancy != TileOccupancy::Empty {
+                occupied += 1;
+            }
+        }
+        if let Some(zone) = tile.zone {
+            assert_eq!(tile.occupancy, TileOccupancy::Building);
+            assert_eq!(tile.level, 3, "区划格 {}", tile.index);
+            zones[zone as usize] += 1;
+        }
+    }
+    assert!(buildable > 0 && occupied * 10 >= buildable * 9);
+    assert!(!zones.contains(&0));
+
+    // 2×2 设施只数锚点，运转状态由内核恢复后的实际岗位和供给核对。
+    let count = |id: &str| {
+        state
+            .tiles
+            .iter()
+            .filter(|t| t.is_anchor && t.def_id.as_deref() == Some(id))
+            .count()
+    };
+    assert_eq!(count("ai_compute_center"), 2);
+    assert_eq!(count("ai_auto_factory"), 2);
+    for id in ["power_coal_s", "water_tower_s", "park_small"] {
+        assert!(count(id) > 0, "缺少设施 {id}");
+    }
+    let hud = saved.engine.hud_snapshot();
+    assert_eq!(hud.jobs_ai, 60);
+    assert!(!hud.power_outage && !hud.water_outage);
+}
+
+#[test]
+fn resume_and_bench_use_the_saved_tick_and_leave_the_source_intact() {
+    use std::fs;
+
+    let dir = std::env::temp_dir().join(format!("gecheng-cli-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("nested/opening.simsave");
+    let file = path.to_str().unwrap();
+    let first = run(&[
+        "run",
+        "--seed",
+        "1",
+        "--script",
+        "opening_standard",
+        "--months",
+        "1",
+        "--save-out",
+        file,
+    ]);
+    assert!(first.status.success());
+    let original = fs::read(&path).unwrap();
+    let saved = sim_core::save::decode_envelope(&original).unwrap();
+    assert_eq!(saved.engine.state().tick, 300);
+    assert_eq!(
+        stderr_hash(&first).unwrap(),
+        saved.engine.compute_state_hash()
+    );
+
+    let resumed = run(&["run", "--from", file, "--months", "1"]);
+    let direct = run(&[
+        "run",
+        "--seed",
+        "1",
+        "--script",
+        "opening_standard",
+        "--months",
+        "2",
+    ]);
+    assert!(resumed.status.success() && direct.status.success());
+    let csv = String::from_utf8_lossy(&resumed.stdout);
+    let direct_csv = String::from_utf8_lossy(&direct.stdout);
+    assert_eq!(csv.lines().count(), 2);
+    assert!(csv.lines().nth(1).unwrap().starts_with("2,"));
+    assert_eq!(csv.lines().nth(1), direct_csv.lines().nth(2));
+    assert_eq!(stderr_hash(&resumed), stderr_hash(&direct));
+
+    for (unit, count) in [("--ticks", "300"), ("--months", "1")] {
+        let timed = run(&["bench", "--from", file, unit, count]);
+        assert!(timed.status.success());
+        assert_eq!(stderr_hash(&timed), stderr_hash(&direct));
+        assert!(timed.stdout.starts_with(b"avg_tick_us="));
+    }
+    let timed = run(&["save-bench", "--from", file, "--runs", "2"]);
+    assert!(timed.status.success());
+    let report = String::from_utf8(timed.stdout).unwrap();
+    let mut lines = report.lines();
+    for operation in ["save", "load"] {
+        let mut duration = |stat: &str| {
+            lines
+                .next()
+                .unwrap()
+                .strip_prefix(&format!("{operation}_{stat}_us="))
+                .unwrap()
+                .parse::<u128>()
+                .unwrap()
+        };
+        assert!(duration("p95") <= duration("max"));
+    }
+    assert!(lines.next().is_none());
+    assert_eq!(fs::read(&path).unwrap(), original);
+    let broken = dir.join("truncated.simsave");
+    fs::write(&broken, &original[..original.len() - 1]).unwrap();
+    let file = broken.to_str().unwrap();
+    let bad = run(&["run", "--from", file, "--months", "1"]);
+    assert_eq!(bad.status.code(), Some(1));
+    assert!(bad.stdout.is_empty());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn ambiguous_sources_and_invalid_durations_are_usage_errors() {
+    for args in [
+        &["run", "--from", "a", "--seed", "1", "--months", "1"][..],
+        &["bench", "--from", "a", "--ticks", "2", "--months", "1"],
+        &["bench", "--from", "a", "--months", "0"],
+        &["save-bench", "--from", "a", "--runs", "0"],
+        &["generate-fullbuild"],
+    ] {
+        assert_eq!(run(args).status.code(), Some(2), "{args:?}");
+    }
+}
+
+#[test]
+fn s5_compute_payback_uses_actual_operating_ticks_and_upkeep() {
+    use sim_core::clock::TICKS_PER_MONTH;
+    use sim_protocol::types::{SimCommand, TileCoord};
+
+    let (mut city, steps) = finance_opening("opening_standard");
+    assert!(steps.is_empty());
+    city.step_ticks(2 * TICKS_PER_MONTH);
+    assert_ne!(city.state().milestone_mask & 2, 0);
+    // 同一月初分出对照组，只少建一座中心。两组同步调拨款，隔离月报中的新增维护费。
+    let mut control = sim_core::SimEngine::from_state(city.state().clone()).unwrap();
+    let (built, _) = city.apply_command(SimCommand::PlaceBuilding {
+        def_id: "ai_compute_center".into(),
+        anchor: TileCoord { x: 51, y: 10 },
+        rotation: 0,
+    });
+    assert!(built.ok && built.rejected_tiles.is_empty(), "{built:?}");
+    assert_eq!(built.total_cost_cents, 1_500_000);
+    let data = city.game_data();
+    let plant = data.find_building("power_coal_s").unwrap();
+    let center = data.find_building("ai_compute_center").unwrap();
+    assert_eq!(plant.cost_cents, 800_000);
+    assert_eq!(plant.monthly_upkeep_cents, 40_000);
+    assert_eq!((-center.power_delta, plant.power_delta), (450, 1_000));
+    let draw = i64::from(-center.power_delta);
+    let share = |cents: i64| cents * draw / i64::from(plant.power_delta);
+    let invested = built.total_cost_cents + share(plant.cost_cents);
+    let upkeep_share = share(plant.monthly_upkeep_cents);
+    assert_eq!((invested, upkeep_share), (1_860_000, 18_000));
+
+    for (power, water) in [(100, 100), (44, 100), (100, 0)] {
+        for engine in [&mut city, &mut control] {
+            let (result, _) = engine.apply_command(SimCommand::SetBudget {
+                power: Some(power),
+                water: Some(water),
+            });
+            assert!(result.ok, "{result:?}");
+        }
+        control.step_ticks(TICKS_PER_MONTH);
+        let mut running = 0;
+        for _ in 0..TICKS_PER_MONTH {
+            city.step_ticks(1);
+            running += u64::from(city.hud_snapshot().jobs_ai == 20);
+        }
+        let hud = city.hud_snapshot();
+        assert_eq!(hud.power_outage, power == 44);
+        assert_eq!(hud.water_outage, water == 0);
+        let record = city.state().monthly_records.last().unwrap();
+        let baseline = control.state().monthly_records.last().unwrap();
+        let upkeep = record.road_upkeep_cents - baseline.road_upkeep_cents;
+        assert_eq!(upkeep, 50_000);
+        let net = record.ai_tax_cents - upkeep - upkeep_share * i64::from(power) / 100;
+        if (power, water) == (100, 100) {
+            assert_eq!(running, TICKS_PER_MONTH);
+            assert_eq!((record.ai_tax_cents, net), (150_000, 82_000));
+            assert!(invested >= 12 * net);
+            let months = invested * 100 / net;
+            assert_eq!(months, 2268);
+            eprintln!("S5 running_ticks={running}/{TICKS_PER_MONTH} net_cents={net}");
+            eprintln!("payback_months={}.{:02}", months / 100, months % 100);
+        } else {
+            assert_eq!((running, record.ai_tax_cents), (0, 0));
+            assert!(net < 0, "停产仍付维护费，无法回本");
+        }
+    }
 }

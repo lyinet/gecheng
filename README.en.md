@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://github.com/lyinet/gecheng/blob/main/LICENSE"><img alt="License MIT" src="https://img.shields.io/badge/license-MIT-green.svg"></a>
   <a href="VERSION"><img alt="Package version 0.0.1.0" src="https://img.shields.io/badge/package-0.0.1.0-blue.svg"></a>
-  <a href="docs/roadmap.md"><img alt="main complete through 0.0.9.1" src="https://img.shields.io/badge/main%20through-0.0.9.1-teal.svg"></a>
+  <a href="docs/roadmap.md"><img alt="Development progress 0.0.10.0" src="https://img.shields.io/badge/development-0.0.10.0-teal.svg"></a>
   <img alt="Platform macOS arm64" src="https://img.shields.io/badge/platform-macOS%20arm64-lightgrey.svg">
   <img alt="Tauri 2" src="https://img.shields.io/badge/Tauri-2-24C8DB.svg">
   <img alt="Rust" src="https://img.shields.io/badge/Rust-1.100.1-dea584.svg">
@@ -19,11 +19,11 @@
 
 Gecheng is a lightweight city builder for macOS. Lay roads, zone districts and connect utilities on a 64×64 map to give residents homes and jobs. At the end of each month, review the budget and use the pollution and land value layers to find neighborhoods that need attention.
 
-> **In development. No installer has been released yet.** The package version in [`VERSION`](VERSION) remains `0.0.1.0`. The `main` branch is playable from source and includes all milestones through **`0.0.9.1` (Five-step starter checklist)**.
+> **In development. No installer has been released yet.** The package version in [`VERSION`](VERSION) remains `0.0.1.0`. You can play from source. The current development milestone is **`0.0.10.0` (population milestones and AI buildings)**.
 
 ## Features
 
-Status reflects what you can play on `main`. To see why a home hasn't upgraded, open the building inspector. It breaks the happiness score down into taxes, utilities, pollution, employment, parks and policy.
+Status reflects the current source tree. To see why a home hasn't upgraded, open the building inspector. It breaks the happiness score down into taxes, utilities, pollution, employment, parks and policy.
 
 | Feature | Description | Status |
 | :--- | :--- | :--- |
@@ -35,7 +35,9 @@ Status reflects what you can play on `main`. To see why a home hasn't upgraded, 
 | Fiscal management | [`0.0.4.0`](docs/ipc-v0.0.4.0.md) Set tax rates by zone and fund utilities. Deficit warnings flag trouble, and emergency aid is available once per city at bankruptcy. City restart awaits a unified reset across HTTP, Tauri and `SimBridge`. | ✅ Implemented |
 | Environment & happiness | [`0.0.5.0`](docs/ipc-v0.0.5.0.md) Build pocket parks, check pollution and land value layers, monitor citywide happiness and inspect buildings for upgrades, abandonment and recovery. | ✅ Implemented |
 | Heatmaps & alerts | [`0.0.9.0`](docs/ipc-v0.0.9.0.md) Use the 48px strip on the left to switch between power, water, land value and pollution heatmaps and view their legends. With any layer active, buildings appear as opaque white models at 0.35× their normal height. The top-right strip groups alerts by type under [simulation rules §15](docs/sim-rules.md#15-条件预警阈值p0-23). “Locate” centers the camera on the affected tile for building alerts and opens the finance drawer for a fiscal deficit. | ✅ Implemented |
-| AI computing city | Population milestones unlock a power-hungry compute center and an automated factory that displaces industrial jobs. Citizen reactions and council proposals follow. | Planned |
+| Population milestones | [`0.0.10.0`](docs/ipc-v0.0.10.0.md) At month-end, reaching 100, 300, 800 and 1,500 residents triggers MS1–MS4. A banner lists each new grant and reward. The completed starter checklist shows the next population target. | ✅ Implemented |
+| Compute centers | Unlock at 300 residents. For a full month of operation, the first center earns ¥1,500 in AI surtax, the second ¥1,050 and each additional center ¥750. Upkeep continues during outages. | ✅ Implemented |
+| AI automated factories | Unlock at 800 residents. Each operating factory adds 10 jobs and displaces up to 60 industrial jobs. Compare raw industrial jobs, displaced jobs and effective citywide jobs with unemployment in the inspector. | ✅ Implemented |
 | AI advisor | Review budget advice and approve actions before they run. Local rules determine the numbers, with optional language models for wording later. | Planned |
 | Saves | [`0.0.7.0`](docs/ipc-v0.0.7.0.md) provides three manual slots, `slot-1..slot-3`, autosaves every five minutes, skips unchanged progress and keeps up to five autosaves. A corrupt save offers an explicit “Restore latest autosave” fallback, and unsaved progress triggers close confirmation. The [`0.0.6.0`](docs/ipc-v0.0.6.0.md) single-slot interface remains compatible. | ✅ Implemented |
 
@@ -43,12 +45,12 @@ Design goals include offline play, zero telemetry and an installer under 25 MB. 
 
 ## Roadmap at a glance
 
-The [full roadmap](docs/roadmap.md) includes acceptance criteria for each milestone. The `main` branch now includes the `0.0.9.1` five-step starter checklist.
+The [full roadmap](docs/roadmap.md) includes acceptance criteria for each milestone. `0.0.10.0` adds population milestones and two AI buildings.
 
 | Phase | Milestones | Status | Scope |
 | :--- | :--- | :--- | :--- |
 | Core loop | 0.0.0.1–0.0.0.4 | ✅ Done | Roads, housing, residents and monthly taxes |
-| Subsystems | 0.0.1.0–0.0.10.0 | 🚧 In progress (landed through 0.0.9.1) | Commerce, industry, jobs, utilities, finance, environment, happiness, multiple-slot manual save/load, autosave, corrupt-save recovery, the launch lobby, preset maps, heatmaps, alerts and the starter checklist are playable. Population milestones and AI buildings follow. |
+| Subsystems | 0.0.1.0–0.0.10.0 | ✅ Implemented | Commerce, industry, jobs, utilities, finance, environment, happiness, multiple-slot manual save/load, autosave, corrupt-save recovery, the launch lobby, preset maps, heatmaps, alerts, the starter checklist, population milestones and AI buildings. |
 | Local AI rules | 0.0.11.0–0.0.12.0 | Planned | Advisor, citizen reactions and council proposals |
 | Language models | 0.0.13.0–0.0.13.1 | Planned | Optional OpenAI-compatible endpoints with a local template fallback |
 | Polish & playtest prep | 0.0.14.0–0.0.14.2 | Planned | Local playtest stats, diagnostic exports, balance, visuals and controls |
@@ -74,7 +76,7 @@ flowchart LR
     HTTP --> CORE
 ```
 
-See the [architecture](docs/tech-architecture.md), [simulation rules](docs/sim-rules.md) and [project overview](docs/final-plan.md). IPC notes cover [heatmaps and alerts](docs/ipc-v0.0.9.0.md), the [launch lobby and preset maps](docs/ipc-v0.0.8.0.md), [multiple slots, autosave and corrupt-save recovery](docs/ipc-v0.0.7.0.md), [single-slot save/load](docs/ipc-v0.0.6.0.md) and [environment and happiness](docs/ipc-v0.0.5.0.md).
+See the [architecture](docs/tech-architecture.md), [simulation rules](docs/sim-rules.md) and [project overview](docs/final-plan.md). IPC notes cover [population milestones and AI buildings](docs/ipc-v0.0.10.0.md), [heatmaps and alerts](docs/ipc-v0.0.9.0.md), the [launch lobby and preset maps](docs/ipc-v0.0.8.0.md), [multiple slots, autosave and corrupt-save recovery](docs/ipc-v0.0.7.0.md), [single-slot save/load](docs/ipc-v0.0.6.0.md) and [environment and happiness](docs/ipc-v0.0.5.0.md).
 
 ## Versioning (four segments, A.B.C.D)
 
@@ -173,11 +175,44 @@ SIMCITY_BROWSER_HTTP=1 pnpm exec playwright test \
 
 `VERSION` remains `0.0.1.0`. `SAVE_SCHEMA_VERSION` is 2 and `ENGINE_RULES_VERSION` is 5.
 
+### Verification results for 0.0.10.0
+
+Verified on the host with `VERSION = 0.0.1.0`, `SAVE_SCHEMA_VERSION = 2` and `ENGINE_RULES_VERSION = 5`.
+
+| Check | Result |
+| :--- | :--- |
+| `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `pnpm typecheck` | All passed |
+| `cargo test --workspace` | 56 test suites, 535 passed, 0 failed, 0 ignored (including the committed full-build fixture check) |
+| `pnpm test:unit` | 36 files, 417 passed, 0 failed |
+| `pnpm check:full` | All steps 1–11 and F1–F4 passed at the full tier. F3 measured 25 µs per tick on average and 177 µs maximum for `opening_standard`. F4 took 997 ms of wall time for 10 game years. |
+| Playwright (Mock) | 108 discovered, 104 passed, 4 HTTP-only tests skipped |
+| Playwright (`SIMCITY_BROWSER_HTTP=1`) | 34 tests across 8 real-kernel suites: 28 passed, 6 Mock-only skipped, 0 failed (including the [population milestones and AI buildings suite](tests/e2e/specs/v00100-milestones-ai.spec.ts)) |
+| S5 first compute center | With full utilities, the center operated for 300/300 ticks and earned 82,000 cents (¥820) net per month. Including 45% of power plant construction and upkeep, payback took 22.68 months, meeting the 12-month minimum. |
+| S2 initial run (record only) | With seed 1 over 30 months of `opening_standard`, month 1 reached 360 residents and `milestone=3` (MS1 and MS2). Month 2 reached 800 residents and `milestone=7` (adding MS3). |
+
+The [fully built fixture](tests/fixtures/fullbuild.simsave) (716 KB) uses Coastal Plain (`coastal_plain`). It occupies 2991/3216 buildable tiles (93% against a 90% minimum). All 642 residential, 242 commercial and 11 industrial tiles are level 3. Two compute centers and two AI automated factories operate with `jobs_ai=60` and `milestone_mask=15` (MS1–MS4). There are no power or water shortages.
+
+`state_hash=fa1a9f7da6bd6f610d059de44c5598757df9d92c06806991fff1a00558ab36d2`
+
+The [fixture benchmarks](docs/ipc-v0.0.10.0.md#满建夹具与跑批) used a **Linux x86_64 release build**. No M4 measurements were taken.
+
+| Metric | Measured | Threshold |
+| :--- | :--- | :--- |
+| 3,600 ticks from the fixture (1 game year) | Mean 0.738 ms (738 µs), maximum 1.884 ms (1,884 µs) | Mean ≤ 2 ms, maximum ≤ 8 ms |
+| Save including readback verification | p95 12.254 ms, maximum 12.572 ms | < 30 ms |
+| Load including full validation | p95 8.481 ms, maximum 8.489 ms | < 30 ms |
+
+Run the population milestones and AI buildings suite in Mock mode with the following command.
+
+```bash
+pnpm exec playwright test tests/e2e/specs/v00100-milestones-ai.spec.ts
+```
+
 ### Browser verification with the Rust core
 
 Playwright uses `MockSimBridge` by default and skips tests that require the Rust core. To test against the Rust core, set `SIMCITY_SAVE_DIR` to **the same dedicated test directory** in both terminals. The lobby suite clears saves and resets the city before and after each test. Without this variable, the Rust core run skips `v0080-lobby-maps` and the tests in `v0060-save-load` and `v0070-multi-slot` that require empty slots or damaged files.
 
-Start `sim_http` in the first terminal. Wait for the simulation service on port 8787 and Vite on port 1420, then run the following in the second terminal.
+Run `pnpm dev:browser` in the first terminal. Wait for the simulation service on port 8787 and Vite on port 1420, then run the following in the second terminal. If you change the kernel port, set the same `SIMCITY_HTTP_PORT` in both terminals.
 
 ```bash
 SIMCITY_BROWSER_HTTP=1 pnpm exec playwright test \
@@ -187,10 +222,11 @@ SIMCITY_BROWSER_HTTP=1 pnpm exec playwright test \
   tests/e2e/specs/v0070-multi-slot.spec.ts \
   tests/e2e/specs/v0080-lobby-maps.spec.ts \
   tests/e2e/specs/v0090-heatmap-alerts.spec.ts \
-  tests/e2e/specs/v0091-starter-checklist.spec.ts
+  tests/e2e/specs/v0091-starter-checklist.spec.ts \
+  tests/e2e/specs/v00100-milestones-ai.spec.ts
 ```
 
-Use a dedicated test instance. The environment, heatmaps and alerts, and starter checklist suites reset the local service's city before and after each test. The [browser acceptance guide](docs/browser-acceptance.md) covers port settings and manual playtesting.
+Use a dedicated test instance. The environment, heatmaps and alerts, starter checklist, and population milestones and AI buildings suites reset the local service's city before and after each test. The [browser acceptance guide](docs/browser-acceptance.md) covers port settings and manual playtesting.
 
 ## Contributing
 

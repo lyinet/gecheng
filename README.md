@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://github.com/lyinet/gecheng/blob/main/LICENSE"><img alt="许可证 MIT" src="https://img.shields.io/badge/license-MIT-green.svg"></a>
   <a href="VERSION"><img alt="打包版本 0.0.1.0" src="https://img.shields.io/badge/package-0.0.1.0-blue.svg"></a>
-  <a href="docs/roadmap.md"><img alt="main 已完成至 0.0.9.1" src="https://img.shields.io/badge/main%20through-0.0.9.1-teal.svg"></a>
+  <a href="docs/roadmap.md"><img alt="开发进度 0.0.10.0" src="https://img.shields.io/badge/development-0.0.10.0-teal.svg"></a>
   <img alt="平台 macOS arm64" src="https://img.shields.io/badge/platform-macOS%20arm64-lightgrey.svg">
   <img alt="Tauri 2" src="https://img.shields.io/badge/Tauri-2-24C8DB.svg">
   <img alt="Rust" src="https://img.shields.io/badge/Rust-1.100.1-dea584.svg">
@@ -19,11 +19,11 @@
 
 格城是一款面向 macOS 的轻量城市建造策略游戏。在 64×64 的地图上铺路、划区、接通水电，让居民有房住、有工作。月底核对收支，再用污染和地价图层找出需要改善的街区。
 
-> **开发中，尚未发布安装包。** 根目录 [`VERSION`](VERSION) 记录的打包版本仍为 `0.0.1.0`。`main` 已完成至 **`0.0.9.1`（5 步起步清单）**，可以从源码试玩。
+> **开发中，尚未发布安装包。** 根目录 [`VERSION`](VERSION) 记录的打包版本仍为 `0.0.1.0`。当前开发进度为 **`0.0.10.0`（人口里程碑与 AI 建筑）**，可以从源码试玩。
 
 ## 特色玩法
 
-下表按 `main` 的实现进度标注。想了解一栋住宅为什么没升级，可以打开建筑检查器，查看满意度总分及税率、水电、污染、就业、公园和政策六项分值。
+下表按当前源码的实现进度标注。想了解一栋住宅为什么没升级，可以打开建筑检查器，查看满意度总分及税率、水电、污染、就业、公园和政策六项分值。
 
 | 特色 | 说明 | 状态 |
 | :--- | :--- | :--- |
@@ -35,7 +35,9 @@
 | 财政经营 | [`0.0.4.0`](docs/ipc-v0.0.4.0.md) 调整分类税率和水电拨款，追踪赤字预警，破产时可领取一次紧急援助。重开城市仍待统一 HTTP、Tauri 和 `SimBridge` 的重置接口 | ✅ 已实现 |
 | 环境与满意度 | [`0.0.5.0`](docs/ipc-v0.0.5.0.md) 建街心小公园，查看污染和地价图层、全市满意度，在建筑检查器中跟踪升级、荒废与恢复 | ✅ 已实现 |
 | 热力图与预警 | [`0.0.9.0`](docs/ipc-v0.0.9.0.md) 从左侧 48px 窄条切换电力、供水、地价和污染热力图，查看对应图例。开启任一图层后，建筑变为原高度 0.35 倍的不透明矮白模。右上角预警条按[模拟规则 §15](docs/sim-rules.md#15-条件预警阈值p0-23)合并同类预警。点击建筑类预警的「定位」，镜头飞到问题地块。财政赤字的「定位」打开财政抽屉 | ✅ 已实现 |
-| AI 算力都市 | 人口达标后解锁耗电的算力中心和减少工业岗位的 AI 自动化工厂，引入市民热搜与议会提案 | 规划中 |
+| 人口里程碑 | [`0.0.10.0`](docs/ipc-v0.0.10.0.md) 人口首次在月结达到 100、300、800、1,500 时，MS1–MS4 横幅逐档展示补贴和奖励。起步清单完成后显示下一个人口目标 | ✅ 已实现 |
+| 算力中心 | 300 人解锁。首座满月运转贡献 ¥1,500 AI 附加税，第 2 座 ¥1,050，第 3 座起每座 ¥750。断供停产仍需维护 | ✅ 已实现 |
+| AI 自动化工厂 | 800 人解锁。每座运转时提供 10 个岗位，最多替代 60 个工业岗位。检查器显示原始、被替代和有效岗位，可对照失业率判断影响 | ✅ 已实现 |
 | AI 市政顾问 | 根据城市账本给出建议，由玩家确认执行。先用本地规则，后续可选接入大模型生成文案，数值由规则决定 | 规划中 |
 | 存档 | [`0.0.7.0`](docs/ipc-v0.0.7.0.md) 提供 `slot-1..slot-3` 三个手动槽位，每 5 分钟自动存档，未变化时跳过并最多保留 5 份。坏档可显式「恢复最近自动存档」回退，未保存进度会触发关窗确认。仍兼容 [`0.0.6.0`](docs/ipc-v0.0.6.0.md) 的单槽接口 | ✅ 已实现 |
 
@@ -43,12 +45,12 @@
 
 ## 路线图摘要
 
-[完整路线图](docs/roadmap.md) 列出各里程碑的验收标准。`main` 已完成 `0.0.9.1` 的 5 步起步清单。
+[完整路线图](docs/roadmap.md) 列出各里程碑的验收标准。`0.0.10.0` 已加入人口里程碑与两类 AI 建筑。
 
 | 阶段 | 里程碑 | 进度 | 主要内容 |
 | :--- | :--- | :--- | :--- |
 | 核心循环 | 0.0.0.1–0.0.0.4 | ✅ 已完成 | 铺路、住宅入住、月底收税 |
-| 各子系统 | 0.0.1.0–0.0.10.0 | 🚧 进行中（已落地至 0.0.9.1） | 商业与工业、就业、水电、财政、环境、满意度、多槽位手动存读档、自动存档、坏档回退、启动大厅、预设地图、热力图与预警、起步清单已落地。后续包括人口里程碑和 AI 建筑 |
+| 各子系统 | 0.0.1.0–0.0.10.0 | ✅ 已实现 | 商业与工业、就业、水电、财政、环境、满意度、多槽位手动存读档、自动存档、坏档回退、启动大厅、预设地图、热力图与预警、起步清单、人口里程碑和 AI 建筑 |
 | AI 本地规则版 | 0.0.11.0–0.0.12.0 | 规划中 | 市政顾问、市民热搜与议会提案 |
 | 接入大模型 | 0.0.13.0–0.0.13.1 | 规划中 | 可选的 OpenAI 兼容接口，失败时回退到本地模板 |
 | 打磨与试玩准备 | 0.0.14.0–0.0.14.2 | 规划中 | 本地试玩统计、诊断包、数值校准、画面和操作打磨 |
@@ -74,7 +76,7 @@ flowchart LR
     HTTP --> CORE
 ```
 
-参阅[技术架构](docs/tech-architecture.md)、[模拟规则](docs/sim-rules.md)和[项目总览](docs/final-plan.md)。接口说明见[热力图与预警](docs/ipc-v0.0.9.0.md)、[启动大厅与预设地图](docs/ipc-v0.0.8.0.md)、[多槽位、自动存档与坏档回退](docs/ipc-v0.0.7.0.md)、[单槽位存读档](docs/ipc-v0.0.6.0.md)和[环境与满意度](docs/ipc-v0.0.5.0.md)。
+参阅[技术架构](docs/tech-architecture.md)、[模拟规则](docs/sim-rules.md)和[项目总览](docs/final-plan.md)。接口说明见[人口里程碑与 AI 建筑](docs/ipc-v0.0.10.0.md)、[热力图与预警](docs/ipc-v0.0.9.0.md)、[启动大厅与预设地图](docs/ipc-v0.0.8.0.md)、[多槽位、自动存档与坏档回退](docs/ipc-v0.0.7.0.md)、[单槽位存读档](docs/ipc-v0.0.6.0.md)和[环境与满意度](docs/ipc-v0.0.5.0.md)。
 
 ## 版本号说明（四段式 A.B.C.D）
 
@@ -172,11 +174,44 @@ SIMCITY_BROWSER_HTTP=1 pnpm exec playwright test \
 
 `VERSION` 仍为 `0.0.1.0`，`SAVE_SCHEMA_VERSION` 为 2，`ENGINE_RULES_VERSION` 为 5。
 
+### 0.0.10.0 验证结果
+
+`VERSION = 0.0.1.0`、`SAVE_SCHEMA_VERSION = 2`、`ENGINE_RULES_VERSION = 5`。以下为宿主机完整实测结果。
+
+| 检查 | 结果 |
+| :--- | :--- |
+| `cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`pnpm typecheck` | 全部通过 |
+| `cargo test --workspace` | 56 个套件，535 项通过，0 失败，0 忽略（含满建夹具版本与读档门禁测试） |
+| `pnpm test:unit` | 36 个文件，417 项通过，0 失败 |
+| `pnpm check:full` | full 档步骤 1–11 和 F1–F4 全部通过。F3 标准开局 `opening_standard` 平均 25 µs/Tick，最大 177 µs/Tick。F4 跑批 10 年墙钟耗时 997 ms |
+| Playwright（Mock） | 发现 108 项，104 项通过，4 项仅在 HTTP 模式运行，默认跳过 |
+| Playwright（`SIMCITY_BROWSER_HTTP=1`） | 8 个真内核套件共 34 项：28 项通过、6 项仅 Mock 跳过、0 失败（含[里程碑与 AI 建筑双模用例](tests/e2e/specs/v00100-milestones-ai.spec.ts)） |
+| S5 首座算力中心 | 满供运行 300/300 Tick，月净收益 82,000 分（¥820）。计入配套电站 45% 的建设与维护份额后，回本期 22.68 个月，达到 ≥ 12 个月的门槛 |
+| S2 首跑（只记录） | 种子 1，`opening_standard` 跑 30 个月。第 1 月 360 人，`milestone=3`（MS1、MS2）。第 2 月 800 人，`milestone=7`（新增 MS3） |
+
+**满建夹具** [`tests/fixtures/fullbuild.simsave`](tests/fixtures/fullbuild.simsave)（716 KB）使用滨海平原 `coastal_plain`，可建格占用 2991/3216（93%，门槛 ≥ 90%）。R / C / I 区划分别为 642 / 242 / 11 格，全部 Lv3。两座算力中心与两座 AI 自动化工厂均运转，`jobs_ai=60`，`milestone_mask=15`（MS1–MS4），无缺电或缺水。
+
+`state_hash=fa1a9f7da6bd6f610d059de44c5598757df9d92c06806991fff1a00558ab36d2`
+
+[满建复测](docs/ipc-v0.0.10.0.md#满建夹具与跑批)使用 **Linux x86_64 release 构建**，未在 M4 上实测。
+
+| 指标 | 实测 | 门槛 |
+| :--- | :--- | :--- |
+| 从满建存档续跑 3,600 Tick（1 游戏年） | 平均 0.738 ms（738 µs），最大 1.884 ms（1,884 µs） | 平均 ≤ 2 ms，最大 ≤ 8 ms |
+| 保存（含读回校验） | p95 12.254 ms，最大 12.572 ms | < 30 ms |
+| 读档（含完整校验） | p95 8.481 ms，最大 8.489 ms | < 30 ms |
+
+单独运行里程碑与 AI 建筑的 Mock 验收可用以下命令。
+
+```bash
+pnpm exec playwright test tests/e2e/specs/v00100-milestones-ai.spec.ts
+```
+
 ### 浏览器真内核验证
 
 Playwright 默认使用 `MockSimBridge`，跳过仅支持真内核的用例。验证 Rust 内核时，请在两个终端将 `SIMCITY_SAVE_DIR` 设为**同一个专用测试目录**。大厅用例会在每次测试前后清理存档并重置城市。未设置该变量时，`v0080-lobby-maps` 和依赖空槽或损坏文件的 `v0060-save-load`、`v0070-multi-slot` 真内核用例会跳过。
 
-在第一个终端启动 `sim_http`，等本地内核服务（8787）和 Vite（1420）就绪，在第二个终端运行以下命令。
+在第一个终端运行 `pnpm dev:browser`。等本地内核服务（8787）和 Vite（1420）就绪，在第二个终端运行以下命令。自定义端口时，两端的 `SIMCITY_HTTP_PORT` 应一致。
 
 ```bash
 SIMCITY_BROWSER_HTTP=1 pnpm exec playwright test \
@@ -186,10 +221,11 @@ SIMCITY_BROWSER_HTTP=1 pnpm exec playwright test \
   tests/e2e/specs/v0070-multi-slot.spec.ts \
   tests/e2e/specs/v0080-lobby-maps.spec.ts \
   tests/e2e/specs/v0090-heatmap-alerts.spec.ts \
-  tests/e2e/specs/v0091-starter-checklist.spec.ts
+  tests/e2e/specs/v0091-starter-checklist.spec.ts \
+  tests/e2e/specs/v00100-milestones-ai.spec.ts
 ```
 
-环境、热力图与预警、起步清单用例都会在每条测试前后重置本地服务中的城市。请使用专门的测试实例，端口设置和手动试玩步骤见[浏览器验收指南](docs/browser-acceptance.md)。
+环境、热力图与预警、起步清单、里程碑与 AI 建筑用例都会在每条测试前后重置本地服务中的城市。请使用专门的测试实例，端口设置和手动试玩步骤见[浏览器验收指南](docs/browser-acceptance.md)。
 
 ## 参与贡献
 

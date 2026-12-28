@@ -1,18 +1,19 @@
 //! 格城 sim-cli 跑批工具（P0-09，tech-architecture §6.4，D-V-13）。
 //!
 //! 与桌面端共用同一个 `sim-core` 和同一套指令校验器，不另写规则（T8、D-T-18）。
-//! 本版有两个子命令：
 //!
 //! ```text
-//! sim-cli run --seed <n> --script <名> --months <n> [--out <csv 文件>]
-//! sim-cli bench --seed <n> --script <名> --ticks <n>
+//! sim-cli run (--seed <n> --script <名> | --from <档>) --months <n> [--out <csv>] [--save-out <档>]
+//! sim-cli bench (--seed <n> --script <名> | --from <档>) (--ticks <n> | --months <n>)
+//! sim-cli save-bench --from <档> [--runs <n>]
+//! sim-cli generate-fullbuild --out <档>
 //! ```
 //!
 //! - `--seed <n>`：u64 十进制，编码 `seed[0..8] = n.to_le_bytes()`、其余 24 字节为 0。
 //! - `--script <名>`：在 `tools/sim-cli/scripts/<名>.json` 查找（从仓库根运行）。
 //!   脚本 schema `{"commands":[{"tick":0,"command":{…}}, …]}`，`tick` 必须非递减。
 //! - 逐月在 `state.tick == 300n` 取一行 CSV。列序严格为 sim-rules §14，
-//!   水电供需和综合满意度取月末值，无居民时满意度留空，`milestone` 暂留空。
+//!   水电供需和综合满意度取月末值，无居民时满意度留空，`milestone` 为累计掩码。
 //! - `bench`：脚本条目必须全部在 tick 0（开局布局，计时开始前全部应用），随后连续 step `<n>` 个 Tick，
 //!   逐 Tick 用单调时钟单独计时；stdout 两行 `avg_tick_us=<整数>`、`max_tick_us=<整数>`
 //!   （微秒，avg = 总和 ÷ ticks 向下取整），stderr 一行 `state_hash=<64 位小写 hex>`。
@@ -22,6 +23,10 @@
 
 #![forbid(unsafe_code)]
 
+mod fullbuild;
+mod saves;
+
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::process::ExitCode;
 use std::time::Instant;
@@ -52,35 +57,15 @@ struct Script {
 
 fn main() -> ExitCode {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
-    match args.first().and_then(|s| s.to_str()) {
-        Some("run") => match run_command(&args[1..]) {
-            Ok(()) => ExitCode::from(EXIT_OK),
-            Err(CliError::Usage(msg)) => {
-                eprintln!("用法错误：{msg}");
-                ExitCode::from(EXIT_USAGE)
-            }
-            Err(CliError::Runtime(msg)) => {
-                eprintln!("运行错误：{msg}");
-                ExitCode::from(EXIT_RUNTIME)
-            }
-        },
-        Some("bench") => match bench_command(&args[1..]) {
-            Ok(()) => ExitCode::from(EXIT_OK),
-            Err(CliError::Usage(msg)) => {
-                eprintln!("用法错误：{msg}");
-                ExitCode::from(EXIT_USAGE)
-            }
-            Err(CliError::Runtime(msg)) => {
-                eprintln!("运行错误：{msg}");
-                ExitCode::from(EXIT_RUNTIME)
-            }
-        },
-        other => {
-            eprintln!(
-                "未知子命令：{:?}\n用法：sim-cli run --seed <n> --script <名> --months <n> [--out <csv 文件>]\n      sim-cli bench --seed <n> --script <名> --ticks <n>",
-                other
-            );
+    match execute(&args) {
+        Ok(()) => ExitCode::from(EXIT_OK),
+        Err(CliError::Usage(msg)) => {
+            eprintln!("用法错误：{msg}");
             ExitCode::from(EXIT_USAGE)
+        }
+        Err(CliError::Runtime(msg)) => {
+            eprintln!("运行错误：{msg}");
+            ExitCode::from(EXIT_RUNTIME)
         }
     }
 }
@@ -91,61 +76,155 @@ enum CliError {
     Runtime(String),
 }
 
-/// 解析后的 `run` 参数。
-struct RunArgs {
-    seed: u64,
-    script: String,
-    months: u64,
-    out: Option<String>,
+fn execute(args: &[OsString]) -> Result<(), CliError> {
+    let Some((command, args)) = args.split_first() else {
+        return Err(CliError::Usage("缺少子命令".into()));
+    };
+    match command.to_str() {
+        Some("run") => {
+            let keys = [
+                "--seed",
+                "--script",
+                "--from",
+                "--months",
+                "--out",
+                "--save-out",
+            ];
+            let flags = Flags::parse(args, &keys)?;
+            let months = flags.positive("--months")?;
+            let (mut engine, script) = flags.start()?;
+            let csv = run_months(&mut engine, script, months)?;
+            match flags.get("--out") {
+                None | Some("" | "-") => print!("{csv}"),
+                Some(path) => std::fs::write(path, csv)
+                    .map_err(|e| CliError::Runtime(format!("写 CSV {path} 失败：{e}")))?,
+            }
+            if let Some(path) = flags.get("--save-out") {
+                saves::export(&engine, path)?;
+            }
+            eprintln!("state_hash={}", engine.compute_state_hash());
+            eprintln!("engine_rules_version={ENGINE_RULES_VERSION}");
+            eprintln!("game_data_hash={}", engine.game_data().game_data_hash);
+            Ok(())
+        }
+        Some("bench") => {
+            let keys = ["--seed", "--script", "--from", "--ticks", "--months"];
+            let flags = Flags::parse(args, &keys)?;
+            let ticks = match (flags.get("--ticks"), flags.get("--months")) {
+                (Some(_), None) => flags.positive("--ticks")?,
+                (None, Some(_)) => month_ticks(flags.positive("--months")?)?,
+                _ => return Err(CliError::Usage("--ticks 与 --months 二选一".into())),
+            };
+            let (engine, script) = flags.start()?;
+            bench_command(engine, script, ticks)
+        }
+        Some("save-bench") => {
+            let flags = Flags::parse(args, &["--from", "--runs"])?;
+            let runs = match flags.get("--runs") {
+                Some(_) => flags.positive("--runs")?,
+                None => 20,
+            };
+            saves::bench(flags.required("--from")?, runs)
+        }
+        Some("generate-fullbuild") => {
+            let flags = Flags::parse(args, &["--out"])?;
+            let path = flags.required("--out")?;
+            saves::export(&fullbuild::generate()?, path)
+        }
+        _ => {
+            let usage = "可用子命令：run、bench、save-bench、generate-fullbuild";
+            Err(CliError::Usage(usage.into()))
+        }
+    }
 }
 
-fn run_command(args: &[OsString]) -> Result<(), CliError> {
-    let parsed = parse_run_args(args)?;
+struct Flags<'a>(BTreeMap<&'a str, &'a str>);
 
-    // 种子：seed[0..8] = n.to_le_bytes()，其余 24 字节为 0（sim-rules §14）。
-    let mut seed = [0u8; 32];
-    seed[..8].copy_from_slice(&parsed.seed.to_le_bytes());
-
-    let script_path = format!("tools/sim-cli/scripts/{}.json", parsed.script);
-    let raw = std::fs::read_to_string(&script_path)
-        .map_err(|e| CliError::Runtime(format!("读取脚本 {script_path} 失败：{e}")))?;
-    let script: Script = serde_json::from_str(&raw)
-        .map_err(|e| CliError::Runtime(format!("解析脚本 {script_path} 失败：{e}")))?;
-
-    // tick 必须非递减。
-    for pair in script.commands.windows(2) {
-        if pair[1].tick < pair[0].tick {
-            return Err(CliError::Runtime(format!(
-                "脚本 tick 必须非递减：遇到 {} 后跟 {}",
-                pair[0].tick, pair[1].tick
-            )));
+impl<'a> Flags<'a> {
+    fn parse(args: &'a [OsString], allowed: &[&str]) -> Result<Self, CliError> {
+        let mut flags = BTreeMap::new();
+        let mut args = args.iter().map(|s| s.to_str());
+        while let Some(flag) = args.next() {
+            let flag = flag.ok_or_else(|| CliError::Usage("参数不是合法 UTF-8".into()))?;
+            if !allowed.contains(&flag) {
+                return Err(CliError::Usage(format!("未知参数：{flag}")));
+            }
+            let value = args
+                .next()
+                .flatten()
+                .filter(|v| !v.starts_with("--"))
+                .ok_or_else(|| CliError::Usage(format!("{flag} 缺少取值")))?;
+            flags.insert(flag, value);
         }
+        Ok(Self(flags))
     }
 
-    let mut engine = SimEngine::new_from_seed(seed).map_err(CliError::Runtime)?;
+    fn get(&self, key: &str) -> Option<&str> {
+        self.0.get(key).copied()
+    }
 
-    let csv = run_months(&mut engine, script, parsed.months)?;
-    match parsed.out {
-        Some(path) => {
-            if !path.is_empty() && path != "-" {
-                std::fs::write(&path, csv)
-                    .map_err(|e| CliError::Runtime(format!("写 CSV {path} 失败：{e}")))?;
-            } else {
-                print!("{csv}");
+    fn required(&self, key: &str) -> Result<&str, CliError> {
+        self.get(key)
+            .ok_or_else(|| CliError::Usage(format!("缺少 {key}")))
+    }
+
+    fn number(&self, key: &str) -> Result<u64, CliError> {
+        self.required(key)?
+            .parse()
+            .map_err(|_| CliError::Usage(format!("{key} 必须是非负整数")))
+    }
+
+    fn positive(&self, key: &str) -> Result<u64, CliError> {
+        let n = self.number(key)?;
+        if n == 0 {
+            return Err(CliError::Usage(format!("{key} 必须 ≥ 1")));
+        }
+        Ok(n)
+    }
+
+    fn start(&self) -> Result<(SimEngine, Script), CliError> {
+        if let Some(path) = self.get("--from") {
+            if self.get("--seed").is_some() || self.get("--script").is_some() {
+                return Err(CliError::Usage("--from 与 --seed/--script 不能混用".into()));
+            }
+            let engine = saves::load(path)?.engine;
+            return Ok((engine, Script { commands: vec![] }));
+        }
+        let mut seed = [0; 32];
+        seed[..8].copy_from_slice(&self.number("--seed")?.to_le_bytes());
+        let name = self.required("--script")?;
+        let script_path = format!("tools/sim-cli/scripts/{name}.json");
+        let raw = std::fs::read_to_string(&script_path)
+            .map_err(|e| CliError::Runtime(format!("读取脚本 {script_path} 失败：{e}")))?;
+        let script: Script = serde_json::from_str(&raw)
+            .map_err(|e| CliError::Runtime(format!("解析脚本 {script_path} 失败：{e}")))?;
+
+        // tick 必须非递减。
+        for pair in script.commands.windows(2) {
+            if pair[1].tick < pair[0].tick {
+                return Err(CliError::Runtime(format!(
+                    "脚本 tick 必须非递减：遇到 {} 后跟 {}",
+                    pair[0].tick, pair[1].tick
+                )));
             }
         }
-        None => print!("{csv}"),
+        let engine = SimEngine::new_from_seed(seed).map_err(CliError::Runtime)?;
+        Ok((engine, script))
     }
+}
 
-    let game_data_hash = engine.game_data().game_data_hash.clone();
-    eprintln!("state_hash={}", engine.compute_state_hash());
-    eprintln!("engine_rules_version={ENGINE_RULES_VERSION}");
-    eprintln!("game_data_hash={game_data_hash}");
-    Ok(())
+fn month_ticks(months: u64) -> Result<u64, CliError> {
+    months
+        .checked_mul(TICKS_PER_MONTH)
+        .ok_or_else(|| CliError::Usage("--months 超出范围".into()))
 }
 
 fn run_months(engine: &mut SimEngine, script: Script, months: u64) -> Result<String, CliError> {
-    let target_tick = months.saturating_mul(TICKS_PER_MONTH);
+    let target_tick = engine
+        .state()
+        .tick
+        .checked_add(month_ticks(months)?)
+        .ok_or_else(|| CliError::Usage("续跑 Tick 超出范围".into()))?;
     let mut rows = vec![CSV_HEADER.to_string()];
     let mut commands = script.commands.into_iter().peekable();
 
@@ -187,7 +266,7 @@ fn month_record(engine: &SimEngine, month: u64) -> Result<MonthRecord, CliError>
     Ok(record.clone())
 }
 
-/// CSV 行：月末已实现字段全部输出，供需字段沿用现有协议占位列。
+/// CSV 行按月末 HUD 采样，里程碑列保留原列名。
 fn csv_row(month: u64, engine: &SimEngine, record: &MonthRecord) -> String {
     let hud = engine.hud_snapshot();
     let water = engine.water_grid();
@@ -198,16 +277,16 @@ fn csv_row(month: u64, engine: &SimEngine, record: &MonthRecord) -> String {
         Some(hud.treasury_cents.to_string()),
         Some(record.net_cents.to_string()),
         Some(hud.population.to_string()),
-        Some(hud.unemployment_bp.to_string()), // unemployment_bp（§6.2 实时导出）
+        Some(hud.unemployment_bp.to_string()),
         hud.happiness_avg.map(|avg| avg.to_string()),
-        Some(hud.demand_r.to_string()),       // demand_r（§6.3 公式）
-        Some(hud.demand_c.to_string()),       // demand_c
-        Some(hud.demand_i.to_string()),       // demand_i
-        Some(hud.power_supply.to_string()),   // power_supply
-        Some(hud.power_demand.to_string()),   // power_demand
-        Some(water.water_supply.to_string()), // water_supply
-        Some(water.water_demand.to_string()), // water_demand
-        None,                                 // milestone
+        Some(hud.demand_r.to_string()),
+        Some(hud.demand_c.to_string()),
+        Some(hud.demand_i.to_string()),
+        Some(hud.power_supply.to_string()),
+        Some(hud.power_demand.to_string()),
+        Some(water.water_supply.to_string()),
+        Some(water.water_demand.to_string()),
+        Some(hud.milestone_mask.to_string()),
     ];
     fields
         .iter()
@@ -216,43 +295,21 @@ fn csv_row(month: u64, engine: &SimEngine, record: &MonthRecord) -> String {
         .join(",")
 }
 
-/// 解析后的 `bench` 参数。
-struct BenchArgs {
-    seed: u64,
-    script: String,
-    ticks: u64,
-}
-
-/// `bench` 子命令：单 Tick 测时（`docs/ipc-v0.0.1.0.md` §6）。
-fn bench_command(args: &[OsString]) -> Result<(), CliError> {
-    let parsed = parse_bench_args(args)?;
-
-    let mut seed = [0u8; 32];
-    seed[..8].copy_from_slice(&parsed.seed.to_le_bytes());
-
-    let script_path = format!("tools/sim-cli/scripts/{}.json", parsed.script);
-    let raw = std::fs::read_to_string(&script_path)
-        .map_err(|e| CliError::Runtime(format!("读取脚本 {script_path} 失败：{e}")))?;
-    let script: Script = serde_json::from_str(&raw)
-        .map_err(|e| CliError::Runtime(format!("解析脚本 {script_path} 失败：{e}")))?;
-    for entry in &script.commands {
+fn bench_command(mut engine: SimEngine, script: Script, ticks: u64) -> Result<(), CliError> {
+    for entry in script.commands {
         if entry.tick != 0 {
             return Err(CliError::Runtime(format!(
                 "bench 只接受 tick 0 的开局布局：遇到 tick {}",
                 entry.tick
             )));
         }
-    }
-
-    let mut engine = SimEngine::new_from_seed(seed).map_err(CliError::Runtime)?;
-    for entry in &script.commands {
-        let _ = engine.apply_command(entry.command.clone());
+        let _ = engine.apply_command(entry.command);
     }
 
     // 逐 Tick 单独计时（不含脚本应用、初始化与任何 IO）。
     let mut total_us: u128 = 0;
     let mut max_us: u128 = 0;
-    for _ in 0..parsed.ticks {
+    for _ in 0..ticks {
         let started = Instant::now();
         engine.step_ticks(1);
         let elapsed = started.elapsed().as_micros();
@@ -261,120 +318,12 @@ fn bench_command(args: &[OsString]) -> Result<(), CliError> {
             max_us = elapsed;
         }
     }
-    let avg_us = total_us / u128::from(parsed.ticks);
+    let avg_us = total_us / u128::from(ticks);
 
     println!("avg_tick_us={avg_us}");
     println!("max_tick_us={max_us}");
     eprintln!("state_hash={}", engine.compute_state_hash());
     Ok(())
-}
-
-fn parse_bench_args(args: &[OsString]) -> Result<BenchArgs, CliError> {
-    let mut seed: Option<u64> = None;
-    let mut script: Option<String> = None;
-    let mut ticks: Option<u64> = None;
-
-    let mut i = 0;
-    while i < args.len() {
-        let flag = args[i]
-            .to_str()
-            .ok_or_else(|| CliError::Usage("参数不是合法 UTF-8".into()))?;
-        let take_value = |idx: usize| -> Result<String, CliError> {
-            args.get(idx + 1)
-                .and_then(|v| v.to_str())
-                .map(|s| s.to_string())
-                .ok_or_else(|| CliError::Usage(format!("{flag} 缺少取值")))
-        };
-        match flag {
-            "--seed" => {
-                let v = take_value(i)?;
-                seed = Some(
-                    v.parse::<u64>()
-                        .map_err(|_| CliError::Usage(format!("--seed 必须是非负整数：{v}")))?,
-                );
-                i += 2;
-            }
-            "--script" => {
-                script = Some(take_value(i)?);
-                i += 2;
-            }
-            "--ticks" => {
-                let v = take_value(i)?;
-                let t = v
-                    .parse::<u64>()
-                    .map_err(|_| CliError::Usage(format!("--ticks 必须是非负整数：{v}")))?;
-                if t < 1 {
-                    return Err(CliError::Usage("--ticks 必须 ≥ 1".into()));
-                }
-                ticks = Some(t);
-                i += 2;
-            }
-            other => return Err(CliError::Usage(format!("未知参数：{other}"))),
-        }
-    }
-
-    Ok(BenchArgs {
-        seed: seed.ok_or_else(|| CliError::Usage("缺少 --seed".into()))?,
-        script: script.ok_or_else(|| CliError::Usage("缺少 --script".into()))?,
-        ticks: ticks.ok_or_else(|| CliError::Usage("缺少 --ticks".into()))?,
-    })
-}
-
-fn parse_run_args(args: &[OsString]) -> Result<RunArgs, CliError> {
-    let mut seed: Option<u64> = None;
-    let mut script: Option<String> = None;
-    let mut months: Option<u64> = None;
-    let mut out: Option<String> = None;
-
-    let mut i = 0;
-    while i < args.len() {
-        let flag = args[i]
-            .to_str()
-            .ok_or_else(|| CliError::Usage("参数不是合法 UTF-8".into()))?;
-        let take_value = |idx: usize| -> Result<String, CliError> {
-            args.get(idx + 1)
-                .and_then(|v| v.to_str())
-                .map(|s| s.to_string())
-                .ok_or_else(|| CliError::Usage(format!("{flag} 缺少取值")))
-        };
-        match flag {
-            "--seed" => {
-                let v = take_value(i)?;
-                seed = Some(
-                    v.parse::<u64>()
-                        .map_err(|_| CliError::Usage(format!("--seed 必须是非负整数：{v}")))?,
-                );
-                i += 2;
-            }
-            "--script" => {
-                script = Some(take_value(i)?);
-                i += 2;
-            }
-            "--months" => {
-                let v = take_value(i)?;
-                let m = v
-                    .parse::<u64>()
-                    .map_err(|_| CliError::Usage(format!("--months 必须是非负整数：{v}")))?;
-                if m < 1 {
-                    return Err(CliError::Usage("--months 必须 ≥ 1".into()));
-                }
-                months = Some(m);
-                i += 2;
-            }
-            "--out" => {
-                out = Some(take_value(i)?);
-                i += 2;
-            }
-            other => return Err(CliError::Usage(format!("未知参数：{other}"))),
-        }
-    }
-
-    Ok(RunArgs {
-        seed: seed.ok_or_else(|| CliError::Usage("缺少 --seed".into()))?,
-        script: script.ok_or_else(|| CliError::Usage("缺少 --script".into()))?,
-        months: months.ok_or_else(|| CliError::Usage("缺少 --months".into()))?,
-        out,
-    })
 }
 
 #[cfg(test)]

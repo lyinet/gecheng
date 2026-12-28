@@ -246,6 +246,8 @@ const financeDefaults = {
 };
 
 interface FrameOptions {
+  cityEpoch?: number;
+  milestoneMask?: number;
   treasuryCents?: number;
   tiles?: TileLike[];
   speed?: "paused" | "x1" | "x2" | "x4";
@@ -309,7 +311,7 @@ function mockHud(opts: FrameOptions): HudSnapshot {
     water_outage: opts.waterOutage ?? false,
     alerts_count: 0,
     alerts: [],
-    milestone_mask: 0,
+    milestone_mask: opts.milestoneMask ?? 0,
     pending_proposals: 0,
     ai_mode: "local_rule",
   };
@@ -317,17 +319,17 @@ function mockHud(opts: FrameOptions): HudSnapshot {
 
 /** 注入一帧：国库、地块、人口、日期与倍速都可按需指定（v0.0.0.3 起）。 */
 export async function emitFrame(page: Page, options: FrameOptions = {}): Promise<void> {
-  await page.evaluate(({ hud, tiles, overlayRev }) => {
+  await page.evaluate(({ hud, tiles, overlayRev, cityEpoch }) => {
     const debug = (window as Record<string, any>).__SIMCITY_DEBUG__;
     const stats = debug.getIpcStats();
     debug.mock.emitStateFrame({
-      city_epoch: stats.lastCityEpoch || 1,
+      city_epoch: cityEpoch ?? (stats.lastCityEpoch || 1),
       state_seq: stats.lastStateSeq + 1,
       hud,
       dirty_tiles: tiles ?? [],
       overlay_rev: overlayRev ?? 0,
     });
-  }, { hud: mockHud(options), tiles: options.tiles, overlayRev: options.overlayRev });
+  }, { hud: mockHud(options), tiles: options.tiles, overlayRev: options.overlayRev, cityEpoch: options.cityEpoch });
 }
 
 /** 注入一帧拆除结果：国库、清空的地块、并让下一次 dispatch 返回预置返还结果。 */
