@@ -7,6 +7,7 @@ import {
   WATER_OVERLAY_SOURCE,
   WATER_OVERLAY_UNWATERED,
   WATER_OVERLAY_WATERED,
+  type AdvisorHighlightKind,
 } from "@gecheng/shared-protocol";
 
 /**
@@ -37,6 +38,12 @@ export const VISUAL_COLOR_PALETTE: Readonly<Record<string, number>> = {
   ai_safety_orange: 0xff881c,
 };
 
+/** 顾问地块框（T6），独立于热力图和建造预览色。 */
+export const ADVISOR_HIGHLIGHT_COLORS = {
+  recommend: 0x00e5ff,
+  alert: 0xff4d24,
+} as const satisfies Record<AdvisorHighlightKind, number>;
+
 /** 场景环境、地形与交互反馈色值 */
 export const SCENE_COLORS = {
   skyBackground: 0xdbeafe,
@@ -54,6 +61,7 @@ export const SCENE_COLORS = {
   hoverInspect: 0xfacc15,
   hoverValid: 0x22c55e,
   hoverInvalid: 0xef4444,
+  advisorOutline: 0x0f172a,
   ghostValid: 0x4ade80,
   ghostInvalid: 0xf87171,
   zoneResidential: 0x65c466,

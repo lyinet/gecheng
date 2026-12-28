@@ -21,6 +21,7 @@ import {
 import {
   MAP_WIDTH,
   TILE_FLAG_ABANDONED,
+  type AdvisorHighlight,
   type BendDirection,
   type FpsStats,
   type FullSnapshot,
@@ -67,7 +68,7 @@ import { createUtilityOverlayController, createTileInspector, type InspectionVie
 import { createFinanceController, EMPTY_FINANCE } from "./finance-ui";
 import { BankruptBuildNotice, EmergencyAidDialog, FinanceDrawer, FinanceHudAlerts } from "./finance-panels";
 import { createAdvisorController, EMPTY_ADVISOR, shouldShowAdvisor } from "./advisor-ui";
-import { AdvisorDrawer } from "./advisor-panel";
+import { AdvisorDrawer, ClearAdvisorHighlightButton } from "./advisor-panel";
 import { TileInspectorPanel, UtilityHud } from "./utility-panels";
 import { HappinessHud, OverlayControls } from "./environment-panels";
 import { AlertStrip } from "./alerts-panel";
@@ -446,6 +447,34 @@ export function evaluateLocalHover(
   };
 }
 
+interface AdvisorSelection {
+  ruleKey: string;
+  label: string;
+}
+
+/** 每次操作读取当前视口，切换地块时只有定位成功才更新抽屉和画布提示。 */
+export function createAdvisorHighlightActions(
+  viewportRef: { current: Pick<CityViewport, "showAdvisorHighlight" | "clearAdvisorHighlight"> | null },
+  select: (selection: AdvisorSelection | null) => void,
+  showToast: (message: ToastMessage) => void,
+) {
+  return {
+    onHighlight(ruleKey: string, highlight: AdvisorHighlight) {
+      const viewport = viewportRef.current;
+      if (!viewport) return;
+      if (!viewport.showAdvisorHighlight(highlight)) {
+        showToast({ tone: "error", text: "高亮位置无效，请重新诊断。" });
+        return;
+      }
+      select({ ruleKey, label: highlight.label });
+    },
+    onClear() {
+      viewportRef.current?.clearAdvisorHighlight();
+      select(null);
+    },
+  };
+}
+
 export function App() {
   const isE2e = useMemo(() => isE2eQueryEnabled(), []);
   const launchLobby = useMemo(
@@ -473,6 +502,7 @@ export function App() {
   const [finance, setFinance] = useState(EMPTY_FINANCE);
   const advisorRef = useRef<ReturnType<typeof createAdvisorController> | null>(null);
   const [advisor, setAdvisor] = useState(EMPTY_ADVISOR);
+  const [advisorHighlight, setAdvisorHighlight] = useState<AdvisorSelection | null>(null);
   const [saveUi, setSaveUi] = useState<SaveUiState>(EMPTY_SAVE_UI_STATE);
   const [saveSlotsUi, setSaveSlotsUi] = useState<SaveSlotsUiState>(EMPTY_SAVE_SLOTS_UI_STATE);
   const hudRef = useRef<HudSnapshot | null>(null);
@@ -543,6 +573,11 @@ export function App() {
       }
     },
     [isE2e],
+  );
+
+  const highlightActions = useMemo(
+    () => createAdvisorHighlightActions(viewportRef, setAdvisorHighlight, showToast),
+    [showToast],
   );
 
   const showFacilityPreview = useCallback((tool: FacilityTool, coord: TileCoord | null) => {
@@ -772,7 +807,10 @@ export function App() {
         event.stopPropagation();
         return;
       }
-      if (event.target instanceof Element && event.target.closest(".finance-drawer, .advisor-drawer")) return;
+      if (
+        event.target instanceof Element &&
+        event.target.closest(".finance-drawer, .advisor-drawer, .advisor-highlight-bar")
+      ) return;
       if (
         (event.code === "Space" || event.key === " ") &&
         !event.ctrlKey &&
@@ -851,7 +889,7 @@ export function App() {
       setFinance(next);
     });
     financeRef.current = controls;
-    const advisorController = createAdvisorController(bundle.bridge, setAdvisor);
+    const advisorController = createAdvisorController(bundle.bridge, setAdvisor, highlightActions.onClear);
     advisorRef.current = advisorController;
     const inspector = createTileInspector(bundle.bridge, () => syncStateRef.current.cityEpoch, setInspection);
     inspectorRef.current = inspector;
@@ -1259,7 +1297,7 @@ export function App() {
       viewportRef.current = null;
       delete window.__SIMCITY_DEBUG__;
     };
-  }, [buildInput, dispatchBulldozeRect, isE2e, launchLobby, publishMilestones, refreshHoverPreview, resetBuildInput, selectOverlay, selectTool, showToast, syncDragPreview]);
+  }, [buildInput, dispatchBulldozeRect, highlightActions, isE2e, launchLobby, publishMilestones, refreshHoverPreview, resetBuildInput, selectOverlay, selectTool, showToast, syncDragPreview]);
 
   const handleResetCamera = () => {
     viewportRef.current?.resetCamera();
@@ -1313,6 +1351,7 @@ export function App() {
   const saveControlsBusy = saveUi.saveBusy || saveUi.loadBusy;
   const loadDisabled = !saveUiControllerRef.current || isLoadDisabled(saveUi);
   const returnToLobby = () => {
+    highlightActions.onClear();
     setDrawer(null);
     setLobbyMode("return");
     void lobbyController?.refresh();
@@ -1658,6 +1697,13 @@ export function App() {
 
         <BankruptBuildNotice hud={hud} rejected={!!toast?.bankrupt} />
 
+        {advisorHighlight && !advisorDrawerOpen && lobbyMode === null && (
+          <div className="advisor-highlight-bar" data-testid="advisor-highlight-bar">
+            <span>已高亮 · {advisorHighlight.label}</span>
+            <ClearAdvisorHighlightButton onClear={highlightActions.onClear} />
+          </div>
+        )}
+
         {toast && (
           <div
             className="status-toast"
@@ -1871,6 +1917,10 @@ export function App() {
           <AdvisorDrawer
             view={advisor}
             tick={hud?.tick ?? 0}
+            highlightControls={{
+              ...highlightActions,
+              activeRuleKey: advisorHighlight?.ruleKey ?? null,
+            }}
             onDiagnose={(query) => void advisorRef.current?.diagnose(query, milestones.cityEpoch)}
             onDecide={(id, decision) => void advisorRef.current?.decide(id, decision)}
             onRefresh={() => void advisorRef.current?.refresh()}

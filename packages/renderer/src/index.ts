@@ -30,6 +30,7 @@ import {
   MAP_WIDTH,
   TILE_COUNT,
   TILE_FLAG_ABANDONED,
+  type AdvisorHighlight,
   type BuildingGameDataEntry,
   type FpsStats,
   type OverlayLayer,
@@ -37,6 +38,7 @@ import {
   type TileSnapshot,
   type ZoneKind,
 } from "@gecheng/shared-protocol";
+import { addAdvisorHighlight } from "./advisor-highlight";
 import {
   getRoadSliceUvOffset,
   getZoneTileColorHex,
@@ -68,7 +70,8 @@ import { updateTerrainIndex, type TerrainSurfaceKind } from "./terrain-visuals";
 
 export type { ViewportInteractionMode } from "./camera-controller";
 export {
-  VISUAL_COLOR_PALETTE, SCENE_COLORS, ENVIRONMENT_COLORS, powerOverlayStyle, waterOverlayStyle,
+  ADVISOR_HIGHLIGHT_COLORS, VISUAL_COLOR_PALETTE, SCENE_COLORS, ENVIRONMENT_COLORS,
+  powerOverlayStyle, waterOverlayStyle,
   pollutionOverlayStyle, landValueOverlayStyle, resolvePaletteColor,
 } from "./palette";
 export { collectOutageIcons } from "./power-visuals";
@@ -290,6 +293,7 @@ export class CityViewport {
   private readonly previewMat: MeshBasicMaterial;
   private readonly previewInstancedMesh: InstancedMesh;
   private hasActiveMultiPreview = false;
+  private removeAdvisorHighlight: (() => void) | null = null;
 
   private readonly onTileClick?: (coord: TileCoord) => void;
   private readonly onBuildDragStart?: (coord: TileCoord) => void;
@@ -650,6 +654,28 @@ export class CityViewport {
     this.cameraController.focusTile(tileIndex);
   }
 
+  /** 只在目标合法时飞镜并替换当前顾问框，保留工具、预览和图层选择。 */
+  public showAdvisorHighlight(highlight: AdvisorHighlight): boolean {
+    if (this.disposed || (highlight?.kind !== "recommend" && highlight?.kind !== "alert")) return false;
+    if (!this.cameraController.focusArea(highlight)) return false;
+
+    this.clearAdvisorHighlight();
+    this.removeAdvisorHighlight = addAdvisorHighlight(this.scene, highlight);
+    const canvas = this.renderer?.domElement;
+    if (canvas) {
+      const { kind, x, y, width, height } = highlight;
+      canvas.dataset.advisorHighlight = JSON.stringify({ kind, x, y, width, height });
+    }
+    return true;
+  }
+
+  public clearAdvisorHighlight(): void {
+    this.removeAdvisorHighlight?.();
+    this.removeAdvisorHighlight = null;
+    const canvas = this.renderer?.domElement;
+    if (canvas) delete canvas.dataset.advisorHighlight;
+  }
+
   public setHeatmapMode(enabled: boolean): void {
     // 视口持续逐帧绘制，下一帧直接读取共享值，无需重新编译或更新实例。
     this.heatmapUniform.value = enabled ? 1 : 0;
@@ -846,14 +872,16 @@ export class CityViewport {
   public dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.clearAdvisorHighlight();
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
 
     this.cameraController.dispose();
-    this.renderer.domElement.removeEventListener("pointermove", this.handlePointerMove);
-    this.renderer.domElement.removeEventListener("pointerleave", this.handlePointerLeave);
+    const canvas = this.renderer?.domElement;
+    canvas?.removeEventListener("pointermove", this.handlePointerMove);
+    canvas?.removeEventListener("pointerleave", this.handlePointerLeave);
     window.removeEventListener("resize", this.handleResize);
     this.resizeObserver?.disconnect();
     this.utilityVisuals.dispose();
@@ -902,9 +930,9 @@ export class CityViewport {
     this.previewMat.dispose();
     this.previewInstancedMesh.dispose();
 
-    this.renderer.dispose();
-    if (this.renderer.domElement.parentNode === this.container) {
-      this.container.removeChild(this.renderer.domElement);
+    this.renderer?.dispose();
+    if (canvas && canvas.parentNode === this.container) {
+      this.container.removeChild(canvas);
     }
   }
 

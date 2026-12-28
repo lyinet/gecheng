@@ -1,4 +1,4 @@
-import type { AdvisorQueryKind } from "@gecheng/shared-protocol";
+import type { AdvisorHighlight, AdvisorQueryKind } from "@gecheng/shared-protocol";
 import {
   ADVISOR_QUESTIONS,
   ADVISOR_STATUS_LABELS,
@@ -12,26 +12,53 @@ import {
 interface AdvisorDrawerProps {
   view: AdvisorView;
   tick: number;
+  highlightControls?: {
+    activeRuleKey: string | null;
+    onHighlight: (ruleKey: string, highlight: AdvisorHighlight) => void;
+    onClear: () => void;
+  };
   onDiagnose: (query: AdvisorQueryKind) => void;
   onDecide: (draftId: number, decision: AdvisorDecision) => void;
   onRefresh: () => void;
   onClose: () => void;
 }
 
-interface ActionCardProps extends Pick<AdvisorDrawerProps, "tick" | "onDecide" | "onRefresh"> {
+interface ActionCardProps extends Pick<AdvisorDrawerProps, "tick" | "highlightControls" | "onDecide" | "onRefresh"> {
   card: AdvisorCard;
   ruleKey: string;
   busy: AdvisorView["busy"];
 }
 
-function ActionCard({ card, ruleKey, busy, tick, onDecide, onRefresh }: ActionCardProps) {
+export function ClearAdvisorHighlightButton({ onClear }: { onClear: () => void }) {
+  return (
+    <button type="button" className="hud-action-button" data-testid="advisor-clear-highlight" onClick={onClear}>
+      清除高亮
+    </button>
+  );
+}
+
+function ActionCard({ card, ruleKey, busy, tick, highlightControls, onDecide, onRefresh }: ActionCardProps) {
   const { action, draft } = card;
   if (action.patch.type === "HighlightTile") {
-    const { label, x, y, width, height } = action.patch.highlight;
+    const { highlight } = action.patch;
+    const active = !!highlight && highlightControls?.activeRuleKey === ruleKey;
     return (
-      <div className="advisor-card" data-testid={`advisor-card-${ruleKey}`}>
+      <div className="advisor-card" data-testid={`advisor-card-${ruleKey}`}
+        data-highlight={active ? highlight?.kind : undefined}>
         <strong>{action.label}</strong>
-        <p>{label} · ({x}, {y}) · {width} × {height} 格</p>
+        <p>{highlight
+          ? `${highlight.label} · (${highlight.x}, ${highlight.y}) · ${highlight.width} × ${highlight.height} 格`
+          : "缺少高亮位置"}</p>
+        {highlightControls && (
+          <div className="advisor-actions">
+            <button type="button" className="advisor-primary" data-testid={`advisor-highlight-${ruleKey}`}
+              aria-pressed={active} disabled={!highlight}
+              onClick={() => highlight && highlightControls.onHighlight(ruleKey, highlight)}>
+              定位查看
+            </button>
+            {active && <ClearAdvisorHighlightButton onClear={highlightControls.onClear} />}
+          </div>
+        )}
       </div>
     );
   }
@@ -82,7 +109,9 @@ function ActionCard({ card, ruleKey, busy, tick, onDecide, onRefresh }: ActionCa
   );
 }
 
-export function AdvisorDrawer({ view, tick, onDiagnose, onDecide, onRefresh, onClose }: AdvisorDrawerProps) {
+export function AdvisorDrawer({
+  view, tick, highlightControls, onDiagnose, onDecide, onRefresh, onClose,
+}: AdvisorDrawerProps) {
   const { diagnosis, cards, busy, error } = view;
   return (
     <aside className="advisor-drawer" id="advisor-drawer" data-testid="advisor-drawer" aria-label="AI 市政顾问">
@@ -119,7 +148,7 @@ export function AdvisorDrawer({ view, tick, onDiagnose, onDecide, onRefresh, onC
                   <p>{hit.detail}</p>
                   {card && (
                     <ActionCard card={card} ruleKey={ruleKey} busy={busy} tick={tick}
-                      onDecide={onDecide} onRefresh={onRefresh} />
+                      highlightControls={highlightControls} onDecide={onDecide} onRefresh={onRefresh} />
                   )}
                 </section>
               );

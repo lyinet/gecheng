@@ -1,5 +1,5 @@
 import { OrthographicCamera, Vector3 } from "three";
-import { MAP_HEIGHT, MAP_WIDTH, TILE_COUNT } from "@gecheng/shared-protocol";
+import { MAP_HEIGHT, MAP_WIDTH, TILE_COUNT, type TileCoord } from "@gecheng/shared-protocol";
 
 /** 渲染器交互模式：检查模式（左键拖拽平移）或建造模式（左键放置，右/中键拖拽平移） */
 export type ViewportInteractionMode = "inspect" | "build";
@@ -151,6 +151,19 @@ export class IsometricCameraController {
   public focusTile(tileIndex: number): void {
     if (!Number.isInteger(tileIndex) || tileIndex < 0 || tileIndex >= TILE_COUNT) return;
     this.moveTarget(tileIndex % MAP_WIDTH + 0.5, Math.floor(tileIndex / MAP_WIDTH) + 0.5);
+  }
+
+  /** 按地块外边界取区域中心，偶数格的中心落在格线或交点上。 */
+  public focusArea({ x, y, width, height }: TileCoord & { width: number; height: number }): boolean {
+    if (
+      !Number.isInteger(x) || !Number.isInteger(y) ||
+      !Number.isInteger(width) || !Number.isInteger(height) ||
+      x < 0 || y < 0 || width < 1 || height < 1 ||
+      x + width > MAP_WIDTH || y + height > MAP_HEIGHT
+    ) return false;
+
+    this.moveTarget(x + width / 2, y + height / 2);
+    return true;
   }
 
   private moveTarget(x: number, z: number): void {

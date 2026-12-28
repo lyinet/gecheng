@@ -125,7 +125,11 @@ type AdvisorBridge = Pick<SimBridge,
 >;
 
 /** 关闭抽屉保留同城回答。每次请求捕获自己的视图，切城或重新预览后丢弃迟到的回执。 */
-export function createAdvisorController(bridge: AdvisorBridge, publish: (view: AdvisorView) => void) {
+export function createAdvisorController(
+  bridge: AdvisorBridge,
+  publish: (view: AdvisorView) => void,
+  clearHighlight?: () => void,
+) {
   let view = EMPTY_ADVISOR;
 
   function update(next: AdvisorView) {
@@ -165,6 +169,8 @@ export function createAdvisorController(bridge: AdvisorBridge, publish: (view: A
 
   async function diagnose(query: AdvisorQueryKind, cityEpoch: number | null) {
     if (view.busy !== null || cityEpoch === null) return;
+    // 只有真正开始新诊断才撤下上次回答的高亮。刷新财政预览仍保留定位。
+    clearHighlight?.();
     const request = update({ ...EMPTY_ADVISOR, busy: "diagnose" });
     try {
       const response = await bridge.advisorDiagnose(query);
@@ -202,7 +208,13 @@ export function createAdvisorController(bridge: AdvisorBridge, publish: (view: A
 
   return {
     diagnose, refresh, decide,
-    reset() { update(EMPTY_ADVISOR); },
-    dispose() { view = EMPTY_ADVISOR; },
+    reset() {
+      clearHighlight?.();
+      update(EMPTY_ADVISOR);
+    },
+    dispose() {
+      clearHighlight?.();
+      view = EMPTY_ADVISOR;
+    },
   };
 }
