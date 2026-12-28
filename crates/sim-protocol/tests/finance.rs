@@ -1,0 +1,43 @@
+use serde_json::json;
+use sim_protocol::{HudSnapshot, SimCommand};
+
+#[test]
+fn finance_hud_round_trips_with_snake_case_keys_and_integer_percentages() {
+    let wire = json!({
+        "tick": 900, "year": 1, "month": 4, "day": 1, "speed": "paused",
+        "treasury_cents": -1_000_000, "last_month_net_cents": 0, "monthly_records": [],
+        "tax_r": 0, "tax_c": 12, "tax_i": 20, "budget_power": 60, "budget_water": 100,
+        "deficit_warning": true, "is_bankrupt": true,
+        "emergency_aid_available": true, "emergency_aid_claimed": false,
+        "population": 0, "unemployment_bp": 0, "happiness_avg": null,
+        "demand_r": 0, "demand_c": 0, "demand_i": 0,
+        "power_supply": 0, "power_demand": 0, "power_outage": false,
+        "water_supply": 0, "water_demand": 0, "water_outage": false,
+        "alerts_count": 0, "milestone_mask": 0, "pending_proposals": 0, "ai_mode": "local_rule"
+    });
+    let hud: HudSnapshot = serde_json::from_value(wire.clone()).unwrap();
+    hud.validate_safe_integers().unwrap();
+    assert_eq!((hud.tax_r, hud.tax_c, hud.tax_i), (0, 12, 20));
+    assert_eq!((hud.budget_power, hud.budget_water), (60, 100));
+    assert!(hud.deficit_warning && hud.is_bankrupt);
+    assert!(hud.emergency_aid_available && !hud.emergency_aid_claimed);
+    assert_eq!(serde_json::to_value(hud).unwrap(), wire);
+}
+
+#[test]
+fn finance_commands_keep_their_type_tags_and_nullable_percentages() {
+    for wire in [
+        json!({"type": "SetTaxRates", "r": 12, "c": null, "i": 0}),
+        json!({"type": "SetBudget", "power": null, "water": 60}),
+        json!({"type": "AcceptEmergencyAid"}),
+    ] {
+        let command: SimCommand = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(serde_json::to_value(command).unwrap(), wire);
+    }
+    for invalid in [
+        json!({"type": "SetTaxRates", "r": -1}),
+        json!({"type": "SetBudget", "power": 256}),
+    ] {
+        assert!(serde_json::from_value::<SimCommand>(invalid).is_err());
+    }
+}

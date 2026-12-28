@@ -84,6 +84,12 @@ fn sim_get_full_snapshot(state: State<'_, SharedSim>) -> Result<FullSnapshot, Ip
     service.full_snapshot(DISPLAY_VERSION)
 }
 
+/// 与 HTTP 的 `GET /api/snapshot` 共用全量快照语义。
+#[tauri::command]
+fn sim_get_snapshot(state: State<'_, SharedSim>) -> Result<FullSnapshot, IpcError> {
+    sim_get_full_snapshot(state)
+}
+
 #[tauri::command]
 fn sim_inspect_tile(index: i32, state: State<'_, SharedSim>) -> Result<TileInspection, IpcError> {
     let service = state.service.lock().map_err(|_| lock_err("模拟核心状态"))?;
@@ -192,6 +198,7 @@ pub fn build_app<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         })
         .invoke_handler(tauri::generate_handler![
             sim_get_full_snapshot,
+            sim_get_snapshot,
             sim_inspect_tile,
             sim_get_overlay,
             sim_dispatch,
@@ -208,4 +215,84 @@ pub fn run() {
     build_app(tauri::Builder::default())
         .run(tauri::generate_context!())
         .expect("启动格城桌面应用失败");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{json, Value};
+    use tauri::ipc::{CallbackFn, InvokeBody};
+    use tauri::test::{get_ipc_response, mock_builder, mock_context, noop_assets, INVOKE_KEY};
+    use tauri::webview::InvokeRequest;
+    use tauri::{Manager, WebviewWindowBuilder};
+
+    #[test]
+    fn paused_finance_ipc_broadcasts_only_accepted_changes() {
+        let app = build_app(mock_builder())
+            .build(mock_context(noop_assets()))
+            .unwrap();
+        let webview = WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .unwrap();
+        let state = app.state::<SharedSim>();
+        {
+            let mut service = state.service.lock().unwrap();
+            let mut city = service.engine().state().clone();
+            city.treasury_cents = -1_500_000;
+            let payload = sim_core::save::encode_state_payload(&city).unwrap();
+            service.load_payload(&payload).unwrap();
+            service
+                .advance_ticks(3 * sim_core::clock::TICKS_PER_MONTH)
+                .unwrap();
+        }
+        let (tx, frames) = std::sync::mpsc::channel();
+        let channel = Channel::new(move |body| {
+            tx.send(body.deserialize::<Value>().unwrap()).unwrap();
+            Ok(())
+        });
+        sim_subscribe_state(channel, state).unwrap();
+        let invoke = |cmd: &str, body: Value| {
+            get_ipc_response(
+                &webview,
+                InvokeRequest {
+                    cmd: cmd.into(),
+                    callback: CallbackFn(0),
+                    error: CallbackFn(1),
+                    url: "tauri://localhost".parse().unwrap(),
+                    body: InvokeBody::Json(body),
+                    headers: Default::default(),
+                    invoke_key: INVOKE_KEY.to_string(),
+                },
+            )
+            .unwrap()
+            .deserialize::<Value>()
+            .unwrap()
+        };
+        for command in [
+            json!({"type": "SetTaxRates", "r": 12, "c": null, "i": 6}),
+            json!({"type": "SetBudget", "power": 60, "water": null}),
+            json!({"type": "AcceptEmergencyAid"}),
+        ] {
+            let result = invoke("sim_dispatch", json!({"command": command}));
+            assert_eq!(result["ok"], true);
+            let frame = frames.try_recv().unwrap();
+            assert_eq!(frame["state_seq"], result["state_seq"]);
+            assert_eq!(frame["dirty_tiles"], json!([]));
+            assert_eq!(frame["hud"]["speed"], "paused");
+            assert_eq!(frame["hud"], invoke("sim_get_snapshot", json!({}))["hud"]);
+        }
+        let rejected = invoke(
+            "sim_dispatch",
+            json!({"command": {"type": "AcceptEmergencyAid"}}),
+        );
+        assert_eq!(rejected["error"]["type"], "InvalidArgument");
+        assert_eq!(frames.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty));
+        let snapshot = invoke("sim_get_full_snapshot", json!({}));
+        assert_eq!(snapshot["hud"]["treasury_cents"], 500_000);
+        assert_eq!(snapshot["hud"]["emergency_aid_claimed"], true);
+        assert_eq!(
+            snapshot["hud"],
+            invoke("sim_get_snapshot", json!({}))["hud"]
+        );
+    }
 }

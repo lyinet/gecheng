@@ -305,7 +305,11 @@ fn budgets_publish_one_alert_per_category_and_only_invalidate_on_tick() {
         );
         assert_eq!(command.state_seq, before.state_seq + 1);
         assert_eq!(command.overlay_rev, before.overlay_rev);
-        assert_eq!(command.hud, before.hud);
+        // 拨款比例立即发布，水电产能、告警和图层仍等下一 Tick。
+        let mut expected_hud = before.hud.clone();
+        expected_hud.budget_power = power;
+        expected_hud.budget_water = water_pct;
+        assert_eq!(command.hud, expected_hud);
         assert_eq!(water(&service, 5).supply, before.hud.water_supply);
         assert_eq!(
             overlay(&service)[5],

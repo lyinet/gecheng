@@ -131,11 +131,11 @@ commercial_tax_cents: number,
  */
 industrial_tax_cents: number,
 /**
- * 道路维护（单位：分）
+ * 设施维护合计（分，含道路、电力和供水，沿用原字段名）
  */
 road_upkeep_cents: number,
 /**
- * 净收支 = 住宅税 + 商业税 + 工业税 − 道路维护（单位：分，可为负；v0.0.1.0 起含商业、工业税）
+ * 净收支 = 住宅税 + 商业税 + 工业税 − 设施维护合计（分，可为负）
  */
 net_cents: number, };
 
@@ -151,7 +151,43 @@ last_month_net_cents: number,
 /**
  * 最近 12 个月的月度收支记录，内核维护为时间升序（最早在前）；前端展示倒序
  */
-monthly_records: Array<MonthRecord>, population: number,
+monthly_records: Array<MonthRecord>,
+/**
+ * 住宅税率（0–20%）
+ */
+tax_r: number,
+/**
+ * 商业税率（0–20%）
+ */
+tax_c: number,
+/**
+ * 工业税率（0–20%）
+ */
+tax_i: number,
+/**
+ * 电力拨款（0–100%）
+ */
+budget_power: number,
+/**
+ * 供水拨款（0–100%）
+ */
+budget_water: number,
+/**
+ * 赤字预警是否生效（含尚未满足解除条件的预警）
+ */
+deficit_warning: boolean,
+/**
+ * 国库余额是否小于等于零
+ */
+is_bankrupt: boolean,
+/**
+ * 当前是否可领取紧急援助
+ */
+emergency_aid_available: boolean,
+/**
+ * 本城是否已领取过紧急援助
+ */
+emergency_aid_claimed: boolean, population: number,
 /**
  * 失业率万分比（0..=10000，sim-rules §6.2；劳动力为 0 时为 0；v0.0.1.0 新增，由当前人口与岗位实时导出）
  */

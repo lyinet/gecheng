@@ -34,6 +34,18 @@ struct ServerState {
 }
 
 impl ServerState {
+    // 所有写入先锁 service 再锁 frames，防止旧城的帧在切城清队后才入队。
+    fn replace_city<T>(
+        &self,
+        replace: impl FnOnce(&mut SimService) -> Result<T, sim_protocol::types::IpcError>,
+    ) -> Result<T, (u16, Value)> {
+        let mut service = self.service.lock().map_err(|_| lock_error())?;
+        let mut frames = self.frames.lock().map_err(|_| lock_error())?;
+        let result = replace(&mut service).map_err(service_error)?;
+        frames.clear();
+        Ok(result)
+    }
+
     fn broadcast(&self, frame: sim_protocol::types::StateFrame) {
         if let Ok(mut buf) = self.frames.lock() {
             buf.push_back(frame);
@@ -69,20 +81,17 @@ fn main() {
     // 壳层节拍线程（与桌面端 lib.rs 同节奏：50 ms 轮询、由 TickScheduler 决定到期 Tick 数）
     let tick_state = Arc::clone(&state);
     std::thread::spawn(move || loop {
-        let frame = {
+        {
             let mut service = match tick_state.service.lock() {
                 Ok(g) => g,
                 Err(_) => break,
             };
             let due = service.poll_ticks_due();
-            if due == 0 {
-                None
-            } else {
-                service.advance_ticks(due).ok().flatten()
+            if due > 0 {
+                if let Ok(Some(frame)) = service.advance_ticks(due) {
+                    tick_state.broadcast(frame);
+                }
             }
-        };
-        if let Some(frame) = frame {
-            tick_state.broadcast(frame);
         }
         std::thread::sleep(Duration::from_millis(50));
     });
@@ -174,14 +183,16 @@ fn route(state: &ServerState, method: &str, raw_path: &str, body: &[u8]) -> (u16
             200,
             json!({ "ok": true, "mode": "http-real-kernel", "display_version": DISPLAY_VERSION }),
         ),
-        ("POST", "/api/sim_get_full_snapshot") => match with_service(state, |service| {
-            service
-                .full_snapshot(DISPLAY_VERSION)
-                .map(|v| serde_json::to_value(v).unwrap_or(Value::Null))
-        }) {
-            Ok(v) => (200, v),
-            Err(e) => e,
-        },
+        ("GET", "/api/snapshot") | ("POST", "/api/sim_get_full_snapshot") => {
+            match with_service(state, |service| {
+                service
+                    .full_snapshot(DISPLAY_VERSION)
+                    .map(|v| serde_json::to_value(v).unwrap_or(Value::Null))
+            }) {
+                Ok(v) => (200, v),
+                Err(e) => e,
+            }
+        }
         ("POST", "/api/sim_inspect_tile") => {
             let req = match serde_json::from_slice::<InspectRequest>(body) {
                 Ok(req) => req,
@@ -207,20 +218,17 @@ fn route(state: &ServerState, method: &str, raw_path: &str, body: &[u8]) -> (u16
                 Ok(c) => c,
                 Err(e) => return bad_request(&format!("command 字段不合法: {e}")),
             };
-            let outcome = with_service_outcome(state, |service| service.dispatch(command));
-            match outcome {
-                Ok((result, frame)) => {
-                    if let Some(f) = &frame {
-                        state.broadcast(f.clone());
-                    }
-                    (
-                        200,
-                        json!({
-                            "result": serde_json::to_value(&result).unwrap_or(Value::Null),
-                            "frame": frame.map(|f| serde_json::to_value(f).unwrap_or(Value::Null)),
-                        }),
-                    )
+            match with_service(state, |service| {
+                let outcome = service.dispatch(command)?;
+                if let Some(frame) = &outcome.frame {
+                    state.broadcast(frame.clone());
                 }
+                Ok(outcome)
+            }) {
+                Ok(outcome) => (
+                    200,
+                    json!({"result": outcome.result, "frame": outcome.frame}),
+                ),
                 Err(e) => e,
             }
         }
@@ -235,18 +243,11 @@ fn route(state: &ServerState, method: &str, raw_path: &str, body: &[u8]) -> (u16
                     Err(e) => return bad_request(&format!("speed 字段不合法: {e}")),
                 };
             match with_service(state, |service| {
-                service
-                    .set_speed(speed)
-                    .map(|v| serde_json::to_value(v).unwrap_or(Value::Null))
+                let frame = service.set_speed(speed)?;
+                state.broadcast(frame.clone());
+                Ok(frame)
             }) {
-                Ok(frame_value) => {
-                    if let Ok(frame) = serde_json::from_value::<sim_protocol::types::StateFrame>(
-                        frame_value.clone(),
-                    ) {
-                        state.broadcast(frame);
-                    }
-                    (200, frame_value)
-                }
+                Ok(frame) => (200, json!(frame)),
                 Err(e) => e,
             }
         }
@@ -269,17 +270,8 @@ fn route(state: &ServerState, method: &str, raw_path: &str, body: &[u8]) -> (u16
         ("POST", "/api/sim_reset") => {
             let value = json_body(false).unwrap_or(Value::Null);
             let seed = reset_seed(&value);
-            match with_service(state, |service| {
-                service
-                    .reset(seed, "city-browser")
-                    .map(|_| json!({ "ok": true }))
-            }) {
-                Ok(v) => {
-                    if let Ok(mut buf) = state.frames.lock() {
-                        buf.clear();
-                    }
-                    (200, v)
-                }
+            match state.replace_city(|service| service.reset(seed, "city-browser")) {
+                Ok(()) => (200, json!({ "ok": true })),
                 Err(e) => e,
             }
         }
@@ -333,17 +325,8 @@ fn load_state(state: &ServerState) -> (u16, Value) {
             )
         }
     };
-    match with_service(state, |service| {
-        service
-            .load_payload(&payload)
-            .map(|hash| json!({ "ok": true, "state_hash": hash }))
-    }) {
-        Ok(v) => {
-            if let Ok(mut buf) = state.frames.lock() {
-                buf.clear();
-            }
-            (200, v)
-        }
+    match state.replace_city(|service| service.load_payload(&payload)) {
+        Ok(hash) => (200, json!({ "ok": true, "state_hash": hash })),
         Err(e) => e,
     }
 }
@@ -365,27 +348,6 @@ fn with_service<T, F: FnOnce(&mut SimService) -> Result<T, sim_protocol::types::
         Ok(mut service) => f(&mut service).map_err(service_error),
         Err(_) => Err(lock_error()),
     }
-}
-
-fn with_service_outcome<F>(
-    state: &ServerState,
-    f: F,
-) -> Result<
-    (
-        sim_protocol::types::CommandResult,
-        Option<sim_protocol::types::StateFrame>,
-    ),
-    (u16, Value),
->
-where
-    F: FnOnce(
-        &mut SimService,
-    ) -> Result<
-        gecheng_desktop_lib::service::DispatchOutcome,
-        sim_protocol::types::IpcError,
-    >,
-{
-    with_service(state, |service| f(service).map(|o| (o.result, o.frame)))
 }
 
 fn service_error(e: sim_protocol::types::IpcError) -> (u16, Value) {
@@ -509,6 +471,164 @@ mod tests {
         let split = find_subsequence(&response, b"\r\n\r\n").unwrap();
         let body = response.split_off(split + 4);
         (String::from_utf8(response).unwrap(), body)
+    }
+
+    #[test]
+    fn finance_dispatch_matches_both_snapshots_and_the_polled_frames() {
+        let mut service = SimService::new(DEFAULT_CITY_SEED, "http-finance").unwrap();
+        let mut city = service.engine().state().clone();
+        city.treasury_cents = -1_000_000;
+        let payload = sim_core::save::encode_state_payload(&city).unwrap();
+        service.load_payload(&payload).unwrap();
+        service
+            .advance_ticks(3 * sim_core::clock::TICKS_PER_MONTH)
+            .unwrap();
+        let state = ServerState {
+            service: Mutex::new(service),
+            frames: Mutex::new(VecDeque::new()),
+        };
+        let get = |path: &str| {
+            let (status, body) = route(&state, "GET", path, &[]);
+            assert_eq!(status, 200);
+            body
+        };
+        let dispatch = |command: Value| {
+            let request = serde_json::to_vec(&json!({ "command": command })).unwrap();
+            let (status, response) = route(&state, "POST", "/api/sim_dispatch", &request);
+            assert_eq!(status, 200);
+            response
+        };
+        let initial = get("/api/snapshot");
+        assert_eq!(initial["hud"]["emergency_aid_available"], true);
+        assert_eq!(initial["hud"]["is_bankrupt"], true);
+        assert_eq!(initial["hud"]["deficit_warning"], true);
+        let mut seq = initial["state_seq"].as_u64().unwrap();
+        for command in [
+            json!({"type": "SetTaxRates", "r": 12, "c": 8, "i": 0}),
+            json!({"type": "SetBudget", "power": 60, "water": 75}),
+            json!({"type": "AcceptEmergencyAid"}),
+        ] {
+            let response = dispatch(command);
+            let frame = &response["frame"];
+            assert_eq!(response["result"]["ok"], true);
+            assert_eq!(response["result"]["state_seq"], seq + 1);
+            assert_eq!(frame["state_seq"], seq + 1);
+            assert_eq!(frame["dirty_tiles"], json!([]));
+            assert_eq!(frame["hud"]["speed"], "paused");
+            assert_eq!(frame["hud"]["tick"], initial["hud"]["tick"]);
+            let snapshot = get("/api/snapshot");
+            assert_eq!(snapshot["state_seq"], frame["state_seq"]);
+            assert_eq!(snapshot["hud"], frame["hud"]);
+            let polled = get(&format!("/api/sim_frames?after_seq={seq}"));
+            assert_eq!(polled["frames"], json!([frame]));
+            seq += 1;
+        }
+
+        let (headers, body) = request(&state, "/api/sim_get_full_snapshot", b"{}");
+        assert!(headers.starts_with("HTTP/1.1 200"));
+        let full: Value = serde_json::from_slice(&body).unwrap();
+        let hud = &full["hud"];
+        assert_eq!(hud, &get("/api/snapshot")["hud"]);
+        assert_eq!(hud["tax_r"], 12);
+        assert_eq!(hud["tax_c"], 8);
+        assert_eq!(hud["tax_i"], 0);
+        assert_eq!(hud["budget_power"], 60);
+        assert_eq!(hud["budget_water"], 75);
+        assert_eq!(hud["treasury_cents"], 1_000_000);
+        assert_eq!(hud["is_bankrupt"], false);
+        assert_eq!(hud["deficit_warning"], false);
+        assert_eq!(hud["emergency_aid_available"], false);
+        assert_eq!(hud["emergency_aid_claimed"], true);
+        assert_eq!(hud["monthly_records"], initial["hud"]["monthly_records"]);
+
+        let frames = get("/api/sim_frames");
+        let rejected = dispatch(json!({"type": "AcceptEmergencyAid"}));
+        assert_eq!(rejected["result"]["ok"], false);
+        assert_eq!(rejected["result"]["error"]["type"], "InvalidArgument");
+        assert_eq!(rejected["result"]["state_seq"], seq);
+        assert_eq!(rejected.get("frame"), Some(&Value::Null));
+        assert_eq!(get("/api/sim_frames"), frames);
+        assert_eq!(get("/api/snapshot")["hud"], *hud);
+    }
+
+    #[test]
+    fn unchanged_and_rejected_finance_commands_preserve_the_poll_queue() {
+        let state = ServerState {
+            service: Mutex::new(SimService::new(DEFAULT_CITY_SEED, "queue").unwrap()),
+            frames: Mutex::new(VecDeque::new()),
+        };
+        let dispatch = |command: Value| {
+            let body = serde_json::to_vec(&json!({"command": command})).unwrap();
+            let (headers, bytes) = request(&state, "/api/sim_dispatch", &body);
+            assert!(headers.starts_with("HTTP/1.1 200"));
+            serde_json::from_slice::<Value>(&bytes).unwrap()
+        };
+        let first = dispatch(json!({"type": "SetBudget", "power": 55}));
+        let queue = || route(&state, "GET", "/api/sim_frames", &[]).1;
+        let pending = queue();
+        assert_eq!(pending["frames"], json!([first["frame"]]));
+        for (command, ok) in [
+            (json!({"type": "SetTaxRates", "r": 9}), true),
+            (json!({"type": "SetBudget", "power": 55}), true),
+            (json!({"type": "SetTaxRates", "r": 21}), false),
+            (json!({"type": "SetBudget", "water": 101}), false),
+            (json!({"type": "AcceptEmergencyAid"}), false),
+        ] {
+            let response = dispatch(command);
+            assert_eq!(response["result"]["ok"], ok);
+            assert_eq!(response["result"]["state_seq"], first["frame"]["state_seq"]);
+            if !ok {
+                assert_eq!(response["result"]["error"]["type"], "InvalidArgument");
+            }
+            assert_eq!(response.get("frame"), Some(&Value::Null));
+            assert_eq!(queue(), pending);
+        }
+    }
+
+    #[test]
+    fn city_replacement_clears_queued_frames_only_on_success() {
+        let state = ServerState {
+            service: Mutex::new(SimService::new(DEFAULT_CITY_SEED, "replace").unwrap()),
+            frames: Mutex::new(VecDeque::new()),
+        };
+        let snapshot = || route(&state, "GET", "/api/snapshot", &[]).1;
+        let initial = snapshot();
+        let change = br#"{"command":{"type":"SetTaxRates","c":15,"i":0}}"#;
+        let saved = route(&state, "POST", "/api/sim_dispatch", change).1;
+        assert_eq!(saved["frame"]["hud"]["tax_c"], 15);
+        let payload = state.service.lock().unwrap().encode_payload().unwrap();
+        assert!(state
+            .replace_city(|service| service.load_payload(b"invalid"))
+            .is_err());
+        assert_eq!(state.frames_after(0).len(), 1);
+        assert_eq!(snapshot()["hud"], saved["frame"]["hud"]);
+
+        assert_eq!(route(&state, "POST", "/api/sim_reset", b"{}").0, 200);
+        let fresh = snapshot();
+        assert_eq!(fresh["hud"], initial["hud"]);
+        assert_eq!(
+            fresh["city_epoch"],
+            initial["city_epoch"].as_u64().unwrap() + 1
+        );
+        assert_eq!(fresh["state_seq"], 0);
+        assert!(state.frames_after(0).is_empty());
+
+        let other = br#"{"command":{"type":"SetBudget","water":30}}"#;
+        let updated = route(&state, "POST", "/api/sim_dispatch", other).1;
+        assert_eq!(updated["frame"]["state_seq"], 1);
+        assert_eq!(updated["frame"]["hud"]["budget_water"], 30);
+        assert_eq!(state.frames_after(0).len(), 1);
+        state
+            .replace_city(|service| service.load_payload(&payload))
+            .unwrap();
+        let loaded = snapshot();
+        assert_eq!(
+            loaded["city_epoch"],
+            fresh["city_epoch"].as_u64().unwrap() + 1
+        );
+        assert_eq!(loaded["state_seq"], 0);
+        assert_eq!(loaded["hud"], saved["frame"]["hud"]);
+        assert!(state.frames_after(0).is_empty());
     }
 
     #[test]

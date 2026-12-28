@@ -91,6 +91,7 @@ impl SimService {
         let (result, dirty_tiles) = self.engine.apply_command(command);
         result.validate_safe_integers()?;
 
+        // 暂停中调税、调拨款或领取援助也会推进序号，不能按脏格或 Tick 过滤。
         let frame = if self.engine.state_seq() > prev_seq {
             let frame = self.engine.build_state_frame(dirty_tiles);
             frame.validate_safe_integers()?;
@@ -320,6 +321,116 @@ mod tests {
         let frame = outcome.frame.unwrap();
         assert_eq!(frame.hud.treasury_cents, 4_990_000);
         assert_eq!(frame.dirty_tiles.len(), 1);
+    }
+
+    #[test]
+    fn paused_finance_changes_publish_only_when_the_settings_change() {
+        let mut service = SimService::new(DEFAULT_CITY_SEED, "settings").unwrap();
+        let taxes = SimCommand::SetTaxRates {
+            r: Some(12),
+            c: Some(0),
+            i: None,
+        };
+        let budget = SimCommand::SetBudget {
+            power: Some(60),
+            water: Some(75),
+        };
+        for command in [taxes, budget] {
+            let seq = service.engine().state_seq();
+            let changed = service.dispatch(command.clone()).unwrap();
+            assert!(changed.result.ok);
+            let frame = changed.frame.unwrap();
+            assert_eq!(frame.state_seq, seq + 1);
+            assert_eq!(frame.hud.speed, SimSpeed::Paused);
+            assert!(frame.dirty_tiles.is_empty());
+            assert_eq!(frame.hud, service.full_snapshot("test").unwrap().hud);
+
+            let unchanged = service.dispatch(command).unwrap();
+            assert!(unchanged.result.ok && unchanged.frame.is_none());
+            assert_eq!(unchanged.result.state_seq, frame.state_seq);
+        }
+        let hud = service.full_snapshot("test").unwrap().hud;
+        assert_eq!((hud.tax_r, hud.tax_c, hud.tax_i), (12, 0, 9));
+        assert_eq!((hud.budget_power, hud.budget_water), (60, 75));
+        for command in [
+            SimCommand::SetTaxRates {
+                r: None,
+                c: Some(21),
+                i: None,
+            },
+            SimCommand::SetBudget {
+                power: Some(101),
+                water: None,
+            },
+            SimCommand::AcceptEmergencyAid,
+        ] {
+            let rejected = service.dispatch(command).unwrap();
+            assert!(!rejected.result.ok && rejected.frame.is_none());
+            assert!(matches!(
+                rejected.result.error,
+                Some(CommandErrorCode::InvalidArgument { .. })
+            ));
+            assert_eq!(service.full_snapshot("test").unwrap().hud, hud);
+        }
+    }
+
+    #[test]
+    fn paused_aid_updates_the_hud_once_and_survives_reset_and_reload() {
+        let mut service = SimService::new(DEFAULT_CITY_SEED, "aid").unwrap();
+        let initial = service.full_snapshot("test").unwrap();
+        let mut city = service.engine().state().clone();
+        city.treasury_cents = -1_500_000;
+        city.tax_c = 14;
+        city.budget_water = 70;
+        service
+            .load_payload(&encode_state_payload(&city).unwrap())
+            .unwrap();
+        let before = service
+            .advance_ticks(3 * sim_core::clock::TICKS_PER_MONTH)
+            .unwrap()
+            .unwrap();
+        assert!(before.hud.is_bankrupt && before.hud.deficit_warning);
+        assert!(before.hud.emergency_aid_available && !before.hud.emergency_aid_claimed);
+        assert_eq!(before.hud, service.full_snapshot("test").unwrap().hud);
+        let eligible = service.encode_payload().unwrap();
+
+        let accepted = service.dispatch(SimCommand::AcceptEmergencyAid).unwrap();
+        assert!(accepted.result.ok);
+        assert_eq!(accepted.result.total_cost_cents, -2_000_000);
+        let frame = accepted.frame.unwrap();
+        assert_eq!(frame.state_seq, before.state_seq + 1);
+        assert_eq!(frame.state_seq, accepted.result.state_seq);
+        assert!(frame.dirty_tiles.is_empty());
+        assert_eq!(frame.hud.speed, SimSpeed::Paused);
+        assert_eq!(frame.hud.tick, before.hud.tick);
+        assert_eq!(frame.hud.treasury_cents, 500_000);
+        assert!(!frame.hud.is_bankrupt && !frame.hud.deficit_warning);
+        assert!(!frame.hud.emergency_aid_available && frame.hud.emergency_aid_claimed);
+        assert_eq!(frame.hud, service.full_snapshot("test").unwrap().hud);
+        let claimed = service.encode_payload().unwrap();
+
+        service.reset(DEFAULT_CITY_SEED, "new").unwrap();
+        let fresh = service.full_snapshot("test").unwrap();
+        assert_eq!(fresh.hud, initial.hud);
+        assert_eq!(fresh.state_seq, 0);
+        assert_eq!(fresh.city_epoch, frame.city_epoch + 1);
+        let mut epoch = fresh.city_epoch;
+        for (payload, expected) in [(eligible, before.hud), (claimed, frame.hud)] {
+            service.load_payload(&payload).unwrap();
+            let restored = service.full_snapshot("test").unwrap();
+            epoch += 1;
+            assert_eq!(restored.city_epoch, epoch);
+            assert_eq!(restored.state_seq, 0);
+            assert_eq!(restored.hud, expected);
+            assert_eq!((restored.hud.tax_c, restored.hud.budget_water), (14, 70));
+        }
+        let repeated = service.dispatch(SimCommand::AcceptEmergencyAid).unwrap();
+        assert!(!repeated.result.ok && repeated.frame.is_none());
+        assert!(matches!(
+            repeated.result.error,
+            Some(CommandErrorCode::InvalidArgument { .. })
+        ));
+        assert_eq!(repeated.result.state_seq, 0);
     }
 
     #[test]

@@ -141,6 +141,25 @@ fn mid_month_tax_change_only_applies_to_remaining_ticks() {
 }
 
 #[test]
+fn finance_hud_publishes_current_settings_without_a_tick() {
+    let mut e = fresh();
+    let initial = e.hud_snapshot();
+    assert_eq!((initial.tax_r, initial.tax_c, initial.tax_i), (9, 9, 9));
+    assert_eq!((initial.budget_power, initial.budget_water), (100, 100));
+    assert!(!initial.deficit_warning && !initial.is_bankrupt);
+    assert!(!initial.emergency_aid_available && !initial.emergency_aid_claimed);
+
+    apply(&mut e, taxes(Some(12), None, Some(0)));
+    apply(&mut e, budget(Some(60), Some(75)));
+    let hud = e.hud_snapshot();
+    assert_eq!(hud.tick, initial.tick);
+    assert_eq!((hud.tax_r, hud.tax_c, hud.tax_i), (12, 9, 0));
+    assert_eq!((hud.budget_power, hud.budget_water), (60, 75));
+    assert_eq!(e.full_snapshot("test").hud, hud);
+    assert_eq!(e.build_state_frame(Vec::new()).hud, hud);
+}
+
+#[test]
 fn tax_and_budget_bounds_partial_updates_and_no_ops_are_atomic() {
     let mut e = fresh();
     apply(&mut e, taxes(Some(0), Some(20), Some(0)));
@@ -253,6 +272,13 @@ fn second_loss_triggers_at_month_close_across_the_twelve_record_limit() {
     assert_eq!(e.state().last_month_net_cents, -200);
     assert!(e.state().treasury_cents >= 200_000);
     assert!(e.deficit_warning());
+    let hud = e.hud_snapshot();
+    assert!(hud.deficit_warning && !hud.is_bankrupt);
+    assert_eq!(hud.monthly_records, e.state().monthly_records);
+    assert_eq!(hud.monthly_records[0].month, 2);
+    let last = hud.monthly_records.last().unwrap();
+    assert_eq!((last.year, last.month), (2, 1));
+    assert_eq!(last.net_cents, hud.last_month_net_cents);
     let payload = save::encode_state_payload(e.state()).unwrap();
     let restored = SimEngine::from_state(save::decode_state_payload(&payload).unwrap()).unwrap();
     assert!(restored.deficit_warning());
@@ -543,14 +569,22 @@ fn aid_after_one_loss_holds_warning_until_break_even() {
     state.acc_upkeep = 30_000;
     let mut e = SimEngine::from_state(state).unwrap();
     e.step_ticks(TICKS_PER_MONTH);
+    let before = e.hud_snapshot();
+    assert!(before.is_bankrupt && before.deficit_warning);
+    assert!(before.emergency_aid_available && !before.emergency_aid_claimed);
     apply(&mut e, SimCommand::AcceptEmergencyAid);
     assert_eq!(e.state().treasury_cents, 500_000);
     assert_eq!(e.state().last_month_net_cents, -1);
     assert!(!e.is_bankrupt());
     assert!(e.deficit_warning() && e.state().deficit_warning_held);
+    let after = e.hud_snapshot();
+    assert!(!after.is_bankrupt && after.deficit_warning);
+    assert!(!after.emergency_aid_available && after.emergency_aid_claimed);
     let mut e = aid_round_trip(&e);
+    assert_eq!(e.hud_snapshot(), after);
     e.step_ticks(TICKS_PER_MONTH);
     assert!(!e.deficit_warning());
+    assert!(!e.hud_snapshot().deficit_warning);
 }
 
 #[test]
