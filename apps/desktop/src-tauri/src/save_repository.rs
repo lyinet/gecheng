@@ -1,4 +1,4 @@
-//! 本地手动存档（tech-architecture §9）。壳层负责文件提交，内核只处理内存中的快照。
+//! 本地存档（tech-architecture §9）。壳层负责文件提交，内核只处理内存中的快照。
 
 use std::{
     fs::{self, File},
@@ -159,6 +159,10 @@ fn io_error(stage: IoStage) -> impl FnOnce(io::Error) -> SaveRepoError {
     move |source| SaveRepoError::Io { stage, source }
 }
 
+fn unsupported_operation(stage: IoStage) -> SaveRepoError {
+    io_error(stage)(io::ErrorKind::Unsupported.into())
+}
+
 /// 同一槽位串行提交。调用方提供快照与保存时间，读档只返回独立引擎。
 pub trait SaveRepository: Send {
     fn save(
@@ -174,6 +178,21 @@ pub trait SaveRepository: Send {
     fn peek_metadata(&self, slot: &str) -> Result<SaveReceipt, SaveRepoError> {
         self.load(slot)
             .map(|save| SaveReceipt::from_decoded(slot, save))
+    }
+
+    /// 分配一个新的自动存档槽位。仅支持手动存档的仓储默认拒绝轮转。
+    fn next_autosave_slot(&self) -> Result<String, SaveRepoError> {
+        Err(unsupported_operation(IoStage::Read))
+    }
+
+    /// 按序号从新到旧列出自动存档。
+    fn list_autosaves(&self) -> Result<Vec<SlotSummary>, SaveRepoError> {
+        Err(unsupported_operation(IoStage::Read))
+    }
+
+    /// 删除指定槽位，返回是否实际删除了文件。
+    fn delete_slot(&self, _slot: &str) -> Result<bool, SaveRepoError> {
+        Err(unsupported_operation(IoStage::Cleanup))
     }
 
     /// 启动时、首次保存前调用，返回清理的临时文件数。
@@ -485,6 +504,18 @@ impl SaveRepository for LocalSaveRepository {
         let save = decode_envelope(&bytes)?;
         scan_forbidden_keys(&bytes[SAVE_HEADER_LEN..])?;
         Ok(save)
+    }
+
+    fn next_autosave_slot(&self) -> Result<String, SaveRepoError> {
+        LocalSaveRepository::next_autosave_slot(self)
+    }
+
+    fn list_autosaves(&self) -> Result<Vec<SlotSummary>, SaveRepoError> {
+        LocalSaveRepository::list_autosaves(self)
+    }
+
+    fn delete_slot(&self, slot: &str) -> Result<bool, SaveRepoError> {
+        LocalSaveRepository::delete_slot(self, slot)
     }
 
     fn cleanup_temp_files(&mut self) -> Result<usize, SaveRepoError> {

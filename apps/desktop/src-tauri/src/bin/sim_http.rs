@@ -90,11 +90,8 @@ fn main() {
                 Ok(g) => g,
                 Err(_) => break,
             };
-            let due = service.poll_ticks_due();
-            if due > 0 {
-                if let Ok(Some(frame)) = service.advance_ticks(due) {
-                    tick_state.broadcast(frame);
-                }
+            if let Ok(Some(frame)) = service.pump(DISPLAY_VERSION) {
+                tick_state.broadcast(frame);
             }
         }
         std::thread::sleep(Duration::from_millis(50));

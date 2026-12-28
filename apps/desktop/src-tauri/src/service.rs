@@ -2,11 +2,13 @@
 //!
 //! Tauri 命令只负责把参数转进来、把结果/帧转出去；业务与校验都在这里做，供单测直接覆盖。
 
+use super::autosave::{AutosaveController, AutosaveOutcome};
 use super::save_repository::{
     LocalSaveRepository, SaveRepoError, SaveRepository, DEFAULT_SAVE_SLOT,
 };
 use sim_core::save::{decode_state_payload_at_version, encode_state_payload, SAVE_SCHEMA_VERSION};
 use sim_core::SimEngine;
+use sim_protocol::save::SaveMetadata;
 use sim_protocol::types::{
     check_safe_u64, encode_overlay, BuildingInspection, CommandResult, FullSnapshot, IpcError,
     IpcErrorCode, LoadGameResponse, OverlayLayer, SaveGameResponse, SaveSlotInfo, SaveSlotStatus,
@@ -38,7 +40,7 @@ fn cleanup_repository(repository: &mut dyn SaveRepository) {
     }
 }
 
-/// 当前 Unix 时间，供手动存档写入展示元数据。
+/// 当前 Unix 时间，仅供存档写入展示元数据。
 pub fn unix_time_ms() -> Result<u64, IpcError> {
     let duration = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -52,7 +54,16 @@ pub fn unix_time_ms() -> Result<u64, IpcError> {
     })
 }
 
-fn map_save_repo_error(error: &SaveRepoError) -> IpcError {
+fn save_metadata(display_version: &str, saved_at_unix_ms: u64) -> Result<SaveMetadata, IpcError> {
+    Ok(SaveMetadata {
+        city_name: "格城".into(),
+        updated_at: check_safe_u64(saved_at_unix_ms)?,
+        display_version: display_version.into(),
+        map_preset: "plain".into(),
+    })
+}
+
+pub(crate) fn map_save_repo_error(error: &SaveRepoError) -> IpcError {
     let code = match error {
         SaveRepoError::NotFound => IpcErrorCode::SaveNotFound,
         SaveRepoError::InvalidSlot => IpcErrorCode::InvalidArgument,
@@ -100,6 +111,7 @@ fn save_error_status(error: &SaveRepoError) -> (SaveSlotStatus, IpcErrorCode, bo
 pub struct SimService {
     engine: SimEngine,
     scheduler: TickScheduler,
+    autosave: AutosaveController,
     save_repository: Box<dyn SaveRepository>,
 }
 
@@ -126,7 +138,7 @@ impl SimService {
         )
     }
 
-    /// 同 `new`，但注入自定义单调时钟（倍速节拍测试用；见 `TickScheduler`）。
+    /// 同 `new`，但为倍速节拍与自动存档注入同一个单调时钟。
     pub fn new_with_clock<C: SimClock + 'static>(
         seed: [u8; 32],
         city_id: impl Into<String>,
@@ -165,9 +177,11 @@ impl SimService {
             message: e,
         })?;
         cleanup_repository(&mut repository);
+        let autosave = AutosaveController::new(&clock, &engine);
         Ok(Self {
             engine,
             scheduler: TickScheduler::new(clock),
+            autosave,
             save_repository: Box::new(repository),
         })
     }
@@ -281,20 +295,52 @@ impl SimService {
         Ok(frame)
     }
 
-    /// 把当前引擎原子提交到单槽位，并返回存档回执。
+    /// 桌面端与 HTTP 共用的壳层轮询。暂停期间也检查自动存档，写盘失败不丢帧。
+    pub fn pump(&mut self, display_version: &str) -> Result<Option<StateFrame>, IpcError> {
+        let due = self.poll_ticks_due();
+        let frame = self.advance_ticks(due)?;
+        let result =
+            self.autosave_with_metadata(|| save_metadata(display_version, unix_time_ms()?));
+        if let Err(error) = result {
+            eprintln!("[gecheng] 自动存档：{}", error.message);
+        }
+        Ok(frame)
+    }
+
+    /// 关窗确认查询。暂停期间的操作也可能推进状态序号。
+    pub fn has_unsaved_progress(&self) -> bool {
+        self.autosave.has_unsaved_progress(&self.engine)
+    }
+
+    /// 按 R6 检查自动存档。传入的 Unix 毫秒数仅用于存档展示。
+    pub fn maybe_autosave(
+        &mut self,
+        display_version: &str,
+        saved_at_unix_ms: u64,
+    ) -> Result<AutosaveOutcome, IpcError> {
+        self.autosave_with_metadata(|| save_metadata(display_version, saved_at_unix_ms))
+    }
+
+    fn autosave_with_metadata(
+        &mut self,
+        metadata: impl FnOnce() -> Result<SaveMetadata, IpcError>,
+    ) -> Result<AutosaveOutcome, IpcError> {
+        self.autosave.run_if_due(
+            self.scheduler.clock.as_ref(),
+            &self.engine,
+            self.save_repository.as_mut(),
+            metadata,
+        )
+    }
+
+    /// 把当前引擎原子提交到指定槽位，并返回存档回执。
     pub fn save_game(
         &mut self,
         slot: &str,
         display_version: &str,
         saved_at_unix_ms: u64,
     ) -> Result<SaveGameResponse, IpcError> {
-        check_safe_u64(saved_at_unix_ms)?;
-        let metadata = sim_protocol::save::SaveMetadata {
-            city_name: "格城".into(),
-            updated_at: saved_at_unix_ms,
-            display_version: display_version.into(),
-            map_preset: "plain".into(),
-        };
+        let metadata = save_metadata(display_version, saved_at_unix_ms)?;
         let receipt = self
             .save_repository
             .save(slot, &self.engine, &metadata)
@@ -311,6 +357,7 @@ impl SimService {
             hud,
         };
         response.validate_safe_integers()?;
+        self.autosave.mark_saved(&self.engine);
         Ok(response)
     }
 
@@ -435,6 +482,7 @@ impl SimService {
             snapshot,
         };
         response.validate_safe_integers()?;
+        self.autosave.mark_saved(&self.engine);
         Ok(LoadGameOutcome { response, frame })
     }
 
@@ -462,6 +510,7 @@ impl SimService {
         let speed = engine.hud_snapshot().speed;
         self.engine.replace_city(engine);
         self.scheduler.set_speed(speed);
+        self.autosave.mark_saved(&self.engine);
         Ok(self.engine.compute_state_hash())
     }
 
@@ -473,6 +522,7 @@ impl SimService {
         })?;
         self.engine.replace_city(engine);
         self.scheduler.set_speed(SimSpeed::Paused);
+        self.autosave.mark_saved(&self.engine);
         Ok(())
     }
 }

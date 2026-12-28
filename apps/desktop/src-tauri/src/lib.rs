@@ -5,6 +5,7 @@
 //! 业务与校验在 `service.rs`（可 `cargo test` 覆盖），这一层只做 Tauri 适配：
 //! 命令注册、托管状态、Channel 广播。
 
+pub mod autosave;
 pub mod save_repository;
 pub mod service;
 
@@ -46,15 +47,9 @@ impl ManagedSim {
         })
     }
 
-    /// 壳层节拍推进：按 `poll_ticks_due` 拿到期 Tick 数，交引擎推进（日结、成长），
-    /// 每批正数 Tick 递增一次 `state_seq` 出帧。切倍速与节拍都不写回放流（tech §5.3）。
+    /// 服务在同一把锁下推进到期 Tick 并检查自动存档，解锁后再广播。
     fn pump(&self) -> Option<StateFrame> {
-        let mut service = self.service.lock().ok()?;
-        let due = service.poll_ticks_due();
-        if due == 0 {
-            return None;
-        }
-        service.advance_ticks(due).ok()?
+        self.service.lock().ok()?.pump(DISPLAY_VERSION).ok()?
     }
 
     fn broadcast_frame(&self, frame: &StateFrame) {
