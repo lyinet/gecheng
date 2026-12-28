@@ -45,6 +45,8 @@ export const SCENE_COLORS = {
   groundTileDark: "#7ec074",
   groundGridLine: "rgba(56, 102, 52, 0.24)",
   groundSideDirt: 0x6d7d69,
+  terrainWater: 0x247eaa,
+  terrainMountain: 0x917e6b,
   roadFallback: 0x3b4252,
   hoverInspect: 0xfacc15,
   hoverValid: 0x22c55e,

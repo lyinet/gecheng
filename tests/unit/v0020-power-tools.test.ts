@@ -70,7 +70,7 @@ describe("燃煤电站单击和 R 旋转", () => {
     check(start, "占用");
     tiles.get(65)!.occupancy = "empty";
     tiles.get(65)!.terrain = "water";
-    check(start, "地形");
+    check(start, "水域不可建造");
   });
 
   it("按内核拒绝原因和实扣费用反馈，电站只报一次整座造价", () => {

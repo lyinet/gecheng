@@ -62,6 +62,7 @@ import {
 } from "./geometry-builder";
 import { resolvePaletteColor, SCENE_COLORS } from "./palette";
 import { UtilityVisuals } from "./power-visuals";
+import { updateTerrainIndex, type TerrainSurfaceKind } from "./terrain-visuals";
 
 export type { ViewportInteractionMode } from "./camera-controller";
 export {
@@ -69,6 +70,13 @@ export {
   pollutionOverlayStyle, landValueOverlayStyle, resolvePaletteColor,
 } from "./palette";
 export { collectOutageIcons } from "./power-visuals";
+export {
+  describeTerrain,
+  terrainSurfaceKind,
+  unbuildableTerrainHint,
+  updateTerrainIndex,
+  type TerrainSurfaceKind,
+} from "./terrain-visuals";
 export {
   FALLBACK_COM_LV1_VISUAL_SPEC,
   FALLBACK_IND_LV1_VISUAL_SPEC,
@@ -188,6 +196,12 @@ const PREVIEW_COLOR_VALID = new Color(SCENE_COLORS.hoverValid);
 const PREVIEW_COLOR_INVALID = new Color(SCENE_COLORS.hoverInvalid);
 const PREVIEW_COLOR_BULLDOZE = new Color(0xf97316);
 
+// 水面低于区划顶面（0.026），山地也低于悬停和拖拽预览（0.075 / 0.09）。
+const TERRAIN_SURFACES = {
+  water: { height: 0.008, color: new Color(SCENE_COLORS.terrainWater) },
+  mountain: { height: 0.04, color: new Color(SCENE_COLORS.terrainMountain) },
+};
+
 const ZONE_COLOR_RESIDENTIAL = new Color(getZoneTileColorHex("residential"));
 const ZONE_COLOR_COMMERCIAL = new Color(getZoneTileColorHex("commercial"));
 const ZONE_COLOR_INDUSTRIAL = new Color(getZoneTileColorHex("industrial"));
@@ -222,6 +236,11 @@ export class CityViewport {
   private readonly groundTexture: CanvasTexture | null;
   private readonly groundGeometry: BoxGeometry;
   private readonly groundMaterials: MeshLambertMaterial[];
+
+  private terrainTiles: ReadonlyMap<number, TerrainSurfaceKind> = new Map();
+  private readonly terrainGeometry = new BoxGeometry(1, 1, 1);
+  private readonly terrainMaterial = new MeshLambertMaterial();
+  private readonly terrainInstancedMesh: InstancedMesh;
 
   // 道路 16 切片实例化桶（单 InstancedMesh，1 DrawCall）
   private readonly roadAtlasTexture: CanvasTexture | null;
@@ -358,6 +377,16 @@ export class CityViewport {
     const groundMesh = new Mesh(this.groundGeometry, this.groundMaterials);
     groundMesh.position.set(MAP_WIDTH / 2, -0.4, MAP_HEIGHT / 2);
     this.scene.add(groundMesh);
+
+    this.terrainInstancedMesh = new InstancedMesh(
+      this.terrainGeometry,
+      this.terrainMaterial,
+      TILE_COUNT,
+    );
+    this.terrainInstancedMesh.count = 0;
+    this.terrainInstancedMesh.visible = false;
+    this.terrainInstancedMesh.frustumCulled = false;
+    this.scene.add(this.terrainInstancedMesh);
 
     // 16 切片道路单 InstancedMesh 桶（每实例通过 aSliceUv 偏移到 4×4 图集对应切片）
     this.roadAtlasTexture = createRoadAtlasTexture();
@@ -624,9 +653,16 @@ export class CityViewport {
     this.setOverlay("water", cells);
   }
 
-  /** 应用全量或增量地块快照并刷新道路 / 区划 / 施工脚手架 / 建筑 InstancedMesh 缓冲 */
+  /** 应用全量或增量地块快照并刷新地形 / 道路 / 区划 / 施工脚手架 / 建筑 InstancedMesh 缓冲 */
   public applyTiles(tiles: TileSnapshot[], replaceAll = false): void {
     this.utilityVisuals.applyTiles(tiles, replaceAll);
+    if (this.terrainTiles && this.terrainInstancedMesh) {
+      const terrainTiles = updateTerrainIndex(this.terrainTiles, tiles, replaceAll);
+      if (terrainTiles !== this.terrainTiles) {
+        this.terrainTiles = terrainTiles;
+        this.rebuildTerrainInstances();
+      }
+    }
     let roadDirty = false;
     let zoneDirty = false;
     let constructingDirty = false;
@@ -771,6 +807,7 @@ export class CityViewport {
     const avgMs = this.frameCount > 0 ? this.totalFrameMs / this.frameCount : 16.67;
     const p95Ms = this.computeP95FrameMs(windowSec);
     let totalInstances =
+      (this.terrainInstancedMesh?.count ?? 0) +
       (this.roadInstancedMesh?.count ?? 0) +
       (this.zoneInstancedMesh?.count ?? 0) +
       (this.constructingInstancedMesh?.count ?? 0);
@@ -814,6 +851,10 @@ export class CityViewport {
         disposedMats.add(mat);
       }
     }
+
+    this.terrainGeometry.dispose();
+    this.terrainMaterial.dispose();
+    this.terrainInstancedMesh.dispose();
 
     this.roadAtlasTexture?.dispose();
     this.roadGeometry.dispose();
@@ -934,6 +975,29 @@ export class CityViewport {
         ),
       });
     }
+  }
+
+  private rebuildTerrainInstances(): void {
+    const mesh = this.terrainInstancedMesh;
+    mesh.count = this.terrainTiles.size;
+    mesh.visible = mesh.count > 0;
+    if (!mesh.visible) return;
+
+    let instanceIndex = 0;
+    this.dummyObject.rotation.set(0, 0, 0);
+    for (const [index, kind] of this.terrainTiles) {
+      const { height, color } = TERRAIN_SURFACES[kind];
+      const x = index % MAP_WIDTH;
+      const y = Math.floor(index / MAP_WIDTH);
+      this.dummyObject.position.set(x + 0.5, height / 2, y + 0.5);
+      this.dummyObject.scale.set(1, height, 1);
+      this.dummyObject.updateMatrix();
+      mesh.setMatrixAt(instanceIndex, this.dummyObject.matrix);
+      mesh.setColorAt(instanceIndex, color);
+      instanceIndex += 1;
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
   }
 
   private rebuildZoneInstances(): void {

@@ -103,7 +103,7 @@ describe("市政水塔", () => {
     invalid("资金不足", anchor, 150_000);
     const tile = tiles.get(2)!;
     tile.terrain = "water";
-    invalid("地形不可建造");
+    invalid("水域不可建造");
     tile.terrain = "plain";
     tile.occupancy = "building";
     invalid("地块已占用");

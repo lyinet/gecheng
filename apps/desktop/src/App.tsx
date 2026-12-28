@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   CityViewport,
   computeDemandBarMetrics,
+  describeTerrain,
   expandRectTiles,
   formatGameDate,
   formatPopulation,
@@ -12,6 +13,7 @@ import {
   previewZoneCost,
   resolveSpaceToggleSpeed,
   resolveTileVisualKind,
+  unbuildableTerrainHint,
   type HoverPreviewStatus,
   type PreviewTileItem,
   type RunningSimSpeed,
@@ -46,6 +48,7 @@ import {
   createBuildInput,
   describeRejectedReason,
   flipBend,
+  formatBuildPreviewBanner,
   isFacilityTool,
   previewBulldoze,
   previewFacility,
@@ -291,9 +294,7 @@ export function evaluateLocalHover(
                 : visual.zone === "industrial"
                   ? "工业区划"
                   : "住宅区划"
-              : tile?.terrain === "water"
-                ? "水域"
-                : "空地（平原）";
+              : describeTerrain(tile?.terrain ?? "plain");
     return {
       coord,
       status: "inspect",
@@ -330,11 +331,12 @@ export function evaluateLocalHover(
       summary: `(${coord.x}, ${coord.y}) · 等待地图加载`,
     };
   }
-  if (tile.terrain !== "plain") {
+  const terrainHint = unbuildableTerrainHint(tile.terrain);
+  if (terrainHint) {
     return {
       coord,
       status: "invalid",
-      summary: `(${coord.x}, ${coord.y}) · 地形不可建造`,
+      summary: `(${coord.x}, ${coord.y}) · ${terrainHint}`,
     };
   }
   if (tile.occupancy !== "empty" || tile.zone !== null) {
@@ -496,13 +498,9 @@ export function App() {
       viewportRef.current?.setPreviewTiles(items);
 
       const baseText = `${zoneMeta.name} ${preview.buildableCount} 格 · 预计 ${formatYuan(preview.costCents)}`;
-      const bannerText = preview.affordable
-        ? baseText
-        : `${baseText} · ${formatShortfall(preview.costCents, treasuryCents)}`;
-
       setPreviewBanner({
         tool: session.tool,
-        text: bannerText,
+        text: formatBuildPreviewBanner(baseText, preview, tileCache, treasuryCents),
         insufficient: !preview.affordable,
       });
       return;

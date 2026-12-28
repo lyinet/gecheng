@@ -10,7 +10,11 @@ import {
   isInMapBounds,
   needsBulldozeConfirm,
   previewRoadCost,
+  terrainSurfaceKind,
+  unbuildableTerrainHint,
   type PreviewTileItem,
+  type RoadCostPreview,
+  type TerrainSurfaceKind,
 } from "@gecheng/renderer";
 import type {
   BendDirection,
@@ -74,6 +78,36 @@ export function rotateFacility(rotation: number, repeat = false): number {
   return repeat ? rotation : (rotation + 1) % 4;
 }
 
+function selectionTerrainHint(
+  coords: readonly TileCoord[],
+  tiles: ReadonlyMap<number, TileSnapshot>,
+): string | null {
+  let blocked: TerrainSurfaceKind | null = null;
+  for (const coord of coords) {
+    if (!isInMapBounds(coord)) continue;
+    const tile = tiles.get(coordToTileIndex(coord));
+    if (!tile) continue;
+    const kind = terrainSurfaceKind(tile);
+    if (!kind) continue;
+    if (blocked && blocked !== kind) return "水域/山地不可建造";
+    blocked = kind;
+  }
+  return blocked ? unbuildableTerrainHint(blocked) : null;
+}
+
+export function formatBuildPreviewBanner(
+  base: string,
+  preview: RoadCostPreview,
+  tiles: ReadonlyMap<number, TileSnapshot>,
+  treasuryCents: number,
+): string {
+  return [
+    base,
+    preview.affordable ? "" : formatShortfall(preview.costCents, treasuryCents),
+    selectionTerrainHint(preview.skippedTiles, tiles),
+  ].filter(Boolean).join(" · ");
+}
+
 export function previewFacility(
   tool: FacilityTool,
   anchor: TileCoord,
@@ -85,14 +119,15 @@ export function previewFacility(
   const coords = expandRectTiles(anchor, { x: anchor.x + width - 1, y: anchor.y + height - 1 });
   const insufficient = treasuryCents < cost;
   // 先判断整个占地，避免越界的 x 被换算成下一行的有效下标。
-  let reason = coords.every((coord) => isInMapBounds(coord)) ? "" : "超出地图边界";
+  let reason = coords.every((coord) => isInMapBounds(coord))
+    ? selectionTerrainHint(coords, tiles) ?? ""
+    : "超出地图边界";
   for (const coord of coords) {
     if (reason) break;
     const tile = tiles.get(coordToTileIndex(coord));
     if (!tile) reason = "等待地图加载";
     else if (tile.occupancy === "zone") reason = "地块已有区划";
     else if (tile.occupancy !== "empty" || tile.zone !== null) reason = "地块已占用";
-    else if (tile.terrain !== "plain") reason = "地形不可建造";
   }
   const text = [
     `${name} ${width}×${height} · 朝向 ${rotation * 90}°（R 旋转）`,
@@ -131,9 +166,7 @@ export function previewPath(
   const label = line ? "高压线" : "道路";
   const bendLabel = bend === "horizontal_first" ? "先横后竖" : "先竖后横";
   const base = `${label} ${preview.buildableCount} 格 · 预计 ${formatYuan(preview.costCents)} · ${bendLabel}（Tab 翻转）`;
-  const text = preview.affordable
-    ? base
-    : `${base} · ${formatShortfall(preview.costCents, treasuryCents)}`;
+  const text = formatBuildPreviewBanner(base, preview, tiles, treasuryCents);
   return { items, text, insufficient: !preview.affordable, costCents: preview.costCents };
 }
 
