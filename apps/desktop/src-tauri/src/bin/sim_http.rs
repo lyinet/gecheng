@@ -23,7 +23,9 @@ use gecheng_desktop_lib::save_repository::LocalSaveRepository;
 use gecheng_desktop_lib::service::{self, SimService, DEFAULT_CITY_SEED};
 use gecheng_desktop_lib::DISPLAY_VERSION;
 use serde_json::{json, Map, Value};
-use sim_protocol::types::{IpcErrorCode, NewCityRequest, OverlayLayer, SimCommand, SimSpeed};
+use sim_protocol::types::{
+    AdvisorQueryKind, IpcErrorCode, NewCityRequest, OverlayLayer, SimCommand, SimSpeed,
+};
 
 /// 帧环形缓冲上限（每帧只有脏地块与 HUD，2048 帧足够覆盖轮询间隙；溢出时前端跳号自愈）
 const MAX_BUFFERED_FRAMES: usize = 2048;
@@ -171,6 +173,33 @@ struct InspectRequest {
     index: i32,
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DiagnoseRequest {
+    query: AdvisorQueryKind,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DraftRequest {
+    draft_id: u64,
+}
+
+fn advisor_request<T: serde::de::DeserializeOwned, R: serde::Serialize>(
+    state: &ServerState,
+    body: &[u8],
+    handle: impl FnOnce(&mut SimService, T) -> Result<R, sim_protocol::IpcError>,
+) -> (u16, Value) {
+    let request = match serde_json::from_slice(body) {
+        Ok(req) => req,
+        Err(e) => return bad_request(&format!("顾问请求不合法: {e}")),
+    };
+    match with_service(state, |service| handle(service, request)) {
+        Ok(response) => (200, json!(response)),
+        Err(error) => error,
+    }
+}
+
 fn slot_from_body(body: &[u8]) -> Result<String, (u16, Value)> {
     let value: Value =
         serde_json::from_slice(body).map_err(|_| invalid_argument("slot 字段不合法"))?;
@@ -257,6 +286,30 @@ fn route(state: &ServerState, method: &str, raw_path: &str, body: &[u8]) -> (u16
         }
         ("POST", "/api/sim_inspect_tile") => inspect(state, body, SimService::inspect_tile),
         ("POST", "/api/sim_inspect_building") => inspect(state, body, SimService::inspect_building),
+        ("POST", "/api/advisor_diagnose") => {
+            advisor_request(state, body, |service, req: DiagnoseRequest| {
+                service.advisor_diagnose(req.query)
+            })
+        }
+        ("POST", "/api/advisor_preview_draft") => {
+            advisor_request(state, body, |service, req: DraftRequest| {
+                service.advisor_preview_draft(req.draft_id)
+            })
+        }
+        ("POST", "/api/advisor_apply_draft") => {
+            advisor_request(state, body, |service, req: DraftRequest| {
+                let outcome = service.advisor_apply_draft(req.draft_id)?;
+                if let Some(frame) = outcome.frame {
+                    state.broadcast(frame);
+                }
+                Ok(outcome.result)
+            })
+        }
+        ("POST", "/api/advisor_ignore_draft") => {
+            advisor_request(state, body, |service, req: DraftRequest| {
+                service.advisor_ignore_draft(req.draft_id)
+            })
+        }
         ("POST", "/api/sim_dispatch") => {
             let value = match json_body(true) {
                 Ok(v) => v,
@@ -279,7 +332,7 @@ fn route(state: &ServerState, method: &str, raw_path: &str, body: &[u8]) -> (u16
                     200,
                     json!({"result": outcome.result, "frame": outcome.frame}),
                 ),
-                Err(e) => e,
+                Err(e) => map_invalid_argument(e),
             }
         }
         ("POST", "/api/sim_set_speed") => {
@@ -359,7 +412,7 @@ fn route(state: &ServerState, method: &str, raw_path: &str, body: &[u8]) -> (u16
                 service.new_city(&request.city_name, &request.map_id, DISPLAY_VERSION)
             }) {
                 Ok(outcome) => outcome,
-                Err(error) => return new_slot_service_error(error),
+                Err(error) => return map_invalid_argument(error),
             };
             state.broadcast(outcome.frame);
             (200, json!(outcome.response))
@@ -373,7 +426,7 @@ fn route(state: &ServerState, method: &str, raw_path: &str, body: &[u8]) -> (u16
                 service.save_slot(&slot, DISPLAY_VERSION, service::unix_time_ms()?)
             }) {
                 Ok(response) => (200, json!(response)),
-                Err(error) => new_slot_service_error(error),
+                Err(error) => map_invalid_argument(error),
             }
         }
         ("POST", "/api/sim_load_slot") => {
@@ -395,7 +448,7 @@ fn route(state: &ServerState, method: &str, raw_path: &str, body: &[u8]) -> (u16
             };
             match with_service(state, |service| service.delete_save_slot(&slot)) {
                 Ok(response) => (200, json!(response)),
-                Err(error) => new_slot_service_error(error),
+                Err(error) => map_invalid_argument(error),
             }
         }
         ("GET", "/api/sim_has_unsaved_progress") => {
@@ -453,7 +506,7 @@ fn service_error(e: sim_protocol::types::IpcError) -> (u16, Value) {
     (status, serde_json::to_value(&e).unwrap_or(Value::Null))
 }
 
-fn new_slot_service_error(error: (u16, Value)) -> (u16, Value) {
+fn map_invalid_argument(error: (u16, Value)) -> (u16, Value) {
     if error.1.get("code") == Some(&Value::String("invalid_argument".into())) {
         (400, error.1)
     } else {
@@ -807,6 +860,99 @@ mod tests {
                 code
             );
         }
+    }
+
+    #[test]
+    fn advisor_routes_accept_only_ids_and_broadcast_one_combined_frame() {
+        let mut service = SimService::new(DEFAULT_CITY_SEED, "http-advisor").unwrap();
+        let mut city = service.engine().state().clone();
+        city.treasury_cents = 0;
+        service
+            .load_payload(&sim_core::save::encode_state_payload(&city).unwrap())
+            .unwrap();
+        let state = ServerState {
+            service: Mutex::new(service),
+            frames: Mutex::new(VecDeque::new()),
+        };
+        let diagnose = || {
+            let response = post(
+                &state,
+                "/api/advisor_diagnose",
+                json!({"query":"diagnose_bottleneck"}),
+            );
+            assert_eq!(response["drafts"][0]["rule_id"], "A01");
+            response["drafts"][0]["draft_id"].as_u64().unwrap()
+        };
+        let first = json!({"draft_id":diagnose()});
+        let id = diagnose();
+        let second = json!({"draft_id":id});
+        let preview = post(&state, "/api/advisor_preview_draft", second.clone());
+        assert_eq!(preview["status"], "pending");
+        assert_eq!(
+            preview["changes"][0],
+            json!({"field":"tax_r","before":9,"after":11})
+        );
+        assert_eq!(
+            post(&state, "/api/advisor_ignore_draft", first.clone()),
+            json!({"type":"Ignored"})
+        );
+        assert_eq!(
+            post(&state, "/api/advisor_apply_draft", first),
+            json!({"type":"Rejected","status":"ignored"})
+        );
+
+        let actions = json!({"taxes":{"residential":0}});
+        for (path, input, code) in [
+            (
+                "/api/advisor_diagnose",
+                json!({"query":"unknown"}),
+                "BadRequest",
+            ),
+            (
+                "/api/advisor_preview_draft",
+                json!({"draft_id":-1}),
+                "BadRequest",
+            ),
+            ("/api/advisor_ignore_draft", json!({}), "BadRequest"),
+            (
+                "/api/advisor_apply_draft",
+                json!({"draft_id":id,"actions":actions}),
+                "BadRequest",
+            ),
+            (
+                "/api/sim_dispatch",
+                json!({"command":{
+                    "type":"ApplyAdvisorDraft", "draft_id":id, "actions":actions
+                }}),
+                "invalid_argument",
+            ),
+        ] {
+            let (status, error) = route(&state, "POST", path, &serde_json::to_vec(&input).unwrap());
+            assert_eq!(status, 400, "{error}");
+            assert_eq!(error["code"], code);
+        }
+        assert!(state.frames_after(0).is_empty());
+        assert!(state
+            .service
+            .lock()
+            .unwrap()
+            .engine()
+            .export_replay()
+            .is_empty());
+        let applied = post(&state, "/api/advisor_apply_draft", second.clone());
+        assert_eq!(applied["type"], "Applied");
+        assert_eq!(applied["command"]["state_seq"], 1);
+        assert_eq!(
+            post(&state, "/api/advisor_apply_draft", second),
+            json!({"type":"Rejected","status":"applied"})
+        );
+        let frames = state.frames_after(0);
+        assert_eq!(frames.len(), 1);
+        assert_eq!((frames[0].hud.tax_r, frames[0].hud.budget_water), (11, 70));
+        assert_eq!(
+            state.service.lock().unwrap().engine().export_replay().len(),
+            1
+        );
     }
 
     #[test]

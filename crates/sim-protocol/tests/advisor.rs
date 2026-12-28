@@ -1,7 +1,8 @@
 use serde_json::json;
 use sim_protocol::{
-    AdvisorActionPatch, AdvisorBudgetPatch, AdvisorDiagnosis, AdvisorHighlightKind, AdvisorMode,
-    AdvisorQueryKind, AdvisorRuleHit, AdvisorTaxPatch, IpcErrorCode, MAX_SAFE_INT,
+    AdvisorActionPatch, AdvisorBudgetPatch, AdvisorDiagnosis, AdvisorDraft, AdvisorDraftField,
+    AdvisorDraftPreview, AdvisorHighlightKind, AdvisorMode, AdvisorQueryKind, AdvisorRuleHit,
+    AdvisorTaxPatch, IpcErrorCode, ReplayEntry, SimCommand, MAX_SAFE_INT,
 };
 use ts_rs::TS;
 
@@ -58,4 +59,22 @@ fn typescript_preserves_optional_patch_fields_and_safe_tick() {
         diagnosis.validate_safe_integers().unwrap_err().code,
         IpcErrorCode::UnsafeIntegerRange
     );
+}
+
+#[test]
+fn draft_fields_and_internal_replay_command_keep_their_wire_types() {
+    let declaration = AdvisorDraft::decl();
+    for field in ["draft_id", "created_tick", "expires_at_tick"] {
+        assert!(declaration.contains(&format!("{field}: number")));
+    }
+    assert!(AdvisorDraftPreview::decl().contains("draft_id: number"));
+    assert!(AdvisorDraftField::decl().contains("\"tax_r\""));
+    assert!(ReplayEntry::decl().contains("command: ReplayCommand"));
+    assert!(SimCommand::decl().contains("draft_id: number"));
+    let wire = json!({
+        "type": "ApplyAdvisorDraft", "draft_id": MAX_SAFE_INT,
+        "actions": {"taxes":{"commercial":0}, "budget":{"water":80}}
+    });
+    let command: SimCommand = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(serde_json::to_value(command).unwrap(), wire);
 }

@@ -2,6 +2,9 @@
 //!
 //! Tauri 命令只负责把参数转进来、把结果/帧转出去；业务与校验都在这里做，供单测直接覆盖。
 
+mod advisor;
+pub use advisor::AdvisorApplyOutcome;
+
 use super::autosave::{AutosaveController, AutosaveOutcome};
 use super::save_repository::{
     classify_slot, fallback_from_autosaves, find_fallback_autosave, FallbackCandidate,
@@ -11,13 +14,14 @@ use sim_core::save::{decode_state_payload_at_version, encode_state_payload, SAVE
 use sim_core::{preset_maps, SimEngine};
 use sim_protocol::save::SaveMetadata;
 use sim_protocol::types::{
-    check_safe_u64, encode_overlay, BuildingInspection, CommandResult, DeleteSlotResponse,
-    FallbackCandidate as ProtocolFallbackCandidate, FullSnapshot, IpcError, IpcErrorCode,
-    LoadGameResponse, MapPresetInfo, NewCityResponse, OverlayLayer, SaveGameResponse, SaveSlotInfo,
-    SaveSlotList as ProtocolSaveSlotList, SaveSlotStatus, SimCommand, SimSpeed,
+    check_safe_u64, encode_overlay, AdvisorDraft, BuildingInspection, CommandResult,
+    DeleteSlotResponse, FallbackCandidate as ProtocolFallbackCandidate, FullSnapshot, IpcError,
+    IpcErrorCode, LoadGameResponse, MapPresetInfo, NewCityResponse, OverlayLayer, SaveGameResponse,
+    SaveSlotInfo, SaveSlotList as ProtocolSaveSlotList, SaveSlotStatus, SimCommand, SimSpeed,
     SlotLoadError as ProtocolSlotLoadError, StateFrame, TileInspection, TILE_COUNT,
 };
 use std::{
+    collections::BTreeMap,
     path::PathBuf,
     sync::atomic::{AtomicU64, Ordering},
     time::{Instant, SystemTime, UNIX_EPOCH},
@@ -113,6 +117,8 @@ fn save_error_status(error: &SaveRepoError) -> (SaveSlotStatus, IpcErrorCode, bo
 /// 模拟服务：持有引擎，负责入参校验、执行、状态帧产出。
 pub struct SimService {
     engine: SimEngine,
+    advisor_drafts: BTreeMap<u64, AdvisorDraft>,
+    last_draft_id: u64,
     scheduler: TickScheduler,
     autosave: AutosaveController,
     save_repository: Box<dyn SaveRepository>,
@@ -325,6 +331,8 @@ impl SimService {
         let autosave = AutosaveController::new(&clock, &engine);
         Ok(Self {
             engine,
+            advisor_drafts: BTreeMap::new(),
+            last_draft_id: 0,
             scheduler: TickScheduler::new(clock),
             autosave,
             save_repository: Box::new(repository),
@@ -340,6 +348,12 @@ impl SimService {
     /// 只读引擎（测试与壳层断言用）。
     pub fn engine(&self) -> &SimEngine {
         &self.engine
+    }
+
+    /// 仅在成功切城时清表。保留服务级 ID 计数，防止迟到的旧确认命中新草案。
+    fn replace_city(&mut self, engine: SimEngine) {
+        self.engine.replace_city(engine);
+        self.advisor_drafts.clear();
     }
 
     /// 全量快照（启动初始化与 `state_seq` 失步兜底）。`display_version` 由调用方从构建期注入。
@@ -391,13 +405,18 @@ impl SimService {
         Ok(encode_overlay(self.engine.city_epoch(), seq, &tiles))
     }
 
-    /// 提交玩家指令。
-    ///
-    /// 执行前把指令里所有跨 IPC 整数过一遍 `±(2^53-1)` 边界（D-T-02）：越界直接
-    /// 返回 `IpcError { code: UnsafeIntegerRange }`，不进内核、不改状态。
+    /// 玩家指令只带 i32/u8，含 64 位草案 ID 和效果的内部指令不能经此入口提交。
     pub fn dispatch(&mut self, command: SimCommand) -> Result<DispatchOutcome, IpcError> {
-        validate_command_safe_integers(&command)?;
+        if matches!(command, SimCommand::ApplyAdvisorDraft { .. }) {
+            return Err(IpcError {
+                code: IpcErrorCode::InvalidArgument,
+                message: "顾问草案只能通过草案 ID 确认".into(),
+            });
+        }
+        self.execute_command(command)
+    }
 
+    fn execute_command(&mut self, command: SimCommand) -> Result<DispatchOutcome, IpcError> {
         let prev_seq = self.engine.state_seq();
         let (result, dirty_tiles) = self.engine.apply_command(command);
         result.validate_safe_integers()?;
@@ -555,7 +574,7 @@ impl SimService {
         let preview = next.full_snapshot(display_version);
         preview.validate_safe_integers()?;
 
-        self.engine.replace_city(next);
+        self.replace_city(next);
         self.scheduler.set_speed(SimSpeed::Paused);
         let snapshot = self.full_snapshot(display_version)?;
         let frame = StateFrame {
@@ -712,7 +731,7 @@ impl SimService {
         let preview = save.engine.full_snapshot(display_version);
         preview.validate_safe_integers()?;
 
-        self.engine.replace_city(save.engine);
+        self.replace_city(save.engine);
         self.scheduler.set_speed(speed);
 
         let snapshot = self.full_snapshot(display_version)?;
@@ -759,7 +778,7 @@ impl SimService {
             message: e,
         })?;
         let speed = engine.hud_snapshot().speed;
-        self.engine.replace_city(engine);
+        self.replace_city(engine);
         self.scheduler.set_speed(speed);
         self.autosave.mark_saved(&self.engine);
         Ok(self.engine.compute_state_hash())
@@ -771,7 +790,7 @@ impl SimService {
             code: IpcErrorCode::InternalError,
             message: e,
         })?;
-        self.engine.replace_city(engine);
+        self.replace_city(engine);
         self.scheduler.set_speed(SimSpeed::Paused);
         self.autosave.mark_saved(&self.engine);
         Ok(())
@@ -865,17 +884,6 @@ impl TickScheduler {
         self.remainder_ms = budget % interval;
         budget / interval
     }
-}
-
-/// 校验指令里所有 u64/i64 类字段在跨越 IPC 的 JS 安全整数范围内（D-T-02）。
-///
-/// 当前 `SimCommand` 只带坐标（i32）与税率/拨款（u8），都不越界；将来加入带 `u64` 计数的
-/// 指令时，在这里补 `check_safe_u64`，与 `CommandResult::validate_safe_integers` 对称。
-fn validate_command_safe_integers(command: &SimCommand) -> Result<(), IpcError> {
-    // 占位守卫：后续指令带 64 位参数（如闸门入参、提案 ID）时在此校验。
-    // 现在保留对结果结构对称的入口，避免后续漏检。
-    let _ = command;
-    Ok(())
 }
 
 /// 校验外部传入的订阅 ID（来自前端，来自 JS number，转成 u64 后需在安全范围内）。

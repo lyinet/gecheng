@@ -1,4 +1,8 @@
 import {
+  type AdvisorDraftPreview,
+  type AdvisorDraftResult,
+  type AdvisorQueryKind,
+  type AdvisorResponse,
   type BuildingInspection,
   type CommandResult,
   type DeleteSlotResponse,
@@ -14,9 +18,14 @@ import {
   type SaveGameResponse,
   type SaveSlotInfo,
   type TileInspection,
+  assertDraftId,
   assertOverlayLayer,
+  assertPlayerCommand,
   assertTileIndex,
   parseOverlay,
+  validateAdvisorPreview,
+  validateAdvisorResponse,
+  validateAdvisorResult,
   validateBuildingInspection,
   validateTileInspection,
   type SimBridge,
@@ -106,12 +115,44 @@ export class HttpSimBridge implements SimBridge {
   }
 
   public async dispatch(command: SimCommand): Promise<CommandResult> {
+    assertPlayerCommand(command);
     this.stats.invokeCount += 1;
     this.stats.dispatchCount += 1;
     const response = await this.post<DispatchResponse>("/api/sim_dispatch", { command });
     const result = validateCommandResultSafeIntegers(response.result);
     // 服务端已把帧放入帧缓冲，subscribeState 的轮询会按 seq 顺序送达（同一条路径，不重复直推）
     return result;
+  }
+
+  public async advisorDiagnose(query: AdvisorQueryKind): Promise<AdvisorResponse> {
+    this.stats.invokeCount += 1;
+    return validateAdvisorResponse(
+      await this.post<AdvisorResponse>("/api/advisor_diagnose", { query }),
+    );
+  }
+
+  public async advisorPreviewDraft(draftId: number): Promise<AdvisorDraftPreview> {
+    assertDraftId(draftId);
+    this.stats.invokeCount += 1;
+    return validateAdvisorPreview(
+      await this.post<AdvisorDraftPreview>("/api/advisor_preview_draft", { draft_id: draftId }),
+    );
+  }
+
+  public async advisorApplyDraft(draftId: number): Promise<AdvisorDraftResult> {
+    assertDraftId(draftId);
+    this.stats.invokeCount += 1;
+    return validateAdvisorResult(
+      await this.post<AdvisorDraftResult>("/api/advisor_apply_draft", { draft_id: draftId }),
+    );
+  }
+
+  public async advisorIgnoreDraft(draftId: number): Promise<AdvisorDraftResult> {
+    assertDraftId(draftId);
+    this.stats.invokeCount += 1;
+    return validateAdvisorResult(
+      await this.post<AdvisorDraftResult>("/api/advisor_ignore_draft", { draft_id: draftId }),
+    );
   }
 
   public async setSpeed(speed: SimSpeed): Promise<StateFrame> {

@@ -3,8 +3,10 @@ use std::path::PathBuf;
 
 use sim_protocol::save::{ENGINE_RULES_VERSION, SAVE_SCHEMA_VERSION};
 use sim_protocol::types::{
-    AdvisorActionCard, AdvisorActionPatch, AdvisorBudgetPatch, AdvisorDiagnosis, AdvisorHighlight,
-    AdvisorHighlightKind, AdvisorMode, AdvisorQueryKind, AdvisorRuleHit, AdvisorTaxPatch,
+    AdvisorActionCard, AdvisorActionPatch, AdvisorBudgetPatch, AdvisorDiagnosis, AdvisorDraft,
+    AdvisorDraftChange, AdvisorDraftField, AdvisorDraftPreview, AdvisorDraftResult,
+    AdvisorDraftStatus, AdvisorFinanceActions, AdvisorHighlight, AdvisorHighlightKind, AdvisorMode,
+    AdvisorQueryKind, AdvisorResponse, AdvisorRuleHit, AdvisorTaxPatch, ADVISOR_DRAFT_TICKS,
 };
 use sim_protocol::types::{
     AiMode, BendDirection, BuildingInspection, BuildingPowerInspection, BuildingWaterInspection,
@@ -38,6 +40,14 @@ fn build_generated_ts() -> String {
         AdvisorActionCard::decl(),
         AdvisorRuleHit::decl(),
         AdvisorDiagnosis::decl(),
+        AdvisorFinanceActions::decl(),
+        AdvisorDraftStatus::decl(),
+        AdvisorDraft::decl(),
+        AdvisorResponse::decl(),
+        AdvisorDraftField::decl(),
+        AdvisorDraftChange::decl(),
+        AdvisorDraftPreview::decl(),
+        AdvisorDraftResult::decl(),
         TerrainKind::decl(),
         ZoneKind::decl(),
         TileOccupancy::decl(),
@@ -70,6 +80,7 @@ fn build_generated_ts() -> String {
         SaveGameResponse::decl(),
         LoadGameResponse::decl(),
         SimCommand::decl(),
+        r#"type SimCommand = Exclude<ReplayCommand, { type: "ApplyAdvisorDraft" }>;"#.into(),
         TileRejectReason::decl(),
         RejectedTile::decl(),
         CommandErrorCode::decl(),
@@ -89,6 +100,9 @@ fn build_generated_ts() -> String {
     ));
     out.push_str(&format!(
         "export const TILE_COUNT = {TILE_COUNT} as const;\n"
+    ));
+    out.push_str(&format!(
+        "export const ADVISOR_DRAFT_TICKS = {ADVISOR_DRAFT_TICKS} as const;\n"
     ));
     out.push_str(&format!(
         "export const OVERLAY_HEADER_BYTES = {OVERLAY_HEADER_BYTES} as const;\n\

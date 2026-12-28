@@ -19,7 +19,7 @@
 
 Gecheng is a lightweight city builder for macOS. Lay roads, zone districts and connect utilities on a 64×64 map to give residents homes and jobs. At the end of each month, review the budget and use the pollution and land value layers to find neighborhoods that need attention.
 
-> **In development. No installer has been released yet.** The package version in [`VERSION`](VERSION) remains `0.0.1.0`. You can play from source. The current development milestone is **`0.0.10.0` (population milestones and AI buildings)**.
+> **In development. No installer has been released yet.** The package version in [`VERSION`](VERSION) remains `0.0.1.0`. You can play from source. The latest completed milestone is **`0.0.10.0` (population milestones and AI buildings)**. **`0.0.11.0` (AI advisor, local rules)** is in progress: slice 1 added the advisor protocol and local diagnosis rules A01–A20, and slice 2 added draft registration, single-use confirmation, ignore, expiry after 3 game months (900 ticks), invalidation when the city changes, and replay recording. The advisor entry and action cards come in later slices.
 
 ## Features
 
@@ -38,7 +38,7 @@ Status reflects the current source tree. To see why a home hasn't upgraded, open
 | Population milestones | [`0.0.10.0`](docs/ipc-v0.0.10.0.md) At month-end, reaching 100, 300, 800 and 1,500 residents triggers MS1–MS4. A banner lists each new grant and reward. The completed starter checklist shows the next population target. | ✅ Implemented |
 | Compute centers | Unlock at 300 residents. For a full month of operation, the first center earns ¥1,500 in AI surtax, the second ¥1,050 and each additional center ¥750. Upkeep continues during outages. | ✅ Implemented |
 | AI automated factories | Unlock at 800 residents. Each operating factory adds 10 jobs and displaces up to 60 industrial jobs. Compare raw industrial jobs, displaced jobs and effective citywide jobs with unemployment in the inspector. | ✅ Implemented |
-| AI advisor | Review budget advice and approve actions before they run. Local rules determine the numbers, with optional language models for wording later. | Planned |
+| AI advisor | Review budget advice and approve actions before they run. Local rules determine the numbers, with optional language models for wording later. | 🚧 In progress (`0.0.11.0` slices 1–2: local diagnosis rules A01–A20, plus draft registration, confirmation and ignore in the shell; the advisor UI is not wired yet) |
 | Saves | [`0.0.7.0`](docs/ipc-v0.0.7.0.md) provides three manual slots, `slot-1..slot-3`, autosaves every five minutes, skips unchanged progress and keeps up to five autosaves. A corrupt save offers an explicit “Restore latest autosave” fallback, and unsaved progress triggers close confirmation. The [`0.0.6.0`](docs/ipc-v0.0.6.0.md) single-slot interface remains compatible. | ✅ Implemented |
 
 Design goals include offline play, zero telemetry and an installer under 25 MB. The city uses a fixed isometric view and procedurally generated buildings.
@@ -51,7 +51,7 @@ The [full roadmap](docs/roadmap.md) includes acceptance criteria for each milest
 | :--- | :--- | :--- | :--- |
 | Core loop | 0.0.0.1–0.0.0.4 | ✅ Done | Roads, housing, residents and monthly taxes |
 | Subsystems | 0.0.1.0–0.0.10.0 | ✅ Implemented | Commerce, industry, jobs, utilities, finance, environment, happiness, multiple-slot manual save/load, autosave, corrupt-save recovery, the launch lobby, preset maps, heatmaps, alerts, the starter checklist, population milestones and AI buildings. |
-| Local AI rules | 0.0.11.0–0.0.12.0 | Planned | Advisor, citizen reactions and council proposals |
+| Local AI rules | 0.0.11.0–0.0.12.0 | 🚧 In progress | Advisor (`0.0.11.0` backend slices 1–2 done), citizen reactions and council proposals |
 | Language models | 0.0.13.0–0.0.13.1 | Planned | Optional OpenAI-compatible endpoints with a local template fallback |
 | Polish & playtest prep | 0.0.14.0–0.0.14.2 | Planned | Local playtest stats, diagnostic exports, balance, visuals and controls |
 | MVP test release | 0.1.0.0 | Planned | Distribute a macOS arm64 installer to early testers once all checks pass |

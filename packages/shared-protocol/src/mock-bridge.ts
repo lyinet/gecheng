@@ -1,4 +1,9 @@
 import type {
+  AdvisorDraft,
+  AdvisorDraftPreview,
+  AdvisorDraftResult,
+  AdvisorQueryKind,
+  AdvisorResponse,
   BuildingInspection,
   CommandResult,
   ConditionAlert,
@@ -24,6 +29,7 @@ import type {
   TileSnapshot,
 } from "./generated";
 import {
+  ADVISOR_DRAFT_TICKS,
   MAP_HEIGHT,
   MAP_WIDTH,
   OVERLAY_HEADER_BYTES,
@@ -34,10 +40,13 @@ import {
   TILE_FLAG_NO_WATER,
 } from "./generated";
 import {
+  assertDraftId,
   assertOverlayLayer,
+  assertPlayerCommand,
   assertSafeInteger,
   assertTileIndex,
   parseOverlay,
+  validateAdvisorResponse,
   validateBuildingInspection,
   validateLoadGameResponseSafeIntegers,
   validateSaveGameResponseSafeIntegers,
@@ -51,6 +60,7 @@ import {
   type SimBridge,
   type Unsubscribe,
 } from "./bridge";
+import { mockAdvisorItems, mockDraftChanges } from "./mock-advisor";
 
 /** 默认开局国库：¥50,000（单位：分，仅用于场景初始快照注入） */
 const DEFAULT_TREASURY_CENTS = 5_000_000;
@@ -306,6 +316,8 @@ export class MockSimBridge implements SimBridge {
   private cityEpoch = 1;
   private stateSeq = 0;
   private commandSeq = 0;
+  private readonly advisorDrafts = new Map<number, AdvisorDraft>();
+  private lastDraftId = 0;
   private overlayRev = 0;
   private speed: SimSpeed = "paused";
   private hud: HudSnapshot;
@@ -380,6 +392,7 @@ export class MockSimBridge implements SimBridge {
         this.cityName = "格城";
         this.mapId = "plain";
         this.cityEpoch = resetOpts?.cityEpoch ?? this.cityEpoch + 1;
+        this.advisorDrafts.clear();
         this.stateSeq = 0;
         this.commandSeq = 0;
         this.overlayRev = 0;
@@ -423,6 +436,7 @@ export class MockSimBridge implements SimBridge {
   }
 
   private emitFrame(frame: StateFrame): StateFrame {
+    if (frame.city_epoch !== this.cityEpoch) this.advisorDrafts.clear();
     this.cityEpoch = frame.city_epoch;
     this.stateSeq = frame.state_seq;
     this.overlayRev = frame.overlay_rev;
@@ -451,6 +465,7 @@ export class MockSimBridge implements SimBridge {
     this.cityName = cityName;
     this.mapId = request.map_id;
     this.cityEpoch = assertSafeInteger(this.cityEpoch + 1, "NewCityResponse.snapshot.city_epoch");
+    this.advisorDrafts.clear();
     this.stateSeq = 0;
     this.commandSeq = 0;
     this.overlayRev = 0;
@@ -608,6 +623,7 @@ export class MockSimBridge implements SimBridge {
     this.mapId = saved.mapId;
     this.displayVersion = saved.displayVersion;
     this.cityEpoch = assertSafeInteger(this.cityEpoch + 1, "LoadGameResponse.snapshot.city_epoch");
+    this.advisorDrafts.clear();
     this.stateSeq = 0;
     this.commandSeq = saved.commandSeq;
     this.overlayRev = 0;
@@ -787,7 +803,90 @@ export class MockSimBridge implements SimBridge {
     };
   }
 
+  async advisorDiagnose(query: AdvisorQueryKind): Promise<AdvisorResponse> {
+    const items = mockAdvisorItems(this.hud);
+    const drafts: AdvisorDraft[] = [];
+    const tick = this.hud.tick;
+    for (const { action, rule_id } of items) {
+      if (action?.patch.type !== "AdjustFinances") continue;
+      const { taxes, budget } = action.patch;
+      drafts.push({
+        draft_id: this.lastDraftId + drafts.length + 1,
+        city_epoch: this.cityEpoch,
+        created_tick: tick,
+        expires_at_tick: tick + ADVISOR_DRAFT_TICKS,
+        rule_id,
+        label: action.label,
+        actions: { ...(taxes && { taxes }), ...(budget && { budget }) },
+        status: "pending",
+      });
+    }
+    const response = validateAdvisorResponse({
+      city_epoch: this.cityEpoch,
+      diagnosis: {
+        mode: "local_rules", query, state_tick: tick, items,
+        summary: items.map((item) => item.summary).join("。"),
+      },
+      drafts,
+    });
+    // 与 IPC 一样隔离返回值，调用方修改卡片不能改写已登记的目标。
+    for (const draft of drafts) this.advisorDrafts.set(draft.draft_id, structuredClone(draft));
+    this.lastDraftId += drafts.length;
+    return response;
+  }
+
+  private draftPreview(draftId: number): AdvisorDraftPreview {
+    assertDraftId(draftId);
+    const draft = this.advisorDrafts.get(draftId);
+    if (!draft || draft.city_epoch !== this.cityEpoch) {
+      return { draft_id: draftId, status: "invalid", changes: [] };
+    }
+    if (draft.status === "pending" && this.hud.tick >= draft.expires_at_tick) {
+      draft.status = "expired";
+    }
+    return {
+      draft_id: draftId,
+      status: draft.status,
+      changes: mockDraftChanges(draft.actions, this.hud),
+    };
+  }
+
+  async advisorPreviewDraft(draftId: number): Promise<AdvisorDraftPreview> {
+    return this.draftPreview(draftId);
+  }
+
+  async advisorApplyDraft(draftId: number): Promise<AdvisorDraftResult> {
+    const { status, changes } = this.draftPreview(draftId);
+    if (status !== "pending") return { type: "Rejected", status };
+    const changed = changes.some(({ before, after }) => before !== after);
+    const commandId = assertSafeInteger(this.commandSeq + 1, "CommandResult.command_id");
+    const seq = assertSafeInteger(this.stateSeq + Number(changed), "CommandResult.state_seq");
+    // 检查和消费之间不 await，订阅者收到帧时草案也已消费。
+    this.advisorDrafts.get(draftId)!.status = "applied";
+    this.commandSeq = commandId;
+    const command: CommandResult = {
+      ok: true, command_id: commandId, city_epoch: this.cityEpoch, state_seq: seq,
+      accepted_tiles: [], rejected_tiles: [], total_cost_cents: 0, error: null,
+    };
+    if (changed) {
+      const hud = { ...this.hud };
+      for (const { field, after } of changes) hud[field] = after;
+      this.emitFrame({
+        city_epoch: this.cityEpoch, state_seq: seq, hud, dirty_tiles: [], overlay_rev: this.overlayRev,
+      });
+    }
+    return { type: "Applied", command };
+  }
+
+  async advisorIgnoreDraft(draftId: number): Promise<AdvisorDraftResult> {
+    const { status } = this.draftPreview(draftId);
+    if (status !== "pending") return { type: "Rejected", status };
+    this.advisorDrafts.get(draftId)!.status = "ignored";
+    return { type: "Ignored" };
+  }
+
   async dispatch(command: SimCommand): Promise<CommandResult> {
+    assertPlayerCommand(command);
     if (this.nextOverride !== null) {
       const override = this.nextOverride;
       this.nextOverride = null;

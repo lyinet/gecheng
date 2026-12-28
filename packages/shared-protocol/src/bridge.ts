@@ -1,5 +1,10 @@
 import type {
+  AdvisorDraftPreview,
+  AdvisorDraftResult,
+  AdvisorQueryKind,
+  AdvisorResponse,
   BuildingInspection,
+  CommandErrorCode,
   CommandResult,
   DeleteSlotResponse,
   FallbackCandidate,
@@ -11,6 +16,7 @@ import type {
   NewCityRequest,
   NewCityResponse,
   OverlayLayer,
+  ReplayCommand,
   SaveGameResponse,
   SaveSlotList,
   SaveSlotInfo,
@@ -38,6 +44,10 @@ export interface SimBridge {
   inspectBuilding(index: number): Promise<BuildingInspection | null>;
   getOverlay(layer: OverlayLayer): Promise<OverlaySnapshot>;
   dispatch(command: SimCommand): Promise<CommandResult>;
+  advisorDiagnose(query: AdvisorQueryKind): Promise<AdvisorResponse>;
+  advisorPreviewDraft(draftId: number): Promise<AdvisorDraftPreview>;
+  advisorApplyDraft(draftId: number): Promise<AdvisorDraftResult>;
+  advisorIgnoreDraft(draftId: number): Promise<AdvisorDraftResult>;
   setSpeed(speed: SimSpeed): Promise<StateFrame>;
   saveGame(): Promise<SaveGameResponse>;
   loadGame(): Promise<LoadGameResponse>;
@@ -160,6 +170,38 @@ export function assertSafeInteger(value: number, fieldName: string): number {
     throw new RangeError(`字段 ${fieldName} 的值 ${String(value)} 超出安全整数范围`);
   }
   return value;
+}
+
+export function assertPlayerCommand(command: ReplayCommand): void {
+  if (command.type === "ApplyAdvisorDraft") {
+    throw new TypeError("顾问草案只能通过草案 ID 确认");
+  }
+}
+
+export function assertDraftId(draftId: number): void {
+  assertSafeInteger(draftId, "AdvisorDraft.draft_id");
+  if (draftId < 0) throw new RangeError("草案 ID 不能为负");
+}
+
+export function validateAdvisorResponse(response: AdvisorResponse): AdvisorResponse {
+  assertSafeInteger(response.diagnosis.state_tick, "AdvisorDiagnosis.state_tick");
+  for (const draft of response.drafts) {
+    assertDraftId(draft.draft_id);
+    assertSafeInteger(draft.created_tick, "AdvisorDraft.created_tick");
+    assertSafeInteger(draft.expires_at_tick, "AdvisorDraft.expires_at_tick");
+  }
+  return response;
+}
+
+export function validateAdvisorPreview(preview: AdvisorDraftPreview): AdvisorDraftPreview {
+  assertDraftId(preview.draft_id);
+  return preview;
+}
+
+export function validateAdvisorResult(result: AdvisorDraftResult): AdvisorDraftResult {
+  if (result.type === "Applied") validateCommandResultSafeIntegers(result.command);
+  if (result.type === "CommandRejected") validateCommandErrorSafeIntegers(result.error);
+  return result;
 }
 
 export function validateSaveSlotInfoSafeIntegers(info: SaveSlotInfo): SaveSlotInfo {
@@ -335,16 +377,18 @@ export function validateStateFrameSafeIntegers(frame: StateFrame): StateFrame {
   return frame;
 }
 
-/**
- * 复核 CommandResult 内所有 64 位整数字段
- */
+function validateCommandErrorSafeIntegers(error: CommandErrorCode | null): void {
+  if (error?.type === "InsufficientFunds") {
+    assertSafeInteger(error.needed_cents, "CommandErrorCode.needed_cents");
+    assertSafeInteger(error.available_cents, "CommandErrorCode.available_cents");
+  }
+}
+
+/** 复核 CommandResult 内所有 64 位整数字段 */
 export function validateCommandResultSafeIntegers(result: CommandResult): CommandResult {
   assertSafeInteger(result.command_id, "CommandResult.command_id");
   assertSafeInteger(result.state_seq, "CommandResult.state_seq");
   assertSafeInteger(result.total_cost_cents, "CommandResult.total_cost_cents");
-  if (result.error && result.error.type === "InsufficientFunds") {
-    assertSafeInteger(result.error.needed_cents, "CommandErrorCode.needed_cents");
-    assertSafeInteger(result.error.available_cents, "CommandErrorCode.available_cents");
-  }
+  validateCommandErrorSafeIntegers(result.error);
   return result;
 }

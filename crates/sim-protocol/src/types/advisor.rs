@@ -1,9 +1,9 @@
-//! 市政顾问的只读诊断结果（sim-rules §10.3）。不包含待确认草案的会话状态。
+//! 市政顾问的只读诊断结果（sim-rules §10.3）和壳层草案协议（tech-architecture §5.3）。
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::{check_safe_u64, IpcError};
+use super::{check_safe_u64, CommandErrorCode, CommandResult, IpcError};
 
 /// 本地模式的三个快捷问题（D-G-21）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -120,4 +120,87 @@ impl AdvisorDiagnosis {
         check_safe_u64(self.state_tick)?;
         Ok(())
     }
+}
+
+/// G-T4，按实际运行的 Tick 计算，达到上界即过期。
+pub const ADVISOR_DRAFT_TICKS: u64 = 900;
+
+/// 内部指令只携带这两种确定的目标补丁，不能嵌入高亮或任意 SimCommand。
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct AdvisorFinanceActions {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub taxes: Option<AdvisorTaxPatch>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub budget: Option<AdvisorBudgetPatch>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum AdvisorDraftStatus {
+    Pending,
+    Applied,
+    Ignored,
+    Expired,
+    /// 未登记或属于已切走的城市。
+    Invalid,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct AdvisorDraft {
+    #[ts(type = "number")]
+    pub draft_id: u64,
+    pub city_epoch: u32,
+    #[ts(type = "number")]
+    pub created_tick: u64,
+    #[ts(type = "number")]
+    pub expires_at_tick: u64,
+    pub rule_id: String,
+    pub label: String,
+    pub actions: AdvisorFinanceActions,
+    pub status: AdvisorDraftStatus,
+}
+
+/// 通过 rule_id 关联原始诊断中的动作卡。纯定位和提示没有草案。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct AdvisorResponse {
+    pub city_epoch: u32,
+    pub diagnosis: AdvisorDiagnosis,
+    pub drafts: Vec<AdvisorDraft>,
+}
+
+/// 与 HUD 的字段名一致，数值单位为百分数。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum AdvisorDraftField {
+    TaxR,
+    TaxC,
+    TaxI,
+    BudgetPower,
+    BudgetWater,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct AdvisorDraftChange {
+    pub field: AdvisorDraftField,
+    pub before: u8,
+    pub after: u8,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct AdvisorDraftPreview {
+    #[ts(type = "number")]
+    pub draft_id: u64,
+    pub status: AdvisorDraftStatus,
+    pub changes: Vec<AdvisorDraftChange>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "type")]
+pub enum AdvisorDraftResult {
+    Applied { command: CommandResult },
+    Ignored,
+    Rejected { status: AdvisorDraftStatus },
+    CommandRejected { error: CommandErrorCode },
 }

@@ -4,6 +4,7 @@
 export const MAP_WIDTH = 64 as const;
 export const MAP_HEIGHT = 64 as const;
 export const TILE_COUNT = 4096 as const;
+export const ADVISOR_DRAFT_TICKS = 900 as const;
 export const OVERLAY_HEADER_BYTES = 12 as const;
 export const POWER_OVERLAY_NONE = 0 as const;
 export const POWER_OVERLAY_UNPOWERED = 64 as const;
@@ -60,6 +61,22 @@ export type AdvisorDiagnosis = { mode: AdvisorMode, query: AdvisorQueryKind, sum
  * 按规则优先级排列，最多三条。
  */
 items: Array<AdvisorRuleHit>, state_tick: number, };
+
+export type AdvisorFinanceActions = { taxes?: AdvisorTaxPatch, budget?: AdvisorBudgetPatch, };
+
+export type AdvisorDraftStatus = "pending" | "applied" | "ignored" | "expired" | "invalid";
+
+export type AdvisorDraft = { draft_id: number, city_epoch: number, created_tick: number, expires_at_tick: number, rule_id: string, label: string, actions: AdvisorFinanceActions, status: AdvisorDraftStatus, };
+
+export type AdvisorResponse = { city_epoch: number, diagnosis: AdvisorDiagnosis, drafts: Array<AdvisorDraft>, };
+
+export type AdvisorDraftField = "tax_r" | "tax_c" | "tax_i" | "budget_power" | "budget_water";
+
+export type AdvisorDraftChange = { field: AdvisorDraftField, before: number, after: number, };
+
+export type AdvisorDraftPreview = { draft_id: number, status: AdvisorDraftStatus, changes: Array<AdvisorDraftChange>, };
+
+export type AdvisorDraftResult = { "type": "Applied", command: CommandResult, } | { "type": "Ignored" } | { "type": "Rejected", status: AdvisorDraftStatus, } | { "type": "CommandRejected", error: CommandErrorCode, };
 
 export type TerrainKind = "plain" | "water" | "mountain";
 
@@ -335,7 +352,9 @@ export type SaveGameResponse = { slot: string, city_id: string, revision: number
 
 export type LoadGameResponse = { slot: string, city_id: string, revision: number, tick: number, saved_at_unix_ms: number, snapshot: FullSnapshot, };
 
-export type SimCommand = { "type": "PlaceRoadPath", start: TileCoord, end: TileCoord, bend: BendDirection, } | { "type": "PlacePowerLinePath", start: TileCoord, end: TileCoord, bend: BendDirection, } | { "type": "PlaceZoneRect", zone: ZoneKind, start: TileCoord, end: TileCoord, } | { "type": "BulldozeRect", start: TileCoord, end: TileCoord, } | { "type": "PlaceBuilding", def_id: string, anchor: TileCoord, rotation: number, } | { "type": "SetTaxRates", r: number | null, c: number | null, i: number | null, } | { "type": "SetBudget", power: number | null, water: number | null, } | { "type": "AcceptEmergencyAid" };
+export type ReplayCommand = { "type": "PlaceRoadPath", start: TileCoord, end: TileCoord, bend: BendDirection, } | { "type": "PlacePowerLinePath", start: TileCoord, end: TileCoord, bend: BendDirection, } | { "type": "PlaceZoneRect", zone: ZoneKind, start: TileCoord, end: TileCoord, } | { "type": "BulldozeRect", start: TileCoord, end: TileCoord, } | { "type": "PlaceBuilding", def_id: string, anchor: TileCoord, rotation: number, } | { "type": "SetTaxRates", r: number | null, c: number | null, i: number | null, } | { "type": "SetBudget", power: number | null, water: number | null, } | { "type": "AcceptEmergencyAid" } | { "type": "ApplyAdvisorDraft", draft_id: number, actions: AdvisorFinanceActions, };
+
+export type SimCommand = Exclude<ReplayCommand, { type: "ApplyAdvisorDraft" }>;
 
 export type TileRejectReason = "out_of_bounds" | "invalid_terrain" | "occupied" | "locked" | "unknown_def" | "nothing_to_bulldoze" | "not_supported_in_version";
 
@@ -353,4 +372,4 @@ export type IpcErrorCode = "invalid_argument" | "unsafe_integer_range" | "sim_th
 
 export type IpcError = { code: IpcErrorCode, message: string, };
 
-export type ReplayEntry = { tick: number, command_seq: number, command: SimCommand, };
+export type ReplayEntry = { tick: number, command_seq: number, command: ReplayCommand, };

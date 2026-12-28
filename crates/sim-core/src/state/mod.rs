@@ -26,10 +26,11 @@ use crate::preset_maps;
 use crate::rng::{DeterministicRng, RngState};
 use crate::water::{self, WaterGrid};
 use sim_protocol::types::{
-    encode_environment_value, AiMode, BuildingInspection, CommandErrorCode, CommandResult,
-    FullSnapshot, HudSnapshot, MonthRecord, ReplayEntry, SimCommand, SimSpeed, StateFrame,
-    TileInspection, TileOccupancy, TileSnapshot, ZoneKind, TILE_FLAG_ABANDONED,
-    TILE_FLAG_CONSTRUCTING, TILE_FLAG_NO_WATER, TILE_FLAG_STALLED, WATER_OVERLAY_NONE,
+    encode_environment_value, AdvisorBudgetPatch, AdvisorFinanceActions, AdvisorTaxPatch, AiMode,
+    BuildingInspection, CommandErrorCode, CommandResult, FullSnapshot, HudSnapshot, MonthRecord,
+    ReplayEntry, SimCommand, SimSpeed, StateFrame, TileInspection, TileOccupancy, TileSnapshot,
+    ZoneKind, TILE_FLAG_ABANDONED, TILE_FLAG_CONSTRUCTING, TILE_FLAG_NO_WATER, TILE_FLAG_STALLED,
+    WATER_OVERLAY_NONE,
 };
 
 /// 开局初始国库余额：¥50,000（5,000,000 分，sim-rules §1）
@@ -1371,20 +1372,9 @@ impl SimEngine {
         }
     }
 
-    /// 执行玩家指令，返回执行结果与脏地块列表。
+    /// 执行玩家指令或壳层生成的内部指令，返回执行结果与脏地块列表。
     pub fn apply_command(&mut self, cmd: SimCommand) -> (CommandResult, Vec<TileSnapshot>) {
-        self.command_seq = self.command_seq.saturating_add(1);
-        self.state.command_seq = self.command_seq;
-        let command_id = self.command_seq;
-
-        // 每条指令一分配 command_seq 就写入回放流，不论接受、跳过还是拒绝
-        // （tech-architecture §5.3、§6.2）。回放时被拒绝的指令会重新执行并得到同样的结果。
-        self.state.replay_log.push(ReplayEntry {
-            tick: self.state.tick,
-            command_seq: command_id,
-            command: cmd.clone(),
-        });
-
+        let command_id = self.command_seq.saturating_add(1);
         let was_warning = self.deficit_warning();
         let (result, dirty) = match cmd {
             SimCommand::PlaceRoadPath { start, end, bend } => {
@@ -1398,14 +1388,42 @@ impl SimEngine {
             }
             SimCommand::BulldozeRect { start, end } => self.bulldoze_rect(command_id, start, end),
             SimCommand::PlaceBuilding {
-                def_id,
+                ref def_id,
                 anchor,
                 rotation,
-            } => self.place_building(command_id, &def_id, anchor, rotation),
-            SimCommand::SetTaxRates { r, c, i } => self.set_tax_rates(command_id, r, c, i),
-            SimCommand::SetBudget { power, water } => self.set_budget(command_id, power, water),
+            } => self.place_building(command_id, def_id, anchor, rotation),
+            SimCommand::SetTaxRates { r, c, i } => self.set_finances(
+                command_id,
+                AdvisorFinanceActions {
+                    taxes: Some(AdvisorTaxPatch {
+                        residential: r,
+                        commercial: c,
+                        industrial: i,
+                    }),
+                    budget: None,
+                },
+            ),
+            SimCommand::SetBudget { power, water } => self.set_finances(
+                command_id,
+                AdvisorFinanceActions {
+                    taxes: None,
+                    budget: Some(AdvisorBudgetPatch { power, water }),
+                },
+            ),
+            SimCommand::ApplyAdvisorDraft { actions, .. } => self.set_finances(command_id, actions),
             SimCommand::AcceptEmergencyAid => (self.accept_emergency_aid(command_id), Vec::new()),
         };
+        // 玩家指令即使被拒也记入回放。内部草案只有整卡校验成功才提交序号和回放条目，
+        // 否则仅推进 command_seq 也会改变状态哈希（D-T-04）。
+        if result.ok || !matches!(cmd, SimCommand::ApplyAdvisorDraft { .. }) {
+            self.command_seq = command_id;
+            self.state.command_seq = command_id;
+            self.state.replay_log.push(ReplayEntry {
+                tick: self.state.tick,
+                command_seq: command_id,
+                command: cmd,
+            });
+        }
         // 月中建造扣款、拆除退款和援助立即生效，暂停时也不等下一 Tick。
         if result.ok {
             self.update_deficit_warning(was_warning);
@@ -1444,99 +1462,39 @@ impl SimEngine {
         hash::compute_state_hash(&self.state, &self.game_data.game_data_hash)
     }
 
-    fn set_tax_rates(
+    /// 先校验整张卡，再同时提交税率和拨款。A01 也只推进一次帧序号。
+    fn set_finances(
         &mut self,
         command_id: u64,
-        r: Option<u8>,
-        c: Option<u8>,
-        i: Option<u8>,
+        actions: AdvisorFinanceActions,
     ) -> (CommandResult, Vec<TileSnapshot>) {
-        let epoch = self.city_epoch;
-        let old_seq = self.state_seq;
-        if [r, c, i]
-            .into_iter()
-            .flatten()
-            .any(|rate| rate > MAX_TAX_RATE)
-        {
+        if let Err(error) = finance::validate_finance_actions(actions) {
             return (
-                command::error_result(
-                    command_id,
-                    epoch,
-                    old_seq,
-                    CommandErrorCode::InvalidArgument {
-                        message: "税率必须在 0..=20 范围内".to_string(),
-                    },
-                ),
+                command::error_result(command_id, self.city_epoch, self.state_seq, error),
                 Vec::new(),
             );
         }
-        let state = self.state_mut();
+        let taxes = actions.taxes.unwrap_or_default();
+        let budget = actions.budget.unwrap_or_default();
+        let state = &mut self.state;
         let before = (state.tax_r, state.tax_c, state.tax_i);
-        if let Some(rate) = r {
-            state.tax_r = rate;
-        }
-        if let Some(rate) = c {
-            state.tax_c = rate;
-        }
-        if let Some(rate) = i {
-            state.tax_i = rate;
-        }
-        if (state.tax_r, state.tax_c, state.tax_i) != before {
-            self.state_seq = self.state_seq.saturating_add(1);
-        }
-        (
-            command_success(command_id, epoch, self.state_seq),
-            Vec::new(),
-        )
-    }
+        state.tax_r = taxes.residential.unwrap_or(state.tax_r);
+        state.tax_c = taxes.commercial.unwrap_or(state.tax_c);
+        state.tax_i = taxes.industrial.unwrap_or(state.tax_i);
 
-    fn set_budget(
-        &mut self,
-        command_id: u64,
-        power: Option<u8>,
-        water: Option<u8>,
-    ) -> (CommandResult, Vec<TileSnapshot>) {
-        let epoch = self.city_epoch;
-        let old_seq = self.state_seq;
-        if [power, water]
-            .into_iter()
-            .flatten()
-            .any(|budget| budget > 100)
-        {
-            return (
-                command::error_result(
-                    command_id,
-                    epoch,
-                    old_seq,
-                    CommandErrorCode::InvalidArgument {
-                        message: "拨款必须在 0..=100 范围内".to_string(),
-                    },
-                ),
-                Vec::new(),
-            );
-        }
-        let state = self.state_mut();
-        let before = (state.budget_power, state.budget_water);
-        if let Some(value) = power {
-            state.budget_power = value;
-        }
-        if let Some(value) = water {
-            state.budget_water = value;
-        }
-        let changed = (state.budget_power, state.budget_water) != before;
-        let power_changed = state.budget_power != before.0;
-        let water_changed = state.budget_water != before.1;
-        if changed {
+        let power = budget.power.unwrap_or(state.budget_power);
+        let water = budget.water.unwrap_or(state.budget_water);
+        let power_changed = power != state.budget_power;
+        let water_changed = water != state.budget_water;
+        state.budget_power = power;
+        state.budget_water = water;
+        state.power_capacity_dirty |= power_changed;
+        state.water_capacity_dirty |= water_changed && self.water_grid_cache.is_some();
+        if (state.tax_r, state.tax_c, state.tax_i) != before || power_changed || water_changed {
             self.state_seq = self.state_seq.saturating_add(1);
         }
-        if power_changed {
-            self.state_mut().power_capacity_dirty = true;
-        }
-        if water_changed && self.water_grid_cache.is_some() {
-            self.state.water_capacity_dirty = true;
-        }
         (
-            command_success(command_id, epoch, self.state_seq),
+            command_success(command_id, self.city_epoch, self.state_seq),
             Vec::new(),
         )
     }

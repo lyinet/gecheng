@@ -1,5 +1,9 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import {
+  type AdvisorDraftPreview,
+  type AdvisorDraftResult,
+  type AdvisorQueryKind,
+  type AdvisorResponse,
   type BuildingInspection,
   type CommandResult,
   type DeleteSlotResponse,
@@ -16,9 +20,14 @@ import {
   type SaveSlotList,
   type SaveSlotInfo,
   type TileInspection,
+  assertDraftId,
   assertOverlayLayer,
+  assertPlayerCommand,
   assertTileIndex,
   parseOverlay,
+  validateAdvisorPreview,
+  validateAdvisorResponse,
+  validateAdvisorResult,
   validateBuildingInspection,
   validateTileInspection,
   type SimBridge,
@@ -101,11 +110,59 @@ export class TauriSimBridge implements SimBridge {
   }
 
   public async dispatch(command: SimCommand): Promise<CommandResult> {
+    assertPlayerCommand(command);
     this.stats.invokeCount += 1;
     this.stats.dispatchCount += 1;
     const result = await invoke<CommandResult>("sim_dispatch", { command });
     validateCommandResultSafeIntegers(result);
     return result;
+  }
+
+  public async advisorDiagnose(query: AdvisorQueryKind): Promise<AdvisorResponse> {
+    this.stats.invokeCount += 1;
+    try {
+      return validateAdvisorResponse(
+        await invoke<AdvisorResponse>("advisor_diagnose", { query }),
+      );
+    } catch (error) {
+      throw queryError(error);
+    }
+  }
+
+  public async advisorPreviewDraft(draftId: number): Promise<AdvisorDraftPreview> {
+    assertDraftId(draftId);
+    this.stats.invokeCount += 1;
+    try {
+      return validateAdvisorPreview(
+        await invoke<AdvisorDraftPreview>("advisor_preview_draft", { draftId }),
+      );
+    } catch (error) {
+      throw queryError(error);
+    }
+  }
+
+  public async advisorApplyDraft(draftId: number): Promise<AdvisorDraftResult> {
+    assertDraftId(draftId);
+    this.stats.invokeCount += 1;
+    try {
+      return validateAdvisorResult(
+        await invoke<AdvisorDraftResult>("advisor_apply_draft", { draftId }),
+      );
+    } catch (error) {
+      throw queryError(error);
+    }
+  }
+
+  public async advisorIgnoreDraft(draftId: number): Promise<AdvisorDraftResult> {
+    assertDraftId(draftId);
+    this.stats.invokeCount += 1;
+    try {
+      return validateAdvisorResult(
+        await invoke<AdvisorDraftResult>("advisor_ignore_draft", { draftId }),
+      );
+    } catch (error) {
+      throw queryError(error);
+    }
   }
 
   public async setSpeed(speed: SimSpeed): Promise<StateFrame> {

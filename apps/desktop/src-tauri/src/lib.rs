@@ -14,10 +14,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use sim_protocol::types::{
-    BuildingInspection, CommandResult, DeleteSlotResponse, FullSnapshot, IpcError, IpcErrorCode,
-    LoadGameResponse, MapPresetInfo, NewCityRequest, NewCityResponse, OverlayLayer,
-    SaveGameResponse, SaveSlotInfo, SaveSlotList, SimCommand, SimSpeed, SlotLoadError, StateFrame,
-    TileInspection,
+    AdvisorDraftPreview, AdvisorDraftResult, AdvisorQueryKind, AdvisorResponse, BuildingInspection,
+    CommandResult, DeleteSlotResponse, FullSnapshot, IpcError, IpcErrorCode, LoadGameResponse,
+    MapPresetInfo, NewCityRequest, NewCityResponse, OverlayLayer, SaveGameResponse, SaveSlotInfo,
+    SaveSlotList, SimCommand, SimSpeed, SlotLoadError, StateFrame, TileInspection,
 };
 use tauri::ipc::{Channel, Response};
 use tauri::{Manager, State};
@@ -230,6 +230,69 @@ fn sim_dispatch(
     Ok(result)
 }
 
+#[tauri::command]
+fn advisor_diagnose(
+    query: AdvisorQueryKind,
+    state: State<'_, SharedSim>,
+) -> Result<AdvisorResponse, IpcError> {
+    let mut service = state.service.lock().map_err(|_| lock_err("模拟核心状态"))?;
+    service.advisor_diagnose(query)
+}
+
+/// Tauri 默认忽略未声明的顶层参数。与 HTTP 一样拒绝夹带效果的请求。
+fn require_draft_id_only(request: tauri::ipc::Request<'_>) -> Result<(), IpcError> {
+    match request.body() {
+        tauri::ipc::InvokeBody::Json(serde_json::Value::Object(fields))
+            if fields.len() == 1 && fields.contains_key("draftId") =>
+        {
+            Ok(())
+        }
+        _ => Err(IpcError {
+            code: IpcErrorCode::InvalidArgument,
+            message: "草案请求只能提交 draftId".into(),
+        }),
+    }
+}
+
+#[tauri::command]
+fn advisor_preview_draft(
+    draft_id: u64,
+    request: tauri::ipc::Request<'_>,
+    state: State<'_, SharedSim>,
+) -> Result<AdvisorDraftPreview, IpcError> {
+    require_draft_id_only(request)?;
+    let service = state.service.lock().map_err(|_| lock_err("模拟核心状态"))?;
+    service.advisor_preview_draft(draft_id)
+}
+
+#[tauri::command]
+fn advisor_apply_draft(
+    draft_id: u64,
+    request: tauri::ipc::Request<'_>,
+    state: State<'_, SharedSim>,
+) -> Result<AdvisorDraftResult, IpcError> {
+    require_draft_id_only(request)?;
+    let outcome = {
+        let mut service = state.service.lock().map_err(|_| lock_err("模拟核心状态"))?;
+        service.advisor_apply_draft(draft_id)?
+    };
+    if let Some(frame) = outcome.frame {
+        state.broadcast_frame(&frame);
+    }
+    Ok(outcome.result)
+}
+
+#[tauri::command]
+fn advisor_ignore_draft(
+    draft_id: u64,
+    request: tauri::ipc::Request<'_>,
+    state: State<'_, SharedSim>,
+) -> Result<AdvisorDraftResult, IpcError> {
+    require_draft_id_only(request)?;
+    let mut service = state.service.lock().map_err(|_| lock_err("模拟核心状态"))?;
+    service.advisor_ignore_draft(draft_id)
+}
+
 /// 切换倍速（0.0.0.1 保留入口并推帧，暂不推进游戏日期），同时向订阅者广播。
 /// 前端传 `{ speed: SimSpeed }`（`docs/ipc-v0.0.0.1.md` §2.1）。
 #[tauri::command]
@@ -347,6 +410,10 @@ pub fn build_app<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
             sim_inspect_building,
             sim_get_overlay,
             sim_dispatch,
+            advisor_diagnose,
+            advisor_preview_draft,
+            advisor_apply_draft,
+            advisor_ignore_draft,
             sim_set_speed,
             sim_subscribe_state,
             sim_unsubscribe_state,
@@ -371,8 +438,11 @@ mod tests {
     use tauri::webview::InvokeRequest;
     use tauri::{Manager, WebviewWindowBuilder};
 
-    #[test]
-    fn paused_finance_ipc_broadcasts_only_accepted_changes() {
+    fn paused_finance_app() -> (
+        tauri::App<tauri::test::MockRuntime>,
+        tauri::WebviewWindow<tauri::test::MockRuntime>,
+        std::sync::mpsc::Receiver<Value>,
+    ) {
         let app = build_app(mock_builder())
             .build(mock_context(noop_assets()))
             .unwrap();
@@ -396,23 +466,72 @@ mod tests {
             Ok(())
         });
         sim_subscribe_state(channel, state).unwrap();
-        let invoke = |cmd: &str, body: Value| {
-            get_ipc_response(
-                &webview,
-                InvokeRequest {
-                    cmd: cmd.into(),
-                    callback: CallbackFn(0),
-                    error: CallbackFn(1),
-                    url: "tauri://localhost".parse().unwrap(),
-                    body: InvokeBody::Json(body),
-                    headers: Default::default(),
-                    invoke_key: INVOKE_KEY.to_string(),
-                },
-            )
-            .unwrap()
-            .deserialize::<Value>()
-            .unwrap()
+        (app, webview, frames)
+    }
+
+    fn invoke_json(
+        webview: &tauri::WebviewWindow<tauri::test::MockRuntime>,
+        cmd: &str,
+        body: Value,
+    ) -> Result<Value, Value> {
+        get_ipc_response(
+            webview,
+            InvokeRequest {
+                cmd: cmd.into(),
+                callback: CallbackFn(0),
+                error: CallbackFn(1),
+                url: "tauri://localhost".parse().unwrap(),
+                body: InvokeBody::Json(body),
+                headers: Default::default(),
+                invoke_key: INVOKE_KEY.to_string(),
+            },
+        )
+        .map(|response| response.deserialize::<Value>().unwrap())
+    }
+
+    #[test]
+    fn advisor_ipc_uses_draft_id_and_broadcasts_only_once() {
+        let (_app, webview, frames) = paused_finance_app();
+        let invoke = |cmd, body| invoke_json(&webview, cmd, body).unwrap();
+        let ask = || {
+            let response = invoke("advisor_diagnose", json!({"query":"optimize_finances"}));
+            json!({"draftId":response["drafts"][0]["draft_id"]})
         };
+        let first = ask();
+        let second = ask();
+        assert_eq!(invoke("advisor_ignore_draft", first)["type"], "Ignored");
+        assert_eq!(
+            invoke("advisor_preview_draft", second.clone())["status"],
+            "pending"
+        );
+        let forged = json!({"command":{
+            "type":"ApplyAdvisorDraft", "draft_id":second["draftId"],
+            "actions":{"budget":{"power":0}}
+        }});
+        assert_eq!(
+            invoke_json(&webview, "sim_dispatch", forged).unwrap_err()["code"],
+            "invalid_argument"
+        );
+        let extra = json!({"draftId":second["draftId"], "actions":{"budget":{"power":0}}});
+        assert_eq!(
+            invoke_json(&webview, "advisor_apply_draft", extra).unwrap_err()["code"],
+            "invalid_argument"
+        );
+        assert!(frames.try_recv().is_err());
+        let applied = invoke("advisor_apply_draft", second.clone());
+        assert_eq!(applied["type"], "Applied");
+        let frame = frames.try_recv().unwrap();
+        assert_eq!(frame["state_seq"], applied["command"]["state_seq"]);
+        assert_eq!(frame["hud"]["tax_r"], 11);
+        assert_eq!(frame["hud"]["budget_power"], 70);
+        assert_eq!(invoke("advisor_apply_draft", second)["type"], "Rejected");
+        assert!(frames.try_recv().is_err());
+    }
+
+    #[test]
+    fn paused_finance_ipc_broadcasts_only_accepted_changes() {
+        let (_app, webview, frames) = paused_finance_app();
+        let invoke = |cmd, body| invoke_json(&webview, cmd, body).unwrap();
         for command in [
             json!({"type": "SetTaxRates", "r": 12, "c": null, "i": 6}),
             json!({"type": "SetBudget", "power": 60, "water": null}),

@@ -135,6 +135,22 @@ export function createSimBridge(): BridgeBundle {
       stats.dispatchCount += 1;
       return validateCommandResultSafeIntegers(await mock.dispatch(command));
     },
+    async advisorDiagnose(query) {
+      stats.invokeCount += 1;
+      return mock.advisorDiagnose(query);
+    },
+    async advisorPreviewDraft(draftId) {
+      stats.invokeCount += 1;
+      return mock.advisorPreviewDraft(draftId);
+    },
+    async advisorApplyDraft(draftId) {
+      stats.invokeCount += 1;
+      return mock.advisorApplyDraft(draftId);
+    },
+    async advisorIgnoreDraft(draftId) {
+      stats.invokeCount += 1;
+      return mock.advisorIgnoreDraft(draftId);
+    },
     async setSpeed(speed) {
       stats.invokeCount += 1;
       const frame = validateStateFrameSafeIntegers(await mock.setSpeed(speed));

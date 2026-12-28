@@ -685,9 +685,10 @@ impl LoadGameResponse {
     }
 }
 
-/// 玩家可提交的模拟指令（tech-architecture §5.3）
+/// 完整回放指令集（tech-architecture §5.3）。导出给玩家的 SimCommand 排除内部指令。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "type")]
+#[ts(rename = "ReplayCommand")]
 pub enum SimCommand {
     /// L 型铺路（0.0.0.1 单格铺路传 start == end）
     PlaceRoadPath {
@@ -728,6 +729,12 @@ pub enum SimCommand {
     },
     /// 接受紧急援助（0.0.4.0 起生效）
     AcceptEmergencyAid,
+    /// 只能由壳层确认后生成，回放时直接使用记录的目标值。
+    ApplyAdvisorDraft {
+        #[ts(type = "number")]
+        draft_id: u64,
+        actions: AdvisorFinanceActions,
+    },
 }
 
 /// 单格跳过/拒绝原因（tech-architecture §5.3）

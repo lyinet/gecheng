@@ -4,7 +4,34 @@
 //! - 溢出返回 `CommandErrorCode::IntegerOverflow`，不静默回绕。
 //! - 除法一律 Euclid（`div_euclid` / `rem_euclid`），决策路径禁止浮点。
 
-use sim_protocol::types::CommandErrorCode;
+use sim_protocol::types::{AdvisorFinanceActions, CommandErrorCode};
+
+/// 玩家财政指令与顾问共用范围校验。两种补丁必须同时合法。
+pub(crate) fn validate_finance_actions(
+    actions: AdvisorFinanceActions,
+) -> Result<(), CommandErrorCode> {
+    let taxes = actions.taxes.unwrap_or_default();
+    if [taxes.residential, taxes.commercial, taxes.industrial]
+        .into_iter()
+        .flatten()
+        .any(|rate| rate > crate::state::MAX_TAX_RATE)
+    {
+        return Err(CommandErrorCode::InvalidArgument {
+            message: "税率必须在 0..=20 范围内".into(),
+        });
+    }
+    let budget = actions.budget.unwrap_or_default();
+    if [budget.power, budget.water]
+        .into_iter()
+        .flatten()
+        .any(|value| value > 100)
+    {
+        return Err(CommandErrorCode::InvalidArgument {
+            message: "拨款必须在 0..=100 范围内".into(),
+        });
+    }
+    Ok(())
+}
 
 /// 把乘完的 `i128` 中间量检查回 `i64`，越界返 `IntegerOverflow`。
 pub fn narrow_cents(value: i128) -> Result<i64, CommandErrorCode> {
