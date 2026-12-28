@@ -124,10 +124,9 @@ export function createSaveSlotsUiController({
   const saveToSlot = async (slot: string): Promise<SaveGameResponse | null> => {
     if (state.busy) return null;
     update({ busy: true, loadFailure: null });
-    let savedPosition: ProgressPosition | null = null;
     try {
       const response = await bridge.saveSlot(slot);
-      savedPosition = { cityEpoch: response.city_epoch, stateSeq: response.state_seq };
+      await onProgressChanged?.({ cityEpoch: response.city_epoch, stateSeq: response.state_seq });
       update({ feedback: { kind: "success", text: `保存成功：${slot}` } });
       return response;
     } catch (error) {
@@ -135,7 +134,6 @@ export function createSaveSlotsUiController({
       return null;
     } finally {
       await finishOperation();
-      if (savedPosition) await onProgressChanged?.(savedPosition);
       update({ busy: false });
     }
   };
@@ -143,14 +141,13 @@ export function createSaveSlotsUiController({
   const loadSlot = async (slot: string): Promise<LoadGameResponse | null> => {
     if (state.busy) return null;
     update({ busy: true, loadFailure: null });
-    let loadedPosition: ProgressPosition | null = null;
     try {
       const response = await bridge.loadSlot(slot);
       await onLoadSnapshot(response.snapshot);
-      loadedPosition = {
+      await onProgressChanged?.({
         cityEpoch: response.snapshot.city_epoch,
         stateSeq: response.snapshot.state_seq,
-      };
+      });
       update({
         feedback: { kind: "success", text: `读取成功：${slot} · Tick ${response.tick}` },
         loadFailure: null,
@@ -169,7 +166,6 @@ export function createSaveSlotsUiController({
       return null;
     } finally {
       await finishOperation();
-      if (loadedPosition) await onProgressChanged?.(loadedPosition);
       update({ busy: false });
     }
   };

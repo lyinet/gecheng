@@ -11,7 +11,12 @@ export function hasUnsavedProgress(
   current: ProgressPosition | null,
   baseline: ProgressPosition | null,
 ): boolean {
-  return current !== null && baseline !== null && !progressPositionsEqual(current, baseline);
+  if (current === null || baseline === null) return false;
+  // HTTP 增量帧可能在保存响应之后到达。相同城市中，落后于保存响应的本地帧
+  // 仍然是已保存状态，只有当前序号超过基线才代表保存之后产生了新进度。
+  if (current.cityEpoch < baseline.cityEpoch) return false;
+  if (current.cityEpoch > baseline.cityEpoch) return true;
+  return current.stateSeq > baseline.stateSeq;
 }
 
 export function shouldBlockClose(hasUnsaved: boolean): boolean {

@@ -226,4 +226,14 @@ describe("0.0.7.0 本地关窗守卫", () => {
     expect(guard.getCachedUnsavedProgress()).toBe(false);
     expect(hasUnsavedProgressSpy).not.toHaveBeenCalled();
   });
+
+  it("保存响应先到达时，滞后的同城状态帧不会误报未保存进度", () => {
+    const guard = createCloseGuard();
+    guard.initialize({ cityEpoch: 4, stateSeq: 9 });
+    guard.setBaseline({ cityEpoch: 4, stateSeq: 11 });
+
+    expect(guard.getCachedUnsavedProgress()).toBe(false);
+    guard.updateCurrent({ cityEpoch: 4, stateSeq: 12 });
+    expect(guard.getCachedUnsavedProgress()).toBe(true);
+  });
 });
