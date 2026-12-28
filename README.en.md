@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://github.com/lyinet/gecheng/blob/main/LICENSE"><img alt="License MIT" src="https://img.shields.io/badge/license-MIT-green.svg"></a>
   <a href="VERSION"><img alt="Package version 0.0.1.0" src="https://img.shields.io/badge/package-0.0.1.0-blue.svg"></a>
-  <a href="docs/roadmap.md"><img alt="main complete through 0.0.9.0" src="https://img.shields.io/badge/main%20through-0.0.9.0-teal.svg"></a>
+  <a href="docs/roadmap.md"><img alt="main complete through 0.0.9.1" src="https://img.shields.io/badge/main%20through-0.0.9.1-teal.svg"></a>
   <img alt="Platform macOS arm64" src="https://img.shields.io/badge/platform-macOS%20arm64-lightgrey.svg">
   <img alt="Tauri 2" src="https://img.shields.io/badge/Tauri-2-24C8DB.svg">
   <img alt="Rust" src="https://img.shields.io/badge/Rust-1.100.1-dea584.svg">
@@ -19,7 +19,7 @@
 
 Gecheng is a lightweight city builder for macOS. Lay roads, zone districts and connect utilities on a 64×64 map to give residents homes and jobs. At the end of each month, review the budget and use the pollution and land value layers to find neighborhoods that need attention.
 
-> **In development. No installer has been released yet.** The package version in [`VERSION`](VERSION) remains `0.0.1.0`. The `main` branch is playable from source and includes all milestones through **`0.0.9.0` (Heatmaps and alerts)**.
+> **In development. No installer has been released yet.** The package version in [`VERSION`](VERSION) remains `0.0.1.0`. The `main` branch is playable from source and includes all milestones through **`0.0.9.1` (Five-step starter checklist)**.
 
 ## Features
 
@@ -29,6 +29,7 @@ Status reflects what you can play on `main`. To see why a home hasn't upgraded, 
 | :--- | :--- | :--- |
 | Launch lobby | [`0.0.8.0`](docs/ipc-v0.0.8.0.md) Name a new city, continue your most recent city or load a save slot. The HUD shows the city name. Returning to the lobby with unsaved progress requires confirmation. | ✅ Implemented |
 | Preset maps | Coastal Plain (滨海平原) and River Valley (河谷盆地) use deterministic terrain generation. The map renders water and mountains separately. Hover hints flag these tiles as unbuildable, and the game rejects attempts to build on them. | ✅ Implemented |
+| Starter checklist | [`0.0.9.1`](docs/browser-acceptance.md#0091-起步清单) Follow the collapsible checklist at the top left of the map. Lay a road → build a power plant and a water tower → zone R / C / I → grow past 100 residents → earn your first monthly profit. Each step gets a check mark automatically. Skip anytime. Your browser remembers when you skip or collapse the checklist. It stays hidden in the lobby. | ✅ Implemented |
 | Core loop | Lay roads, zone residential, commercial and industrial districts, and track occupancy, jobs and demand. Taxes accrue each tick and appear in the monthly budget. | ✅ Implemented |
 | Power & water | `0.0.2.0–0.0.3.0` Roads and power lines carry electricity. Water towers supply buildings along roads. Check coverage on the map. Homes get priority during shortages. | ✅ Implemented |
 | Fiscal management | [`0.0.4.0`](docs/ipc-v0.0.4.0.md) Set tax rates by zone and fund utilities. Deficit warnings flag trouble, and emergency aid is available once per city at bankruptcy. City restart awaits a unified reset across HTTP, Tauri and `SimBridge`. | ✅ Implemented |
@@ -42,12 +43,12 @@ Design goals include offline play, zero telemetry and an installer under 25 MB. 
 
 ## Roadmap at a glance
 
-The [full roadmap](docs/roadmap.md) includes acceptance criteria for each milestone. The `main` branch now includes the `0.0.9.0` heatmaps and alerts.
+The [full roadmap](docs/roadmap.md) includes acceptance criteria for each milestone. The `main` branch now includes the `0.0.9.1` five-step starter checklist.
 
 | Phase | Milestones | Status | Scope |
 | :--- | :--- | :--- | :--- |
 | Core loop | 0.0.0.1–0.0.0.4 | ✅ Done | Roads, housing, residents and monthly taxes |
-| Subsystems | 0.0.1.0–0.0.10.0 | 🚧 In progress (landed through 0.0.9.0) | Commerce, industry, jobs, utilities, finance, environment, happiness, multiple-slot manual save/load, autosave, corrupt-save recovery, the launch lobby, preset maps, heatmaps and alerts are playable. Onboarding and AI buildings follow. |
+| Subsystems | 0.0.1.0–0.0.10.0 | 🚧 In progress (landed through 0.0.9.1) | Commerce, industry, jobs, utilities, finance, environment, happiness, multiple-slot manual save/load, autosave, corrupt-save recovery, the launch lobby, preset maps, heatmaps, alerts and the starter checklist are playable. Population milestones and AI buildings follow. |
 | Local AI rules | 0.0.11.0–0.0.12.0 | Planned | Advisor, citizen reactions and council proposals |
 | Language models | 0.0.13.0–0.0.13.1 | Planned | Optional OpenAI-compatible endpoints with a local template fallback |
 | Polish & playtest prep | 0.0.14.0–0.0.14.2 | Planned | Local playtest stats, diagnostic exports, balance, visuals and controls |
@@ -158,6 +159,20 @@ SIMCITY_BROWSER_HTTP=1 pnpm exec playwright test \
 
 `VERSION` remains `0.0.1.0`. `SAVE_SCHEMA_VERSION` is 2 and `ENGINE_RULES_VERSION` is 5.
 
+### Verification results for 0.0.9.1
+
+| Check | Result |
+| :--- | :--- |
+| `pnpm check:full` | Passed (full tier) |
+| Rust workspace (`cargo test --workspace`) | 53 test suites, 503 passed, 0 failed, 0 ignored |
+| Vitest (`pnpm test:unit`) | 35 files, 389 passed, 0 failed |
+| Playwright default (Mock) | 102 discovered, 98 passed, 4 HTTP-only tests skipped |
+| [Starter checklist](tests/e2e/specs/v0091-starter-checklist.spec.ts), Mock | 4 passed |
+| Starter checklist, Rust core HTTP | 4 passed |
+| Full Playwright run with the Rust core (`SIMCITY_BROWSER_HTTP=1`) | 102 discovered, 101 passed, 1 skipped |
+
+`VERSION` remains `0.0.1.0`. `SAVE_SCHEMA_VERSION` is 2 and `ENGINE_RULES_VERSION` is 5.
+
 ### Browser verification with the Rust core
 
 Playwright uses `MockSimBridge` by default and skips tests that require the Rust core. To test against the Rust core, set `SIMCITY_SAVE_DIR` to **the same dedicated test directory** in both terminals. The lobby suite clears saves and resets the city before and after each test. Without this variable, the Rust core run skips `v0080-lobby-maps` and the tests in `v0060-save-load` and `v0070-multi-slot` that require empty slots or damaged files.
@@ -171,10 +186,11 @@ SIMCITY_BROWSER_HTTP=1 pnpm exec playwright test \
   tests/e2e/specs/v0060-save-load.spec.ts \
   tests/e2e/specs/v0070-multi-slot.spec.ts \
   tests/e2e/specs/v0080-lobby-maps.spec.ts \
-  tests/e2e/specs/v0090-heatmap-alerts.spec.ts
+  tests/e2e/specs/v0090-heatmap-alerts.spec.ts \
+  tests/e2e/specs/v0091-starter-checklist.spec.ts
 ```
 
-Use a dedicated test instance. Both the environment suite and the heatmaps and alerts suite reset the local service's city before and after each test. The [browser acceptance guide](docs/browser-acceptance.md) covers port settings and manual playtesting.
+Use a dedicated test instance. The environment, heatmaps and alerts, and starter checklist suites reset the local service's city before and after each test. The [browser acceptance guide](docs/browser-acceptance.md) covers port settings and manual playtesting.
 
 ## Contributing
 

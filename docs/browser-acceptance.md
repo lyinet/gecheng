@@ -71,6 +71,32 @@ SIMCITY_BROWSER_HTTP=1 pnpm exec playwright test tests/e2e/specs/browser-http.sp
 
 模板要点（后来者照抄）：每条用例开始前先 `POST /api/sim_reset`（服务是共享单城市，不重置会串扰）；页面开 `index.html?backend=http`；断言以「真内核才会变的量」为准（国库变化、mode=http），不注入任何帧。T-15 门禁建议：Mock 照跑 release 档第 10 步不变 + 本文件的真内核用例 + 上面人工验收步骤 1–7；真包冒烟仍需真机点一遍——浏览器测不出 Tauri 壳层、签名与打包问题（v0.0.0.4 点不动正属此类），这遍由团队做，不再留给试玩者。
 
+## 0.0.9.1 起步清单
+
+大厅中不显示清单。进入新城后，左上角的清单从 `0/5` 开始，位于图层窄条右侧。打开电力图层时，清单下移到图例下方，关闭后回到原位。铺路、建好电站和水塔、划齐 R / C / I、人口超过 100、首次月度净收入为正时，对应步骤自动打勾。达到 `5/5` 后显示「起步完成」。
+
+前端根据已有快照和状态帧判断进度，协议和存档格式不变。浏览器的 `localStorage` 只保存两项清单偏好。
+
+| 本地设置键 | 行为 |
+| :--- | :--- |
+| `gecheng.starterChecklist.collapsed` | 收起时写入 `"1"`，隐藏步骤列表，保留进度和展开按钮。展开时移除该键。刷新后保持上次选择。 |
+| `gecheng.starterChecklist.skipped` | 跳过时写入 `"1"`，立即隐藏整张清单。使用同一浏览器和站点时，刷新、新建城市或读档后仍隐藏。 |
+
+[起步清单 E2E](../tests/e2e/specs/v0091-starter-checklist.spec.ts) 默认使用 Mock，注入状态帧验证全部五步及完成提示。
+
+```bash
+pnpm exec playwright test tests/e2e/specs/v0091-starter-checklist.spec.ts
+```
+
+真内核模式通过 `/api/sim_dispatch` 实际铺路、建水电和划区，逐步核对前三步。两种模式都验证大厅、布局、折叠和跳过。真内核每条用例前后都会重置城市，请使用专用测试实例。此文件不清理存档，也不要求设置 `SIMCITY_SAVE_DIR`。
+
+```bash
+# 终端一，启动真内核服务和前端
+pnpm dev:browser
+# 终端二，等服务和前端就绪后运行
+SIMCITY_BROWSER_HTTP=1 pnpm exec playwright test tests/e2e/specs/v0091-starter-checklist.spec.ts
+```
+
 ## 对打包流程的影响：不变
 
 - `pnpm package:build` 照常 `tauri build`；前端产物里多一个按需触发的 `http-bridge` 分支，正式桌面运行不带 `backend=http` 参数，永远走 Tauri 桥，不受影响。
