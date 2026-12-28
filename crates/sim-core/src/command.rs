@@ -28,9 +28,13 @@ pub const ROAD_BASIC_DEF_ID: &str = "road_basic";
 const POWER_LINE_DEF_ID: &str = "power_line";
 const COAL_PLANT_DEF_ID: &str = "power_coal_s";
 const WATER_TOWER_DEF_ID: &str = "water_tower_s";
+const SMALL_PARK_DEF_ID: &str = "park_small";
 
 fn is_placeable_building(def_id: &str) -> bool {
-    matches!(def_id, COAL_PLANT_DEF_ID | WATER_TOWER_DEF_ID)
+    matches!(
+        def_id,
+        COAL_PLANT_DEF_ID | WATER_TOWER_DEF_ID | SMALL_PARK_DEF_ID
+    )
 }
 
 #[derive(Clone, Copy)]
@@ -205,7 +209,7 @@ impl SimEngine {
             return (invalid("rotation 必须在 0..=3 范围内"), Vec::new());
         }
 
-        // 电站和水塔均为正方形，四种朝向都从左上角向右下展开。
+        // 电站、水塔和公园均为正方形，四种朝向都从左上角向右下展开。
         let [width, height] = def.footprint;
         let end = TileCoord {
             x: anchor.x.saturating_add(i32::from(width) - 1),

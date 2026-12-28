@@ -15,6 +15,7 @@ use crate::finance;
 use crate::game_data::{GameData, RuleOverrides};
 use crate::hash;
 use crate::map;
+use crate::pollution::{self, PollutionField};
 use crate::rng::{DeterministicRng, RngState};
 use crate::water::{self, WaterGrid};
 use sim_protocol::types::{
@@ -120,6 +121,9 @@ pub struct SimState {
     /// 仅存已落成区划建筑的非零 bad_days，键为 building_id。
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub bad_days_by_building: BTreeMap<u64, u16>,
+    /// 地块无法还原上次 K1 时才保存。只供查询，下次日结先重算再使用，不影响未来模拟和哈希。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pollution_sources: Option<Vec<pollution::Source>>,
     /// 回放流：按 `command_seq` 顺序记录指令所在 Tick 与全文（§5.3）
     pub replay_log: Vec<ReplayEntry>,
 }
@@ -231,6 +235,7 @@ pub struct SimEngine {
     power_grid_cache: crate::power::PowerGrid,
     /// E3 开启时为 None，否则保留最近一次 K3 的分配结果。缓存不入档。
     water_grid_cache: Option<WaterGrid>,
+    pollution_cache: PollutionField,
 }
 
 impl SimEngine {
@@ -288,12 +293,14 @@ impl SimEngine {
             water_topology_dirty: false,
             water_capacity_dirty: false,
             bad_days_by_building: BTreeMap::new(),
+            pollution_sources: None,
             replay_log: Vec::new(),
         };
 
         let water_grid_cache =
             (!game_data.e3_enabled()).then(|| water::evaluate(&state, &game_data));
         Ok(Self {
+            pollution_cache: PollutionField::default(),
             game_data,
             state,
             city_epoch: 1,
@@ -376,6 +383,7 @@ impl SimEngine {
             }
         }
         let mut engine = Self {
+            pollution_cache: PollutionField::restore(&state, &game_data)?,
             game_data,
             state,
             city_epoch: 2,
@@ -478,6 +486,24 @@ impl SimEngine {
             .map_or([WATER_OVERLAY_NONE; map::COUNT], WaterGrid::overlay)
     }
 
+    /// 上次 K1 成长前的逐格污染值。新城首次日结前为 0，日内建拆和水电变化等下次 K1。
+    pub fn pollution_at(&self, index: u16) -> Option<u8> {
+        self.pollution_cache.values.get(usize::from(index)).copied()
+    }
+
+    /// 按当前建筑的占格读取上次 K1 污染，2×2 建筑取四格均值向下取整（§8.3）。
+    pub fn building_pollution(&self, building_id: u64) -> Option<u8> {
+        let mut total = 0u32;
+        let mut count = 0u32;
+        for tile in &self.state.tiles {
+            if tile.building_id == Some(building_id) {
+                total += u32::from(self.pollution_at(tile.index)?);
+                count += 1;
+            }
+        }
+        total.checked_div_euclid(count).map(|value| value as u8)
+    }
+
     pub fn export_replay(&self) -> &[ReplayEntry] {
         &self.state.replay_log
     }
@@ -537,6 +563,11 @@ impl SimEngine {
         // 内核离线推进仍只对水电、入住或脏格变化计序。合批期间不可跳号。
         if publish_frame || changed || !dirty.is_empty() {
             self.state_seq = self.state_seq.saturating_add(1);
+        }
+        // 批内只在 K1 使用新场，批末再核对 K3 供给变化和成长落成是否需要入档。
+        if !dirty.is_empty() {
+            self.pollution_cache
+                .sync_snapshot(&mut self.state, &self.game_data);
         }
         let mut indices = std::collections::BTreeSet::new();
         for tile in dirty {
@@ -905,12 +936,14 @@ impl SimEngine {
         };
     }
 
-    /// K1 日结：三类区划成长与落成（sim-rules §5、§6.3，`docs/ipc-v0.0.1.0.md` §2.1–§2.2）。
+    /// K1 日结：先重算污染，再执行三类区划成长与落成（sim-rules §8.3、§5、§6.3）。
     ///
     /// 读日初快照（当日开工、落成之前的人口与岗位，与当日计税累加同一份）算 RCI 需求与各类名额
     /// → 按行主序为每个空区划格（任一类、尚无建筑）抽 1 个 `u32`（rng 唯一抽取点，跨类按 index 升序）
     /// → 统一提交。
     pub(crate) fn run_day_step(&mut self, dirty: &mut Vec<TileSnapshot>) {
+        self.pollution_cache = PollutionField::evaluate(&self.state, &self.game_data);
+        self.state.pollution_sources = None;
         let counts = self.city_counts();
         let demands = demand::demands(
             &counts,
@@ -1117,6 +1150,10 @@ impl SimEngine {
         // 月中建造扣款、拆除退款和援助立即生效，暂停时也不等下一 Tick。
         if result.ok {
             self.update_deficit_warning(was_warning);
+        }
+        if !dirty.is_empty() {
+            self.pollution_cache
+                .sync_snapshot(&mut self.state, &self.game_data);
         }
         (result, dirty)
     }

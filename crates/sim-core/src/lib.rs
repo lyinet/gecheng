@@ -16,6 +16,7 @@ pub mod growth;
 pub mod hash;
 pub mod map;
 mod network;
+pub mod pollution;
 pub mod power;
 pub mod rng;
 pub mod save;

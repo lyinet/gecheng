@@ -481,7 +481,7 @@ mod tests {
         let mut service = SimService::new([3u8; 32], "svc-open").unwrap();
         let outcome = service
             .dispatch(SimCommand::PlaceBuilding {
-                def_id: "park_small".to_string(),
+                def_id: "ai_compute_center".to_string(),
                 anchor: TileCoord { x: 0, y: 0 },
                 rotation: 0,
             })
