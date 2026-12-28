@@ -20,10 +20,13 @@ tauri-build = { version = "2", features = [] }
 # 仓内依赖只允许 path，禁止用 caret 版本号匹配（D-T-17）
 sim-core = { path = "../../../crates/sim-core" }
 sim-protocol = { path = "../../../crates/sim-protocol" }
+regex = "1"
 serde.workspace = true
 serde_json.workspace = true
 tauri = { version = "2", features = [] }
+thiserror.workspace = true
 
 [dev-dependencies]
+sha2.workspace = true
 # 壳层 IPC 用例：用 Tauri MockRuntime 走真实命令注册与托管状态查找
 tauri = { version = "2", features = ["test"] }
