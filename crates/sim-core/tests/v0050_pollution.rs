@@ -101,6 +101,11 @@ fn roundtrip(city: &SimEngine) -> SimEngine {
             city.pollution_at(index),
             "格 {index}"
         );
+        assert_eq!(
+            restored.land_value_at(index),
+            city.land_value_at(index),
+            "格 {index} 的地价"
+        );
     }
     restored
 }
@@ -322,9 +327,11 @@ fn park_bridges_power_at_k3_and_industry_emits_only_at_supplied_k1_even_in_grace
     city.step_ticks(15 * TICKS_PER_DAY);
     assert_eq!(city.state().tiles[13].def_id.as_deref(), Some("ind_lv1"));
     assert_eq!(pollution(&city, 13, 0), 0, "K1 先采样后落成");
+    assert_eq!(city.land_value_at(13), Some(40));
     city = roundtrip(&city);
     city.step_ticks(TICKS_PER_DAY);
     assert_eq!(pollution(&city, 13, 0), 20);
+    assert_eq!(city.land_value_at(13), Some(28));
     assert_eq!(pollution(&city, 14, 0), 16);
     assert_eq!(pollution(&city, 18, 0), 3);
     assert_eq!(pollution(&city, 19, 0), 0);
@@ -337,6 +344,7 @@ fn park_bridges_power_at_k3_and_industry_emits_only_at_supplied_k1_even_in_grace
         (budget(100, 100), 0, 20),
     ] {
         let before = pollution(&city, 13, 0);
+        let before_land_value = city.land_value_at(13);
         let topology_change = !matches!(command, SimCommand::SetBudget { .. });
         apply(&mut city, command);
         assert_eq!(city.state().power_topology_dirty, topology_change);
@@ -344,9 +352,14 @@ fn park_bridges_power_at_k3_and_industry_emits_only_at_supplied_k1_even_in_grace
         assert!(!city.state().power_topology_dirty);
         assert_eq!(city.state().tiles[13].flags, flags);
         assert_eq!(pollution(&city, 13, 0), before);
+        assert_eq!(city.land_value_at(13), before_land_value);
         city = roundtrip(&city);
         city.step_ticks(TICKS_PER_DAY - 1);
         assert_eq!(pollution(&city, 13, 0), value);
+        assert_eq!(
+            city.land_value_at(13),
+            Some(if value == 20 { 28 } else { 40 })
+        );
     }
 }
 
@@ -481,6 +494,7 @@ fn rebuilding_earlier_park_restores_sources_despite_new_construction_order() {
     apply(&mut city, park(at(63, 61)));
     city.step_ticks(TICKS_PER_DAY);
     let before = pollution(&city, 63, 63);
+    assert_eq!(city.land_value_at(4095), Some(21)); // 40 + (8 + 12) - 39
     apply(&mut city, remove(first));
     let saved = city.state().pollution_sources.clone().unwrap();
     reject_park(&mut city, at(63, 63));
@@ -491,6 +505,7 @@ fn rebuilding_earlier_park_restores_sources_despite_new_construction_order() {
     apply(&mut city, remove(at(50, 50)));
     apply(&mut city, park(first));
     assert!(city.state().pollution_sources.is_none());
+    assert_eq!(city.land_value_at(4095), Some(21));
     assert_eq!(pollution(&roundtrip(&city), 63, 63), before);
 }
 

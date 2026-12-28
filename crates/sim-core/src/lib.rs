@@ -14,6 +14,7 @@ pub mod finance;
 pub mod game_data;
 pub mod growth;
 pub mod hash;
+mod land_value;
 pub mod map;
 mod network;
 pub mod pollution;

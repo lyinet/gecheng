@@ -14,6 +14,7 @@ use crate::demand::{self, CityCounts};
 use crate::finance;
 use crate::game_data::{GameData, RuleOverrides};
 use crate::hash;
+use crate::land_value::LandValueField;
 use crate::map;
 use crate::pollution::{self, PollutionField};
 use crate::rng::{DeterministicRng, RngState};
@@ -236,6 +237,7 @@ pub struct SimEngine {
     /// E3 开启时为 None，否则保留最近一次 K3 的分配结果。缓存不入档。
     water_grid_cache: Option<WaterGrid>,
     pollution_cache: PollutionField,
+    land_value_cache: LandValueField,
 }
 
 impl SimEngine {
@@ -299,8 +301,10 @@ impl SimEngine {
 
         let water_grid_cache =
             (!game_data.e3_enabled()).then(|| water::evaluate(&state, &game_data));
+        let pollution_cache = PollutionField::default();
         Ok(Self {
-            pollution_cache: PollutionField::default(),
+            land_value_cache: LandValueField::new(&state.tiles, &pollution_cache),
+            pollution_cache,
             game_data,
             state,
             city_epoch: 1,
@@ -382,8 +386,10 @@ impl SimEngine {
                 state.water_capacity_dirty = true;
             }
         }
+        let pollution_cache = PollutionField::restore(&state, &game_data)?;
         let mut engine = Self {
-            pollution_cache: PollutionField::restore(&state, &game_data)?,
+            land_value_cache: LandValueField::new(&state.tiles, &pollution_cache),
+            pollution_cache,
             game_data,
             state,
             city_epoch: 2,
@@ -493,11 +499,28 @@ impl SimEngine {
 
     /// 按当前建筑的占格读取上次 K1 污染，2×2 建筑取四格均值向下取整（§8.3）。
     pub fn building_pollution(&self, building_id: u64) -> Option<u8> {
+        self.building_average(building_id, &self.pollution_cache.values)
+    }
+
+    /// 上次 K1 成长前的逐格地价。首次日结前只有基价 40 和水体加成，日内建拆等下次 K1。
+    pub fn land_value_at(&self, index: u16) -> Option<u8> {
+        self.land_value_cache
+            .values
+            .get(usize::from(index))
+            .copied()
+    }
+
+    /// 按当前建筑的占格读取上次 K1 地价，2×2 建筑取四格均值向下取整（§8.3）。
+    pub fn building_land_value(&self, building_id: u64) -> Option<u8> {
+        self.building_average(building_id, &self.land_value_cache.values)
+    }
+
+    fn building_average(&self, building_id: u64, values: &[u8]) -> Option<u8> {
         let mut total = 0u32;
         let mut count = 0u32;
         for tile in &self.state.tiles {
             if tile.building_id == Some(building_id) {
-                total += u32::from(self.pollution_at(tile.index)?);
+                total += u32::from(*values.get(usize::from(tile.index))?);
                 count += 1;
             }
         }
@@ -936,13 +959,14 @@ impl SimEngine {
         };
     }
 
-    /// K1 日结：先重算污染，再执行三类区划成长与落成（sim-rules §8.3、§5、§6.3）。
+    /// K1 日结：依次重算污染、地价，再执行三类区划成长与落成（sim-rules §8.3、§5、§6.3）。
     ///
     /// 读日初快照（当日开工、落成之前的人口与岗位，与当日计税累加同一份）算 RCI 需求与各类名额
     /// → 按行主序为每个空区划格（任一类、尚无建筑）抽 1 个 `u32`（rng 唯一抽取点，跨类按 index 升序）
     /// → 统一提交。
     pub(crate) fn run_day_step(&mut self, dirty: &mut Vec<TileSnapshot>) {
         self.pollution_cache = PollutionField::evaluate(&self.state, &self.game_data);
+        self.land_value_cache.recalculate(&self.pollution_cache);
         self.state.pollution_sources = None;
         let counts = self.city_counts();
         let demands = demand::demands(
@@ -968,6 +992,7 @@ impl SimEngine {
         }
         let residents_lv1 = self.res_lv1_residents();
         let reachable = self.utility_reachable_tiles();
+        // 规则版本 4 沿用原开工排序。地价优先会改变 S6 的落成序号和状态哈希（D-T-41）。
         let outcome = crate::growth::zone_day_step_with_utilities(
             &mut self.state.tiles,
             &mut self.state.zone_timers,

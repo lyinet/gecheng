@@ -50,6 +50,8 @@ fn sources(state: &SimState, data: &GameData) -> Vec<Source> {
 pub(crate) struct PollutionField {
     sources: Vec<Source>,
     pub(crate) values: Vec<u8>,
+    /// 同一批 K1 源的原始公园贡献。污染和地价分别截到 20 和 30。
+    pub(crate) park_sums: Vec<i32>,
 }
 
 impl Default for PollutionField {
@@ -57,6 +59,7 @@ impl Default for PollutionField {
         Self {
             sources: Vec::new(),
             values: vec![0; map::COUNT],
+            park_sums: vec![0; map::COUNT],
         }
     }
 }
@@ -130,38 +133,58 @@ impl PollutionField {
             return Self::default();
         }
         // 每格至多 4096 个源各贡献 255，先完整累加，再扣公园、夹取。
-        let mut sums = vec![(0i32, 0i32); map::COUNT];
+        let mut emissions = vec![0i32; map::COUNT];
+        let mut park_sums = vec![0i32; map::COUNT];
         for source in &sources {
             let def = data
                 .find_building(&source.def_id)
                 .expect("污染源定义已校验");
             let anchor = map::index_to_coord(source.anchor);
-            let right = anchor.x + i32::from(def.footprint[0]) - 1;
-            let bottom = anchor.y + i32::from(def.footprint[1]) - 1;
-            let reach = i32::from(def.pollution_radius.max(def.park_radius)) - 1;
-            // 向占地矩形投影即最近占格。每行只遍历 d < r 的范围，四格共用一个核。
-            let last_y = (bottom + reach).min(i32::from(map::HEIGHT) - 1);
-            for y in (anchor.y - reach).max(0)..=last_y {
-                let dy = (y - y.clamp(anchor.y, bottom)).abs();
-                let dx = reach - dy;
-                let last_x = (right + dx).min(i32::from(map::WIDTH) - 1);
-                for x in (anchor.x - dx).max(0)..=last_x {
-                    let d = dy + (x - x.clamp(anchor.x, right)).abs();
-                    let index = (y * i32::from(map::WIDTH) + x) as usize;
-                    sums[index].0 += decay(def.pollution_intensity, def.pollution_radius, d);
-                    sums[index].1 += decay(def.park_intensity, def.park_radius, d);
-                }
-            }
+            let radius = def.pollution_radius.max(def.park_radius);
+            visit_radius(anchor, def.footprint, radius, |index, d| {
+                emissions[index] += decay(def.pollution_intensity, def.pollution_radius, d);
+                park_sums[index] += decay(def.park_intensity, def.park_radius, d);
+            });
         }
-        let values = sums
+        let values = emissions
             .into_iter()
+            .zip(park_sums.iter().copied())
             .map(|(emissions, parks)| (emissions - parks.min(20).div_euclid(4)).clamp(0, 100) as u8)
             .collect();
-        Self { sources, values }
+        Self {
+            sources,
+            values,
+            park_sums,
+        }
     }
 }
 
-fn decay(intensity: u8, radius: u8, distance: i32) -> i32 {
+/// §8.1 向占地矩形投影即最近占格。每行只遍历 d < r 的范围，同一源每格只算一次。
+pub(crate) fn visit_radius(
+    anchor: TileCoord,
+    footprint: [u8; 2],
+    radius: u8,
+    mut visit: impl FnMut(usize, i32),
+) {
+    if radius == 0 {
+        return;
+    }
+    let right = anchor.x + i32::from(footprint[0]) - 1;
+    let bottom = anchor.y + i32::from(footprint[1]) - 1;
+    let reach = i32::from(radius) - 1;
+    let last_y = (bottom + reach).min(i32::from(map::HEIGHT) - 1);
+    for y in (anchor.y - reach).max(0)..=last_y {
+        let dy = (y - y.clamp(anchor.y, bottom)).abs();
+        let dx = reach - dy;
+        let last_x = (right + dx).min(i32::from(map::WIDTH) - 1);
+        for x in (anchor.x - dx).max(0)..=last_x {
+            let d = dy + (x - x.clamp(anchor.x, right)).abs();
+            visit((y * i32::from(map::WIDTH) + x) as usize, d);
+        }
+    }
+}
+
+pub(crate) fn decay(intensity: u8, radius: u8, distance: i32) -> i32 {
     let r = i32::from(radius);
     if distance >= r {
         return 0;
@@ -172,6 +195,32 @@ fn decay(intensity: u8, radius: u8, distance: i32) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn radius_visits_each_tile_once_at_its_nearest_manhattan_distance() {
+        for (x, y, size) in [(0, 0, 1), (62, 62, 2), (30, 30, 3)] {
+            let anchor = TileCoord { x, y };
+            for radius in [0, 1, 5, 10, u8::MAX] {
+                let mut visited = vec![None; map::COUNT];
+                visit_radius(anchor, [size, size], radius, |index, d| {
+                    assert!(visited[index].replace(d).is_none(), "重复访问格 {index}");
+                });
+                // 独立枚举所有占格，避免用投影算法验证自身。
+                for (index, actual) in visited.into_iter().enumerate() {
+                    let tile = map::index_to_coord(index as u16);
+                    let mut nearest = i32::MAX;
+                    for dy in 0..i32::from(size) {
+                        for dx in 0..i32::from(size) {
+                            let d = (tile.x - x - dx).abs() + (tile.y - y - dy).abs();
+                            nearest = nearest.min(d);
+                        }
+                    }
+                    let expected = (nearest < i32::from(radius)).then_some(nearest);
+                    assert_eq!(actual, expected, "锚点 {anchor:?} 半径 {radius} 格 {index}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn decay_handles_zero_radius_fractional_contributions_and_cutoff() {
