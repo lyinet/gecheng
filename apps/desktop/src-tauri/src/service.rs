@@ -11,9 +11,11 @@ use sim_core::save::{decode_state_payload_at_version, encode_state_payload, SAVE
 use sim_core::SimEngine;
 use sim_protocol::save::SaveMetadata;
 use sim_protocol::types::{
-    check_safe_u64, encode_overlay, BuildingInspection, CommandResult, FullSnapshot, IpcError,
-    IpcErrorCode, LoadGameResponse, OverlayLayer, SaveGameResponse, SaveSlotInfo, SaveSlotStatus,
-    SimCommand, SimSpeed, StateFrame, TileInspection, TILE_COUNT,
+    check_safe_u64, encode_overlay, BuildingInspection, CommandResult, DeleteSlotResponse,
+    FallbackCandidate as ProtocolFallbackCandidate, FullSnapshot, IpcError, IpcErrorCode,
+    LoadGameResponse, OverlayLayer, SaveGameResponse, SaveSlotInfo,
+    SaveSlotList as ProtocolSaveSlotList, SaveSlotStatus, SimCommand, SimSpeed,
+    SlotLoadError as ProtocolSlotLoadError, StateFrame, TileInspection, TILE_COUNT,
 };
 use std::{
     path::PathBuf,
@@ -144,6 +146,124 @@ pub struct SaveSlotList {
     pub autosaves: Vec<SlotSummary>,
     pub has_unsaved_progress: bool,
     pub fallback: Option<FallbackCandidate>,
+}
+
+fn fallback_candidate_to_protocol(
+    candidate: FallbackCandidate,
+) -> Result<ProtocolFallbackCandidate, IpcError> {
+    let candidate = ProtocolFallbackCandidate {
+        slot: candidate.slot,
+        saved_at_unix_ms: check_safe_u64(candidate.saved_at_unix_ms)?,
+        tick: check_safe_u64(candidate.tick)?,
+        month: candidate.month,
+    };
+    candidate.validate_safe_integers()?;
+    Ok(candidate)
+}
+
+fn slot_summary_to_protocol(summary: SlotSummary) -> Result<SaveSlotInfo, IpcError> {
+    let info = match summary.status {
+        super::save_repository::SlotStatus::Empty => SaveSlotInfo {
+            slot: summary.slot,
+            status: SaveSlotStatus::Empty,
+            exists: false,
+            city_id: None,
+            revision: None,
+            tick: None,
+            saved_at_unix_ms: None,
+            schema_version: None,
+            engine_rules_version: None,
+            game_data_hash: None,
+            error_code: None,
+            message: None,
+        },
+        super::save_repository::SlotStatus::Ready { receipt } => SaveSlotInfo {
+            slot: receipt.slot,
+            status: SaveSlotStatus::Ready,
+            exists: true,
+            city_id: Some(receipt.header.city_id),
+            revision: Some(receipt.header.revision),
+            tick: Some(receipt.tick),
+            saved_at_unix_ms: Some(receipt.metadata.updated_at),
+            schema_version: Some(receipt.header.schema_version),
+            engine_rules_version: Some(receipt.header.engine_rules_version),
+            game_data_hash: Some(receipt.header.game_data_hash),
+            error_code: None,
+            message: None,
+        },
+        super::save_repository::SlotStatus::Corrupt { message } => SaveSlotInfo {
+            slot: summary.slot,
+            status: SaveSlotStatus::Corrupted,
+            exists: true,
+            city_id: None,
+            revision: None,
+            tick: None,
+            saved_at_unix_ms: None,
+            schema_version: None,
+            engine_rules_version: None,
+            game_data_hash: None,
+            error_code: Some(IpcErrorCode::SaveCorrupted),
+            message: Some(message),
+        },
+    };
+    if let Err(error) = info.validate_safe_integers() {
+        return Ok(SaveSlotInfo {
+            slot: info.slot,
+            status: SaveSlotStatus::Error,
+            exists: true,
+            city_id: None,
+            revision: None,
+            tick: None,
+            saved_at_unix_ms: None,
+            schema_version: info.schema_version,
+            engine_rules_version: info.engine_rules_version,
+            game_data_hash: info.game_data_hash,
+            error_code: Some(error.code),
+            message: Some(error.message),
+        });
+    }
+    Ok(info)
+}
+
+pub fn save_slot_list_to_protocol(list: SaveSlotList) -> Result<ProtocolSaveSlotList, IpcError> {
+    let manual_slots = list
+        .manual_slots
+        .into_iter()
+        .map(slot_summary_to_protocol)
+        .collect::<Result<Vec<_>, _>>()?;
+    let autosaves = list
+        .autosaves
+        .into_iter()
+        .map(slot_summary_to_protocol)
+        .collect::<Result<Vec<_>, _>>()?;
+    let fallback = list
+        .fallback
+        .map(fallback_candidate_to_protocol)
+        .transpose()?;
+    let result = ProtocolSaveSlotList {
+        manual_slots,
+        autosaves,
+        has_unsaved_progress: list.has_unsaved_progress,
+        fallback,
+    };
+    result.validate_safe_integers()?;
+    Ok(result)
+}
+
+pub fn slot_load_error_to_protocol(error: SlotLoadError) -> ProtocolSlotLoadError {
+    let SlotLoadError { error, fallback } = error;
+    match fallback.map(fallback_candidate_to_protocol).transpose() {
+        Ok(fallback) => ProtocolSlotLoadError {
+            code: error.code,
+            message: error.message,
+            fallback,
+        },
+        Err(_) => ProtocolSlotLoadError {
+            code: error.code,
+            message: error.message,
+            fallback: None,
+        },
+    }
 }
 
 impl SimService {
@@ -398,6 +518,19 @@ impl SimService {
             autosaves,
             has_unsaved_progress: self.has_unsaved_progress(),
             fallback,
+        })
+    }
+
+    /// 删除一个手动槽或规范自动存档，不改变当前城市和未保存进度基线。
+    pub fn delete_save_slot(&mut self, slot_id: &str) -> Result<DeleteSlotResponse, IpcError> {
+        classify_slot(slot_id).map_err(|error| map_save_repo_error(&error))?;
+        let deleted = self
+            .save_repository
+            .delete_slot(slot_id)
+            .map_err(|error| map_save_repo_error(&error))?;
+        Ok(DeleteSlotResponse {
+            slot: slot_id.into(),
+            deleted,
         })
     }
 

@@ -3,6 +3,7 @@ import {
   assertOverlayLayer,
   assertTileIndex,
   type IpcStats,
+  type DeleteSlotResponse,
   type LoadGameResponse,
   type MockSimBridgeController,
   type MockSimBridgeOptions,
@@ -10,6 +11,7 @@ import {
   type SimBridge,
   type StateFrame,
   type SaveGameResponse,
+  type SaveSlotList,
   type SaveSlotInfo,
   type Unsubscribe,
   validateCommandResultSafeIntegers,
@@ -17,6 +19,7 @@ import {
   validateLoadGameResponseSafeIntegers,
   validateSaveGameResponseSafeIntegers,
   validateSaveSlotInfoSafeIntegers,
+  validateSaveSlotListSafeIntegers,
   validateStateFrameSafeIntegers,
 } from "@gecheng/shared-protocol";
 import { HttpSimBridge } from "./http-bridge";
@@ -153,6 +156,32 @@ export function createSimBridge(): BridgeBundle {
     async getSaveSlotInfo(): Promise<SaveSlotInfo> {
       stats.invokeCount += 1;
       return validateSaveSlotInfoSafeIntegers(await mock.getSaveSlotInfo());
+    },
+    async listSaveSlots(): Promise<SaveSlotList> {
+      stats.invokeCount += 1;
+      return validateSaveSlotListSafeIntegers(await mock.listSaveSlots());
+    },
+    async saveSlot(slot: string): Promise<SaveGameResponse> {
+      stats.invokeCount += 1;
+      const response = validateSaveGameResponseSafeIntegers(await mock.saveSlot(slot));
+      stats.lastCityEpoch = response.city_epoch;
+      stats.lastStateSeq = response.state_seq;
+      return response;
+    },
+    async loadSlot(slot: string): Promise<LoadGameResponse> {
+      stats.invokeCount += 1;
+      const response = validateLoadGameResponseSafeIntegers(await mock.loadSlot(slot));
+      stats.lastCityEpoch = response.snapshot.city_epoch;
+      stats.lastStateSeq = response.snapshot.state_seq;
+      return response;
+    },
+    async deleteSaveSlot(slot: string): Promise<DeleteSlotResponse> {
+      stats.invokeCount += 1;
+      return mock.deleteSaveSlot(slot);
+    },
+    async hasUnsavedProgress(): Promise<boolean> {
+      stats.invokeCount += 1;
+      return mock.hasUnsavedProgress();
     },
     async subscribeState(onFrame: (frame: StateFrame) => void): Promise<Unsubscribe> {
       stats.invokeCount += 1;

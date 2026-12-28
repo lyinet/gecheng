@@ -1,13 +1,17 @@
 import type {
   BuildingInspection,
   CommandResult,
+  DeleteSlotResponse,
+  FallbackCandidate,
   FullSnapshot,
   HudSnapshot,
   IpcError,
   LoadGameResponse,
   OverlayLayer,
   SaveGameResponse,
+  SaveSlotList,
   SaveSlotInfo,
+  SlotLoadError,
   TileInspection,
   SimCommand,
   SimSpeed,
@@ -35,6 +39,11 @@ export interface SimBridge {
   saveGame(): Promise<SaveGameResponse>;
   loadGame(): Promise<LoadGameResponse>;
   getSaveSlotInfo(): Promise<SaveSlotInfo>;
+  listSaveSlots(): Promise<SaveSlotList>;
+  saveSlot(slot: string): Promise<SaveGameResponse>;
+  loadSlot(slot: string): Promise<LoadGameResponse>;
+  deleteSaveSlot(slot: string): Promise<DeleteSlotResponse>;
+  hasUnsavedProgress(): Promise<boolean>;
   subscribeState(onFrame: (frame: StateFrame) => void): Promise<Unsubscribe>;
 }
 
@@ -120,10 +129,22 @@ export interface MockSimBridgeController {
   setLoadError(error: IpcError | null): void;
   setSaveSlotInfo(info: SaveSlotInfo | null): void;
   clearSaveSlot(): void;
+  setSaveSlot(slot: string, seed?: MockSaveSlotSeed | null): void;
+  setAutosave(slot: string, seed?: MockSaveSlotSeed | null): void;
+  setCorruptedSaveSlot(slot: string, message?: string): void;
   /** 手动推送一帧状态（用于验证 state_seq 跳号全量兜底或断流恢复） */
   emitStateFrame(frame: StateFrame): void;
   /** 重置 Mock 城市状态并可选指定初始国库（单位：分） */
   reset(options?: { treasuryCents?: number; cityEpoch?: number }): void;
+}
+
+export interface MockSaveSlotSeed {
+  status?: "ready" | "corrupted";
+  cityId?: string;
+  displayVersion?: string;
+  revision?: number;
+  savedAtUnixMs?: number;
+  message?: string;
 }
 
 /**
@@ -143,6 +164,28 @@ export function validateSaveSlotInfoSafeIntegers(info: SaveSlotInfo): SaveSlotIn
     assertSafeInteger(info.saved_at_unix_ms, "SaveSlotInfo.saved_at_unix_ms");
   }
   return info;
+}
+
+export function validateFallbackCandidateSafeIntegers(
+  candidate: FallbackCandidate,
+): FallbackCandidate {
+  assertSafeInteger(candidate.saved_at_unix_ms, "FallbackCandidate.saved_at_unix_ms");
+  assertSafeInteger(candidate.tick, "FallbackCandidate.tick");
+  if (candidate.month !== null) assertSafeInteger(candidate.month, "FallbackCandidate.month");
+  return candidate;
+}
+
+export function validateSaveSlotListSafeIntegers(list: SaveSlotList): SaveSlotList {
+  for (const slot of [...list.manual_slots, ...list.autosaves]) {
+    validateSaveSlotInfoSafeIntegers(slot);
+  }
+  if (list.fallback !== null) validateFallbackCandidateSafeIntegers(list.fallback);
+  return list;
+}
+
+export function validateSlotLoadErrorSafeIntegers(error: SlotLoadError): SlotLoadError {
+  if (error.fallback !== null) validateFallbackCandidateSafeIntegers(error.fallback);
+  return error;
 }
 
 function validateHudSafeIntegers(hud: HudSnapshot): HudSnapshot {

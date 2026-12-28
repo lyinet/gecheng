@@ -1,13 +1,17 @@
 import type {
   BuildingInspection,
   CommandResult,
+  DeleteSlotResponse,
+  FallbackCandidate,
   FullSnapshot,
   HudSnapshot,
   IpcError,
   LoadGameResponse,
   OverlayLayer,
   SaveGameResponse,
+  SaveSlotList,
   SaveSlotInfo,
+  SlotLoadError,
   TileInspection,
   SimCommand,
   SimSpeed,
@@ -24,8 +28,10 @@ import {
   validateLoadGameResponseSafeIntegers,
   validateSaveGameResponseSafeIntegers,
   validateSaveSlotInfoSafeIntegers,
+  validateSaveSlotListSafeIntegers,
   validateTileInspection,
   type MockSimBridgeController,
+  type MockSaveSlotSeed,
   type OverlayBytes,
   type OverlaySnapshot,
   type SimBridge,
@@ -48,6 +54,13 @@ interface SavedMockGame {
   revision: number;
   savedAtUnixMs: number;
 }
+
+interface CorruptedMockGame {
+  kind: "corrupted";
+  message: string;
+}
+
+type MockSavedSlot = SavedMockGame | CorruptedMockGame;
 
 /** 兼容已有快照预置。写入小端头前防止 DataView 静默截断或回绕。 */
 function mockOverlayPacket(epoch: number, seq: number, cells?: Uint8Array): Uint8Array {
@@ -173,10 +186,11 @@ export class MockSimBridge implements SimBridge {
     | CommandResult
     | ((command: SimCommand, current: FullSnapshot) => CommandResult)
     | null = null;
-  private saveSlot: SavedMockGame | null = null;
+  private saveSlots = new Map<string, MockSavedSlot>();
+  private savedStateSeq = 0;
   private saveError: IpcError | null = null;
   private loadError: IpcError | null = null;
-  private saveSlotInfoOverride: SaveSlotInfo | undefined;
+  private saveSlotInfoOverrides = new Map<string, SaveSlotInfo>();
 
   public readonly controller: MockSimBridgeController;
 
@@ -207,11 +221,25 @@ export class MockSimBridge implements SimBridge {
         this.loadError = structuredClone(error);
       },
       setSaveSlotInfo: (info) => {
-        this.saveSlotInfoOverride = info === null ? undefined : structuredClone(info);
+        if (info === null) this.saveSlotInfoOverrides.delete(DEFAULT_SAVE_SLOT);
+        else this.saveSlotInfoOverrides.set(info.slot, structuredClone(info));
       },
       clearSaveSlot: () => {
-        this.saveSlot = null;
-        this.saveSlotInfoOverride = undefined;
+        this.saveSlots.delete(DEFAULT_SAVE_SLOT);
+        this.saveSlotInfoOverrides.delete(DEFAULT_SAVE_SLOT);
+      },
+      setSaveSlot: (slot, seed) => {
+        this.injectSaveSlot(slot, seed, false);
+      },
+      setAutosave: (slot, seed) => {
+        this.injectSaveSlot(slot, seed, true);
+      },
+      setCorruptedSaveSlot: (slot, message) => {
+        this.assertSlot(slot, true);
+        this.saveSlots.set(slot, {
+          kind: "corrupted",
+          message: message ?? "存档已损坏，无法读取",
+        });
       },
       emitStateFrame: (frame) => {
         this.emitFrame(frame);
@@ -230,6 +258,9 @@ export class MockSimBridge implements SimBridge {
         this.overlays.clear();
         this.saveError = null;
         this.loadError = null;
+        this.saveSlots.clear();
+        this.saveSlotInfoOverrides.clear();
+        this.savedStateSeq = 0;
       },
     };
   }
@@ -318,14 +349,22 @@ export class MockSimBridge implements SimBridge {
     return frame;
   }
 
-  async saveGame(): Promise<SaveGameResponse> {
-    if (this.saveError) throwIpcError(this.saveError);
-    const savedAtUnixMs = Date.now();
+  private assertSlot(slot: string, allowAutosave: boolean): void {
+    const manual = /^slot-[1-3]$/.test(slot);
+    const autosave = /^auto-\d{6}$/.test(slot);
+    if (!manual && !(allowAutosave && autosave)) {
+      throwIpcError({ code: "invalid_argument", message: "存档槽位名称无效" });
+    }
+  }
+
+  private buildSavedMockGame(seed: MockSaveSlotSeed = {}): SavedMockGame {
+    const savedAtUnixMs = seed.savedAtUnixMs ?? Date.now();
+    const revision = seed.revision ?? 1;
     assertSafeInteger(savedAtUnixMs, "SaveGameResponse.saved_at_unix_ms");
-    const revision = (this.saveSlot?.revision ?? 0) + 1;
-    const saved: SavedMockGame = {
-      cityId: this.cityId,
-      displayVersion: this.displayVersion,
+    assertSafeInteger(revision, "SaveGameResponse.revision");
+    return {
+      cityId: seed.cityId ?? this.cityId,
+      displayVersion: seed.displayVersion ?? this.displayVersion,
       cityEpoch: this.cityEpoch,
       stateSeq: this.stateSeq,
       commandSeq: this.commandSeq,
@@ -335,26 +374,61 @@ export class MockSimBridge implements SimBridge {
       revision,
       savedAtUnixMs,
     };
-    this.saveSlot = saved;
-    const response: SaveGameResponse = {
-      slot: DEFAULT_SAVE_SLOT,
-      city_id: saved.cityId,
-      revision,
-      tick: saved.hud.tick,
-      saved_at_unix_ms: savedAtUnixMs,
-      city_epoch: saved.cityEpoch,
-      state_seq: saved.stateSeq,
-      hud: structuredClone(saved.hud),
-    };
-    return validateSaveGameResponseSafeIntegers(response);
   }
 
-  async loadGame(): Promise<LoadGameResponse> {
-    if (this.loadError) throwIpcError(this.loadError);
-    if (!this.saveSlot) {
-      throwIpcError({ code: "save_not_found", message: "此槽位暂无存档" });
+  private injectSaveSlot(
+    slot: string,
+    seed: MockSaveSlotSeed | null | undefined,
+    autosave: boolean,
+  ): void {
+    this.assertSlot(slot, true);
+    if (autosave && !slot.startsWith("auto-")) {
+      throwIpcError({ code: "invalid_argument", message: "自动存档槽位名称无效" });
     }
-    const saved = structuredClone(this.saveSlot);
+    if (seed === null) {
+      this.saveSlots.delete(slot);
+      return;
+    }
+    if (seed?.status === "corrupted") {
+      this.saveSlots.set(slot, {
+        kind: "corrupted",
+        message: seed.message ?? "存档已损坏，无法读取",
+      });
+      return;
+    }
+    this.saveSlots.set(slot, this.buildSavedMockGame(seed));
+  }
+
+  private fallbackFor(excludeSlot: string): FallbackCandidate | null {
+    const candidates = [...this.saveSlots.entries()]
+      .filter(
+        ([slot, value]) =>
+          slot.startsWith("auto-") && slot !== excludeSlot && "savedAtUnixMs" in value,
+      )
+      .sort(([, left], [, right]) => {
+        if (!("savedAtUnixMs" in left) || !("savedAtUnixMs" in right)) return 0;
+        return right.savedAtUnixMs - left.savedAtUnixMs;
+      });
+    const [slot, value] = candidates[0] ?? [];
+    if (!slot || !value || !("savedAtUnixMs" in value)) return null;
+    return {
+      slot,
+      saved_at_unix_ms: value.savedAtUnixMs,
+      tick: value.hud.tick,
+      month: value.hud.month,
+    };
+  }
+
+  private throwSlotLoadError(slot: string, error: IpcError): never {
+    const payload: SlotLoadError = {
+      code: error.code,
+      message: error.message,
+      fallback: this.fallbackFor(slot),
+    };
+    throw structuredClone(payload);
+  }
+
+  private async restoreSavedGame(slot: string, saved: SavedMockGame): Promise<LoadGameResponse> {
     this.cityId = saved.cityId;
     this.displayVersion = saved.displayVersion;
     this.cityEpoch = assertSafeInteger(this.cityEpoch + 1, "LoadGameResponse.snapshot.city_epoch");
@@ -388,8 +462,9 @@ export class MockSimBridge implements SimBridge {
       overlay_rev: 0,
     };
     this.emitFrame(frame);
+    this.savedStateSeq = this.stateSeq;
     const response: LoadGameResponse = {
-      slot: DEFAULT_SAVE_SLOT,
+      slot,
       city_id: snapshot.city_id,
       revision: saved.revision,
       tick: snapshot.hud.tick,
@@ -399,15 +474,80 @@ export class MockSimBridge implements SimBridge {
     return validateLoadGameResponseSafeIntegers(response);
   }
 
-  async getSaveSlotInfo(): Promise<SaveSlotInfo> {
-    if (this.saveSlotInfoOverride !== undefined) {
-      return validateSaveSlotInfoSafeIntegers(structuredClone(this.saveSlotInfoOverride));
+  async saveGame(): Promise<SaveGameResponse> {
+    return this.saveSlot(DEFAULT_SAVE_SLOT);
+  }
+
+  async saveSlot(slot: string): Promise<SaveGameResponse> {
+    this.assertSlot(slot, false);
+    if (this.saveError) throwIpcError(this.saveError);
+    const savedAtUnixMs = Date.now();
+    assertSafeInteger(savedAtUnixMs, "SaveGameResponse.saved_at_unix_ms");
+    const previous = this.saveSlots.get(slot);
+    const revision = previous && "revision" in previous ? previous.revision + 1 : 1;
+    const saved = this.buildSavedMockGame({ revision, savedAtUnixMs });
+    this.saveSlots.set(slot, saved);
+    this.savedStateSeq = this.stateSeq;
+    const response: SaveGameResponse = {
+      slot,
+      city_id: saved.cityId,
+      revision,
+      tick: saved.hud.tick,
+      saved_at_unix_ms: savedAtUnixMs,
+      city_epoch: saved.cityEpoch,
+      state_seq: saved.stateSeq,
+      hud: structuredClone(saved.hud),
+    };
+    return validateSaveGameResponseSafeIntegers(response);
+  }
+
+  async loadGame(): Promise<LoadGameResponse> {
+    if (this.loadError) throwIpcError(this.loadError);
+    return this.loadSlot(DEFAULT_SAVE_SLOT);
+  }
+
+  async loadSlot(slot: string): Promise<LoadGameResponse> {
+    this.assertSlot(slot, true);
+    if (this.loadError) this.throwSlotLoadError(slot, this.loadError);
+    const entry = this.saveSlots.get(slot);
+    if (!entry) {
+      this.throwSlotLoadError(slot, { code: "save_not_found", message: "此槽位暂无存档" });
     }
-    if (!this.saveSlot) {
+    if (!("revision" in entry)) {
+      this.throwSlotLoadError(slot, { code: "save_corrupted", message: entry.message });
+    }
+    return this.restoreSavedGame(slot, structuredClone(entry));
+  }
+
+  private emptySaveSlotInfo(slot: string): SaveSlotInfo {
+    return {
+      slot,
+      status: "empty",
+      exists: false,
+      city_id: null,
+      revision: null,
+      tick: null,
+      saved_at_unix_ms: null,
+      schema_version: null,
+      engine_rules_version: null,
+      game_data_hash: null,
+      error_code: null,
+      message: null,
+    };
+  }
+
+  private saveSlotInfo(slot: string): SaveSlotInfo {
+    const override = this.saveSlotInfoOverrides.get(slot);
+    if (override) return validateSaveSlotInfoSafeIntegers(structuredClone(override));
+    const entry = this.saveSlots.get(slot);
+    if (!entry) {
+      return this.emptySaveSlotInfo(slot);
+    }
+    if (!("revision" in entry)) {
       return {
-        slot: DEFAULT_SAVE_SLOT,
-        status: "empty",
-        exists: false,
+        slot,
+        status: "corrupted",
+        exists: true,
         city_id: null,
         revision: null,
         tick: null,
@@ -415,13 +555,13 @@ export class MockSimBridge implements SimBridge {
         schema_version: null,
         engine_rules_version: null,
         game_data_hash: null,
-        error_code: null,
-        message: null,
+        error_code: "save_corrupted",
+        message: entry.message,
       };
     }
-    const saved = this.saveSlot;
+    const saved = entry;
     return {
-      slot: DEFAULT_SAVE_SLOT,
+      slot,
       status: "ready",
       exists: true,
       city_id: saved.cityId,
@@ -434,6 +574,34 @@ export class MockSimBridge implements SimBridge {
       error_code: null,
       message: null,
     };
+  }
+
+  async getSaveSlotInfo(): Promise<SaveSlotInfo> {
+    return validateSaveSlotInfoSafeIntegers(this.saveSlotInfo(DEFAULT_SAVE_SLOT));
+  }
+
+  async listSaveSlots(): Promise<SaveSlotList> {
+    const autosaves = [...new Set([
+      ...[...this.saveSlots.keys()].filter((slot) => slot.startsWith("auto-")),
+      ...[...this.saveSlotInfoOverrides.keys()].filter((slot) => slot.startsWith("auto-")),
+    ])].sort().reverse();
+    const list: SaveSlotList = {
+      manual_slots: ["slot-1", "slot-2", "slot-3"].map((slot) => this.saveSlotInfo(slot)),
+      autosaves: autosaves.map((slot) => this.saveSlotInfo(slot)),
+      has_unsaved_progress: await this.hasUnsavedProgress(),
+      fallback: this.fallbackFor(""),
+    };
+    return validateSaveSlotListSafeIntegers(list);
+  }
+
+  async deleteSaveSlot(slot: string): Promise<DeleteSlotResponse> {
+    this.assertSlot(slot, true);
+    const deleted = this.saveSlots.delete(slot) || this.saveSlotInfoOverrides.delete(slot);
+    return { slot, deleted };
+  }
+
+  async hasUnsavedProgress(): Promise<boolean> {
+    return this.stateSeq !== this.savedStateSeq;
   }
 
   async subscribeState(onFrame: (frame: StateFrame) => void): Promise<Unsubscribe> {

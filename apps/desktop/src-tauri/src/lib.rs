@@ -14,8 +14,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use sim_protocol::types::{
-    BuildingInspection, CommandResult, FullSnapshot, IpcError, IpcErrorCode, LoadGameResponse,
-    OverlayLayer, SaveGameResponse, SaveSlotInfo, SimCommand, SimSpeed, StateFrame, TileInspection,
+    BuildingInspection, CommandResult, DeleteSlotResponse, FullSnapshot, IpcError, IpcErrorCode,
+    LoadGameResponse, OverlayLayer, SaveGameResponse, SaveSlotInfo, SaveSlotList, SimCommand,
+    SimSpeed, SlotLoadError, StateFrame, TileInspection,
 };
 use tauri::ipc::{Channel, Response};
 use tauri::{Manager, State};
@@ -111,6 +112,58 @@ fn sim_load_game(state: State<'_, SharedSim>) -> Result<LoadGameResponse, IpcErr
 fn sim_get_save_slot_info(state: State<'_, SharedSim>) -> Result<SaveSlotInfo, IpcError> {
     let service = state.service.lock().map_err(|_| lock_err("模拟核心状态"))?;
     Ok(service.save_slot_info(DEFAULT_SAVE_SLOT))
+}
+
+/// 列出三个手动槽位和全部自动存档。
+#[tauri::command]
+fn sim_list_save_slots(state: State<'_, SharedSim>) -> Result<SaveSlotList, IpcError> {
+    let service = state.service.lock().map_err(|_| lock_err("模拟核心状态"))?;
+    service::save_slot_list_to_protocol(service.list_save_slots()?)
+}
+
+/// 保存到指定手动槽位。
+#[tauri::command]
+fn sim_save_slot(state: State<'_, SharedSim>, slot: String) -> Result<SaveGameResponse, IpcError> {
+    let mut service = state.service.lock().map_err(|_| lock_err("模拟核心状态"))?;
+    service.save_slot(&slot, DISPLAY_VERSION, unix_time_ms()?)
+}
+
+/// 加载指定槽位，失败时保留可选的自动存档回退候选。
+#[tauri::command]
+fn sim_load_slot(
+    state: State<'_, SharedSim>,
+    slot: String,
+) -> Result<LoadGameResponse, SlotLoadError> {
+    let (response, frame) = {
+        let mut service = state.service.lock().map_err(|_| SlotLoadError {
+            code: IpcErrorCode::SimThreadUnavailable,
+            message: "模拟核心状态锁不可用".into(),
+            fallback: None,
+        })?;
+        let outcome = service
+            .load_slot(&slot, DISPLAY_VERSION)
+            .map_err(service::slot_load_error_to_protocol)?;
+        (outcome.response, outcome.frame)
+    };
+    state.broadcast_frame(&frame);
+    Ok(response)
+}
+
+/// 删除指定手动槽位或自动存档。
+#[tauri::command]
+fn sim_delete_save_slot(
+    state: State<'_, SharedSim>,
+    slot: String,
+) -> Result<DeleteSlotResponse, IpcError> {
+    let mut service = state.service.lock().map_err(|_| lock_err("模拟核心状态"))?;
+    service.delete_save_slot(&slot)
+}
+
+/// 查询当前城市是否有未保存进度。
+#[tauri::command]
+fn sim_has_unsaved_progress(state: State<'_, SharedSim>) -> Result<bool, IpcError> {
+    let service = state.service.lock().map_err(|_| lock_err("模拟核心状态"))?;
+    Ok(service.has_unsaved_progress())
 }
 
 #[tauri::command]
@@ -260,6 +313,11 @@ pub fn build_app<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
             sim_save_game,
             sim_load_game,
             sim_get_save_slot_info,
+            sim_list_save_slots,
+            sim_save_slot,
+            sim_load_slot,
+            sim_delete_save_slot,
+            sim_has_unsaved_progress,
             sim_inspect_tile,
             sim_inspect_building,
             sim_get_overlay,

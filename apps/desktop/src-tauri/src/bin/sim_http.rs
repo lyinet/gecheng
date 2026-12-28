@@ -20,7 +20,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gecheng_desktop_lib::save_repository::LocalSaveRepository;
-use gecheng_desktop_lib::service::{SimService, DEFAULT_CITY_SEED};
+use gecheng_desktop_lib::service::{self, SimService, DEFAULT_CITY_SEED};
 use gecheng_desktop_lib::DISPLAY_VERSION;
 use serde_json::{json, Map, Value};
 use sim_protocol::types::{IpcErrorCode, OverlayLayer, SimCommand, SimSpeed};
@@ -55,6 +55,19 @@ impl ServerState {
                 buf.pop_front();
             }
         }
+    }
+
+    fn replace_city_slot(
+        &self,
+        slot: &str,
+    ) -> Result<gecheng_desktop_lib::service::LoadGameOutcome, (u16, Value)> {
+        let mut service = self.service.lock().map_err(|_| lock_error())?;
+        let mut frames = self.frames.lock().map_err(|_| lock_error())?;
+        let outcome = service
+            .load_slot(slot, DISPLAY_VERSION)
+            .map_err(slot_load_error_response)?;
+        frames.clear();
+        Ok(outcome)
     }
 
     fn frames_after(&self, after_seq: u64) -> Vec<sim_protocol::types::StateFrame> {
@@ -156,6 +169,18 @@ struct OverlayRequest {
 #[derive(serde::Deserialize)]
 struct InspectRequest {
     index: i32,
+}
+
+fn slot_from_body(body: &[u8]) -> Result<String, (u16, Value)> {
+    let value: Value =
+        serde_json::from_slice(body).map_err(|_| invalid_argument("slot 字段不合法"))?;
+    let Some(slot) = value.get("slot").and_then(Value::as_str) else {
+        return Err(invalid_argument("缺少合法的 slot 字段"));
+    };
+    if slot.is_empty() {
+        return Err(invalid_argument("缺少合法的 slot 字段"));
+    }
+    Ok(slot.to_owned())
 }
 
 fn inspect<T: serde::Serialize>(
@@ -309,6 +334,52 @@ fn route(state: &ServerState, method: &str, raw_path: &str, body: &[u8]) -> (u16
             state.broadcast(outcome.frame);
             (200, json!(outcome.response))
         }
+        ("GET", "/api/sim_list_save_slots") => match with_service(state, |service| {
+            service::save_slot_list_to_protocol(service.list_save_slots()?)
+        }) {
+            Ok(slots) => (200, json!(slots)),
+            Err(error) => error,
+        },
+        ("POST", "/api/sim_save_slot") => {
+            let slot = match slot_from_body(body) {
+                Ok(slot) => slot,
+                Err(error) => return error,
+            };
+            match with_service(state, |service| {
+                service.save_slot(&slot, DISPLAY_VERSION, service::unix_time_ms()?)
+            }) {
+                Ok(response) => (200, json!(response)),
+                Err(error) => new_slot_service_error(error),
+            }
+        }
+        ("POST", "/api/sim_load_slot") => {
+            let slot = match slot_from_body(body) {
+                Ok(slot) => slot,
+                Err(error) => return error,
+            };
+            let outcome = match state.replace_city_slot(&slot) {
+                Ok(outcome) => outcome,
+                Err(error) => return error,
+            };
+            state.broadcast(outcome.frame);
+            (200, json!(outcome.response))
+        }
+        ("POST", "/api/sim_delete_save_slot") => {
+            let slot = match slot_from_body(body) {
+                Ok(slot) => slot,
+                Err(error) => return error,
+            };
+            match with_service(state, |service| service.delete_save_slot(&slot)) {
+                Ok(response) => (200, json!(response)),
+                Err(error) => new_slot_service_error(error),
+            }
+        }
+        ("GET", "/api/sim_has_unsaved_progress") => {
+            match with_service(state, |service| Ok(service.has_unsaved_progress())) {
+                Ok(has_unsaved_progress) => (200, json!(has_unsaved_progress)),
+                Err(error) => error,
+            }
+        }
         ("GET", "/api/sim_save_slot_info") => match with_service(state, |service| {
             Ok(service.save_slot_info(gecheng_desktop_lib::save_repository::DEFAULT_SAVE_SLOT))
         }) {
@@ -358,6 +429,32 @@ fn service_error(e: sim_protocol::types::IpcError) -> (u16, Value) {
     (status, serde_json::to_value(&e).unwrap_or(Value::Null))
 }
 
+fn new_slot_service_error(error: (u16, Value)) -> (u16, Value) {
+    if error.1.get("code") == Some(&Value::String("invalid_argument".into())) {
+        (400, error.1)
+    } else {
+        error
+    }
+}
+
+fn slot_load_error_response(error: gecheng_desktop_lib::service::SlotLoadError) -> (u16, Value) {
+    let code = error.error.code;
+    let payload = gecheng_desktop_lib::service::slot_load_error_to_protocol(error);
+    (
+        status_for_code(code),
+        serde_json::to_value(payload).unwrap_or(Value::Null),
+    )
+}
+
+fn status_for_code(code: IpcErrorCode) -> u16 {
+    match code {
+        IpcErrorCode::InvalidArgument => 400,
+        IpcErrorCode::SaveNotFound => 404,
+        IpcErrorCode::SaveCorrupted | IpcErrorCode::SaveIncompatible => 422,
+        _ => 500,
+    }
+}
+
 fn lock_error() -> (u16, Value) {
     (
         500,
@@ -367,6 +464,13 @@ fn lock_error() -> (u16, Value) {
 
 fn bad_request(message: &str) -> (u16, Value) {
     (400, json!({ "code": "BadRequest", "message": message }))
+}
+
+fn invalid_argument(message: &str) -> (u16, Value) {
+    (
+        400,
+        json!({ "code": "invalid_argument", "message": message }),
+    )
 }
 
 fn query_param<'a>(query: &'a str, key: &str) -> Option<&'a str> {
@@ -468,6 +572,8 @@ fn find_subsequence(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gecheng_desktop_lib::save_repository::SaveRepository;
+    use sim_protocol::save::SaveMetadata;
 
     fn request(state: &ServerState, path: &str, json: &[u8]) -> (String, Vec<u8>) {
         let mut response = Vec::new();
@@ -907,6 +1013,188 @@ mod tests {
                 .len(),
             4096
         );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn save_slot_routes_keep_three_manual_slots_independent() {
+        let root = std::env::temp_dir().join(format!(
+            "gecheng-http-slot-test-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let state = ServerState {
+            service: Mutex::new(
+                SimService::new_with_repository(
+                    DEFAULT_CITY_SEED,
+                    "http-slots",
+                    LocalSaveRepository::new(&root),
+                )
+                .unwrap(),
+            ),
+            frames: Mutex::new(VecDeque::new()),
+        };
+
+        let mut saved = Vec::new();
+        for (slot, x) in [("slot-1", 1), ("slot-2", 2), ("slot-3", 3)] {
+            build(
+                &state,
+                json!({
+                    "type": "PlaceRoadPath",
+                    "start": {"x": x, "y": 1},
+                    "end": {"x": x, "y": 1},
+                    "bend": "horizontal_first"
+                }),
+            );
+            let response = route(
+                &state,
+                "POST",
+                "/api/sim_save_slot",
+                &serde_json::to_vec(&json!({"slot": slot})).unwrap(),
+            );
+            assert_eq!(response.0, 200);
+            assert_eq!(response.1["slot"], slot);
+            saved.push((slot, route(&state, "GET", "/api/snapshot", b"").1));
+        }
+
+        let list = route(&state, "GET", "/api/sim_list_save_slots", b"");
+        assert_eq!(list.0, 200);
+        assert_eq!(list.1["manual_slots"].as_array().unwrap().len(), 3);
+        assert!(list.1["autosaves"].is_array());
+        assert!(!list.1["has_unsaved_progress"].as_bool().unwrap());
+
+        for (slot, expected) in saved {
+            let loaded = route(
+                &state,
+                "POST",
+                "/api/sim_load_slot",
+                &serde_json::to_vec(&json!({"slot": slot})).unwrap(),
+            );
+            assert_eq!(loaded.0, 200);
+            assert_eq!(loaded.1["slot"], slot);
+            assert_eq!(loaded.1["snapshot"]["hud"], expected["hud"]);
+            assert_eq!(loaded.1["snapshot"]["tiles"], expected["tiles"]);
+        }
+
+        let saved = route(
+            &state,
+            "POST",
+            "/api/sim_save_slot",
+            br#"{"slot":"slot-1"}"#,
+        );
+        assert_eq!(saved.0, 200);
+        assert!(!route(&state, "GET", "/api/sim_has_unsaved_progress", b"")
+            .1
+            .as_bool()
+            .unwrap());
+        build(
+            &state,
+            json!({
+                "type": "PlaceRoadPath",
+                "start": {"x": 8, "y": 1},
+                "end": {"x": 8, "y": 1},
+                "bend": "horizontal_first"
+            }),
+        );
+        assert!(route(&state, "GET", "/api/sim_has_unsaved_progress", b"")
+            .1
+            .as_bool()
+            .unwrap());
+
+        let deleted = route(
+            &state,
+            "POST",
+            "/api/sim_delete_save_slot",
+            br#"{"slot":"slot-2"}"#,
+        );
+        assert_eq!(deleted, (200, json!({"slot": "slot-2", "deleted": true})));
+        let invalid = route(
+            &state,
+            "POST",
+            "/api/sim_delete_save_slot",
+            br#"{"slot":"slot-9"}"#,
+        );
+        assert_eq!(invalid.0, 400);
+        assert_eq!(invalid.1["code"], "invalid_argument");
+        assert_eq!(route(&state, "POST", "/api/sim_save_slot", b"{}").0, 400);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn failed_slot_load_returns_valid_fallback_and_preserves_city() {
+        let root = std::env::temp_dir().join(format!(
+            "gecheng-http-fallback-test-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let state = ServerState {
+            service: Mutex::new(
+                SimService::new_with_repository(
+                    DEFAULT_CITY_SEED,
+                    "http-fallback",
+                    LocalSaveRepository::new(&root),
+                )
+                .unwrap(),
+            ),
+            frames: Mutex::new(VecDeque::new()),
+        };
+        build(
+            &state,
+            json!({
+                "type": "PlaceRoadPath",
+                "start": {"x": 4, "y": 4},
+                "end": {"x": 4, "y": 4},
+                "bend": "horizontal_first"
+            }),
+        );
+        let saved = route(
+            &state,
+            "POST",
+            "/api/sim_save_slot",
+            br#"{"slot":"slot-1"}"#,
+        );
+        assert_eq!(saved.0, 200);
+        let service = state.service.lock().unwrap();
+        let mut repository = LocalSaveRepository::new(&root);
+        repository
+            .save(
+                "auto-000001",
+                service.engine(),
+                &SaveMetadata {
+                    city_name: "格城".into(),
+                    updated_at: 1_800_000_000_000,
+                    display_version: DISPLAY_VERSION.into(),
+                    map_preset: "plain".into(),
+                },
+            )
+            .unwrap();
+        drop(service);
+
+        let before = route(&state, "GET", "/api/snapshot", b"").1;
+        std::fs::copy(
+            root.join("auto-000001.simsave"),
+            root.join("auto-000002.simsave"),
+        )
+        .unwrap();
+        std::fs::write(root.join("auto-000002.simsave"), b"broken").unwrap();
+        let failed = route(
+            &state,
+            "POST",
+            "/api/sim_load_slot",
+            br#"{"slot":"auto-000002"}"#,
+        );
+        assert_eq!(failed.0, 422);
+        assert_eq!(failed.1["code"], "save_corrupted");
+        assert!(failed.1["message"].is_string());
+        assert_eq!(failed.1["fallback"]["slot"], "auto-000001");
+        assert_eq!(route(&state, "GET", "/api/snapshot", b"").1, before);
+        assert_eq!(route(&state, "POST", "/api/sim_load_slot", b"{}").0, 400);
         let _ = std::fs::remove_dir_all(root);
     }
 

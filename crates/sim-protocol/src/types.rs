@@ -498,6 +498,74 @@ impl SaveSlotInfo {
     }
 }
 
+/// 读档失败时可供玩家选择的最近有效自动存档。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct FallbackCandidate {
+    pub slot: String,
+    #[ts(type = "number")]
+    pub saved_at_unix_ms: u64,
+    #[ts(type = "number")]
+    pub tick: u64,
+    #[ts(type = "number | null")]
+    pub month: Option<u8>,
+}
+
+impl FallbackCandidate {
+    /// 校验回退候选中通过 IPC 下发的 64 位整数。
+    pub fn validate_safe_integers(&self) -> Result<(), IpcError> {
+        check_safe_u64(self.saved_at_unix_ms)?;
+        check_safe_u64(self.tick)?;
+        Ok(())
+    }
+}
+
+/// 多槽位存档目录及当前未保存状态。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct SaveSlotList {
+    pub manual_slots: Vec<SaveSlotInfo>,
+    pub autosaves: Vec<SaveSlotInfo>,
+    pub has_unsaved_progress: bool,
+    pub fallback: Option<FallbackCandidate>,
+}
+
+impl SaveSlotList {
+    /// 校验列表中通过 IPC 下发的 64 位整数。
+    pub fn validate_safe_integers(&self) -> Result<(), IpcError> {
+        for slot in self.manual_slots.iter().chain(self.autosaves.iter()) {
+            slot.validate_safe_integers()?;
+        }
+        if let Some(fallback) = &self.fallback {
+            fallback.validate_safe_integers()?;
+        }
+        Ok(())
+    }
+}
+
+/// 指定槽位读档失败时返回的结构化错误。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct SlotLoadError {
+    pub code: IpcErrorCode,
+    pub message: String,
+    pub fallback: Option<FallbackCandidate>,
+}
+
+impl SlotLoadError {
+    /// 校验错误体中通过 IPC 下发的回退候选。
+    pub fn validate_safe_integers(&self) -> Result<(), IpcError> {
+        if let Some(fallback) = &self.fallback {
+            fallback.validate_safe_integers()?;
+        }
+        Ok(())
+    }
+}
+
+/// 删除槽位的结果。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct DeleteSlotResponse {
+    pub slot: String,
+    pub deleted: bool,
+}
+
 /// 存档成功回执。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct SaveGameResponse {

@@ -253,6 +253,14 @@ export type SaveSlotStatus = "empty" | "ready" | "incompatible" | "corrupted" | 
 
 export type SaveSlotInfo = { slot: string, status: SaveSlotStatus, exists: boolean, city_id: string | null, revision: number | null, tick: number | null, saved_at_unix_ms: number | null, schema_version: number | null, engine_rules_version: number | null, game_data_hash: string | null, error_code: IpcErrorCode | null, message: string | null, };
 
+export type FallbackCandidate = { slot: string, saved_at_unix_ms: number, tick: number, month: number | null, };
+
+export type SaveSlotList = { manual_slots: Array<SaveSlotInfo>, autosaves: Array<SaveSlotInfo>, has_unsaved_progress: boolean, fallback: FallbackCandidate | null, };
+
+export type SlotLoadError = { code: IpcErrorCode, message: string, fallback: FallbackCandidate | null, };
+
+export type DeleteSlotResponse = { slot: string, deleted: boolean, };
+
 export type SaveGameResponse = { slot: string, city_id: string, revision: number, tick: number, saved_at_unix_ms: number, city_epoch: number, state_seq: number, hud: HudSnapshot, };
 
 export type LoadGameResponse = { slot: string, city_id: string, revision: number, tick: number, saved_at_unix_ms: number, snapshot: FullSnapshot, };

@@ -1,7 +1,9 @@
 import {
   type BuildingInspection,
   type CommandResult,
+  type DeleteSlotResponse,
   type FullSnapshot,
+  type SaveSlotList,
   type IpcStats,
   type LoadGameResponse,
   type OverlayLayer,
@@ -24,6 +26,7 @@ import {
   validateLoadGameResponseSafeIntegers,
   validateSaveGameResponseSafeIntegers,
   validateSaveSlotInfoSafeIntegers,
+  validateSaveSlotListSafeIntegers,
   validateStateFrameSafeIntegers,
 } from "@gecheng/shared-protocol";
 import { queryError } from "./query-error";
@@ -144,6 +147,44 @@ export class HttpSimBridge implements SimBridge {
     return validateSaveSlotInfoSafeIntegers(
       await this.get<SaveSlotInfo>("/api/sim_save_slot_info"),
     );
+  }
+
+  public async listSaveSlots(): Promise<SaveSlotList> {
+    this.stats.invokeCount += 1;
+    return validateSaveSlotListSafeIntegers(
+      await this.get<SaveSlotList>("/api/sim_list_save_slots"),
+    );
+  }
+
+  public async saveSlot(slot: string): Promise<SaveGameResponse> {
+    this.stats.invokeCount += 1;
+    const response = validateSaveGameResponseSafeIntegers(
+      await this.post<SaveGameResponse>("/api/sim_save_slot", { slot }),
+    );
+    this.stats.lastCityEpoch = response.city_epoch;
+    this.stats.lastStateSeq = response.state_seq;
+    return response;
+  }
+
+  public async loadSlot(slot: string): Promise<LoadGameResponse> {
+    this.stats.invokeCount += 1;
+    const response = validateLoadGameResponseSafeIntegers(
+      await this.post<LoadGameResponse>("/api/sim_load_slot", { slot }),
+    );
+    this.pollGeneration += 1;
+    this.stats.lastCityEpoch = response.snapshot.city_epoch;
+    this.stats.lastStateSeq = response.snapshot.state_seq;
+    return response;
+  }
+
+  public async deleteSaveSlot(slot: string): Promise<DeleteSlotResponse> {
+    this.stats.invokeCount += 1;
+    return this.post<DeleteSlotResponse>("/api/sim_delete_save_slot", { slot });
+  }
+
+  public async hasUnsavedProgress(): Promise<boolean> {
+    this.stats.invokeCount += 1;
+    return this.get<boolean>("/api/sim_has_unsaved_progress");
   }
 
   public async subscribeState(onFrame: (frame: StateFrame) => void): Promise<Unsubscribe> {

@@ -2,6 +2,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import {
   type BuildingInspection,
   type CommandResult,
+  type DeleteSlotResponse,
   type FullSnapshot,
   type IpcStats,
   type LoadGameResponse,
@@ -9,6 +10,7 @@ import {
   type OverlayLayer,
   type OverlaySnapshot,
   type SaveGameResponse,
+  type SaveSlotList,
   type SaveSlotInfo,
   type TileInspection,
   assertOverlayLayer,
@@ -26,6 +28,7 @@ import {
   validateLoadGameResponseSafeIntegers,
   validateSaveGameResponseSafeIntegers,
   validateSaveSlotInfoSafeIntegers,
+  validateSaveSlotListSafeIntegers,
   validateStateFrameSafeIntegers,
 } from "@gecheng/shared-protocol";
 import { queryError } from "./query-error";
@@ -145,6 +148,63 @@ export class TauriSimBridge implements SimBridge {
       return validateSaveSlotInfoSafeIntegers(
         await invoke<SaveSlotInfo>("sim_get_save_slot_info"),
       );
+    } catch (error) {
+      throw queryError(error);
+    }
+  }
+
+  public async listSaveSlots(): Promise<SaveSlotList> {
+    this.stats.invokeCount += 1;
+    try {
+      return validateSaveSlotListSafeIntegers(
+        await invoke<SaveSlotList>("sim_list_save_slots"),
+      );
+    } catch (error) {
+      throw queryError(error);
+    }
+  }
+
+  public async saveSlot(slot: string): Promise<SaveGameResponse> {
+    this.stats.invokeCount += 1;
+    try {
+      const response = validateSaveGameResponseSafeIntegers(
+        await invoke<SaveGameResponse>("sim_save_slot", { slot }),
+      );
+      this.stats.lastCityEpoch = response.city_epoch;
+      this.stats.lastStateSeq = response.state_seq;
+      return response;
+    } catch (error) {
+      throw queryError(error);
+    }
+  }
+
+  public async loadSlot(slot: string): Promise<LoadGameResponse> {
+    this.stats.invokeCount += 1;
+    try {
+      const response = validateLoadGameResponseSafeIntegers(
+        await invoke<LoadGameResponse>("sim_load_slot", { slot }),
+      );
+      this.stats.lastCityEpoch = response.snapshot.city_epoch;
+      this.stats.lastStateSeq = response.snapshot.state_seq;
+      return response;
+    } catch (error) {
+      throw queryError(error);
+    }
+  }
+
+  public async deleteSaveSlot(slot: string): Promise<DeleteSlotResponse> {
+    this.stats.invokeCount += 1;
+    try {
+      return await invoke<DeleteSlotResponse>("sim_delete_save_slot", { slot });
+    } catch (error) {
+      throw queryError(error);
+    }
+  }
+
+  public async hasUnsavedProgress(): Promise<boolean> {
+    this.stats.invokeCount += 1;
+    try {
+      return await invoke<boolean>("sim_has_unsaved_progress");
     } catch (error) {
       throw queryError(error);
     }
