@@ -82,6 +82,8 @@ import {
   type SaveSlotsUiState,
 } from "./save-slots-ui";
 import { createCloseGuard, handleBeforeUnload, shouldBlockClose } from "./close-guard";
+import { createLobbyUiController, displayCityName, shouldShowLaunchLobby, type LobbyUiController } from "./lobby-ui";
+import { LaunchLobby, type LobbyMode } from "./LaunchLobby";
 
 declare global {
   interface Window {
@@ -374,6 +376,13 @@ export function evaluateLocalHover(
 
 export function App() {
   const isE2e = useMemo(() => isE2eQueryEnabled(), []);
+  const launchLobby = useMemo(
+    () => typeof window !== "undefined" && shouldShowLaunchLobby(window.location.search),
+    [],
+  );
+  const [lobbyMode, setLobbyMode] = useState<LobbyMode | null>(launchLobby ? "launch" : null);
+  const [lobbyController, setLobbyController] = useState<LobbyUiController | null>(null);
+  const [cityName, setCityName] = useState("格城");
 
   const stageRef = useRef<HTMLElement | null>(null);
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
@@ -791,6 +800,7 @@ export function App() {
       sync.cityEpoch = snapshot.city_epoch;
       sync.stateSeq = snapshot.state_seq;
       closeGuard.updateCurrent({ cityEpoch: snapshot.city_epoch, stateSeq: snapshot.state_seq });
+      setCityName(displayCityName(snapshot.city_name));
       setDisplayVersion(snapshot.display_version);
       updateHudFromKernel(snapshot);
       applySnapshotTiles(snapshot.tiles, true);
@@ -865,6 +875,16 @@ export function App() {
       setSaveSlotsUi(saveSlotsController.getSnapshot());
     });
     setSaveSlotsUi(saveSlotsController.getSnapshot());
+
+    const lobby = createLobbyUiController({
+      bridge: bundle.bridge,
+      onLoadSnapshot: (snapshot) => {
+        if (disposed) return;
+        applyFullSnapshot(snapshot, true);
+        closeGuard.setBaseline({ cityEpoch: snapshot.city_epoch, stateSeq: snapshot.state_seq });
+        setLobbyMode(null);
+      },
+    });
 
     const handleBuildDragStart = (coord: TileCoord) => {
       const tool = activeToolRef.current;
@@ -1066,6 +1086,10 @@ export function App() {
       });
       void saveUiController.refreshSlotInfo();
       void saveSlotsController.refresh();
+      if (!disposed) {
+        setLobbyController(lobby);
+        if (launchLobby) void lobby.refresh();
+      }
     };
 
     void bootstrap();
@@ -1093,7 +1117,7 @@ export function App() {
       viewportRef.current = null;
       delete window.__SIMCITY_DEBUG__;
     };
-  }, [buildInput, dispatchBulldozeRect, isE2e, refreshHoverPreview, resetBuildInput, selectTool, showToast, syncDragPreview]);
+  }, [buildInput, dispatchBulldozeRect, isE2e, launchLobby, refreshHoverPreview, resetBuildInput, selectTool, showToast, syncDragPreview]);
 
   const handleResetCamera = () => {
     viewportRef.current?.resetCamera();
@@ -1132,6 +1156,12 @@ export function App() {
     ?? formatSaveSlotSummary(saveUi.saveSlotInfo);
   const saveControlsBusy = saveUi.saveBusy || saveUi.loadBusy;
   const loadDisabled = !saveUiControllerRef.current || isLoadDisabled(saveUi);
+  const returnToLobby = () => {
+    setFinanceDrawerOpen(false);
+    setSaveSlotsPanelOpen(false);
+    setLobbyMode("return");
+    void lobbyController?.refresh();
+  };
   const toggleSaveSlotsPanel = () => {
     const nextOpen = !saveSlotsPanelOpen;
     setSaveSlotsPanelOpen(nextOpen);
@@ -1152,10 +1182,22 @@ export function App() {
     >
       <header className="hud-bar">
         <div className="hud-group">
-          <div className="hud-brand" aria-label="格城">
+          <div className="hud-brand" data-testid="hud-city-name" aria-label={cityName}>
             <span className="hud-brand-dot" />
-            <span className="hud-brand-name">格城</span>
+            <span className="hud-brand-name">{cityName}</span>
           </div>
+          <button
+            type="button"
+            className="hud-action-button"
+            data-testid="btn-open-lobby"
+            disabled={!lobbyController || saveControlsBusy || saveSlotsUi.busy}
+            onClick={() => {
+              if (closeGuardRef.current?.getCachedUnsavedProgress()) setLobbyMode("confirm");
+              else returnToLobby();
+            }}
+          >
+            大厅
+          </button>
           <div className="hud-divider" />
           <div className="hud-item">
             <span className="hud-label">国库余额</span>
@@ -1667,11 +1709,22 @@ export function App() {
           />
         )}
       </div>
-      <EmergencyAidDialog
-        aid={finance.aid}
-        onAccept={() => void financeRef.current?.acceptAid()}
-        onDismiss={() => financeRef.current?.dismissAid()}
-      />
+      {lobbyMode ? (
+        <LaunchLobby
+          mode={lobbyMode}
+          controller={lobbyController}
+          currentCityName={cityName}
+          hasUnsavedProgress={closeGuardRef.current?.getCachedUnsavedProgress() ?? false}
+          onReturn={returnToLobby}
+          onResume={() => setLobbyMode(null)}
+        />
+      ) : (
+        <EmergencyAidDialog
+          aid={finance.aid}
+          onAccept={() => void financeRef.current?.acceptAid()}
+          onDismiss={() => financeRef.current?.dismissAid()}
+        />
+      )}
     </div>
   );
 }

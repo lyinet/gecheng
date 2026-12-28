@@ -112,6 +112,147 @@ html[data-e2e="1"] *::after {
   color: #0f172a;
 }
 
+/* 原生模态层保留后台视口，并隔离地图输入与全局快捷键。 */
+.launch-lobby,
+.lobby-confirm {
+  position: fixed;
+  inset: 0;
+  border: 0;
+  color: #0f172a;
+  background: transparent;
+}
+
+.launch-lobby[open] {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  overflow: auto;
+  padding: 20px;
+  background:
+    linear-gradient(#ffffff59 1px, transparent 1px) 0 0 / 32px 32px,
+    linear-gradient(90deg, #ffffff59 1px, transparent 1px) 0 0 / 32px 32px,
+    linear-gradient(145deg, #dbeafe, #ecfdf5);
+}
+
+.lobby-confirm {
+  margin: auto;
+  border-radius: 18px;
+}
+
+.lobby-confirm::backdrop {
+  background: rgba(15, 23, 42, 0.45);
+}
+
+.lobby-panel {
+  display: grid;
+  gap: 20px;
+  width: min(440px, 100%);
+  margin: auto;
+  padding: 26px;
+  background: white;
+  border-radius: 18px;
+  box-shadow: 0 16px 48px rgba(30, 64, 100, 0.14);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.lobby-panel h1 {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  letter-spacing: 0.12em;
+}
+
+.lobby-panel .hud-brand-dot {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+}
+
+.lobby-menu,
+.lobby-create,
+.lobby-actions {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  border: 0;
+}
+
+.lobby-actions {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.lobby-summary,
+.lobby-create label span {
+  color: #64748b;
+  text-align: center;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.lobby-create input {
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  font: inherit;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.lobby-panel .hud-action-button {
+  height: 40px;
+  font-size: 14px;
+}
+
+.lobby-panel .hud-action-button.lobby-primary {
+  color: white;
+  border-color: #1d4ed8;
+  background: #1d4ed8;
+}
+
+.lobby-primary:hover:not(:disabled) {
+  background: #1e40af;
+}
+
+.lobby-panel .lobby-map {
+  height: auto;
+  padding: 4px 4px 8px;
+  border-width: 2px;
+}
+
+.lobby-map svg {
+  display: block;
+  width: 100%;
+  height: 54px;
+  margin-bottom: 6px;
+  border-radius: 4px;
+}
+
+.lobby-panel button[aria-pressed="true"],
+.lobby-panel button[aria-expanded="true"] {
+  background: #eff6ff;
+  border-color: #2563eb;
+  color: #1d4ed8;
+}
+
+.lobby-slots {
+  max-height: 42vh;
+  overflow: auto;
+}
+
+.lobby-slots .save-slot-card {
+  grid-template-columns: 1fr auto;
+}
+
+.lobby-slots .hud-action-button {
+  grid-area: 1 / 2 / 3;
+  align-self: center;
+}
+
 .hud-divider {
   width: 1px;
   height: 22px;
