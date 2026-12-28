@@ -3,6 +3,7 @@ import {
   BufferGeometry,
   CanvasTexture,
   DataTexture,
+  EqualStencilFunc,
   Mesh,
   MeshBasicMaterial,
   PlaneGeometry,
@@ -83,6 +84,8 @@ function createOverlay(layer: OverlayLayer) {
     new PlaneGeometry(MAP_WIDTH, MAP_HEIGHT),
     new MeshBasicMaterial({
       map: texture, transparent: true, alphaTest: 0.01, depthTest: false, depthWrite: false,
+      // 保持地表各高度上的着色，只跳过成品建筑写入的模板像素。
+      stencilWrite: true, stencilFunc: EqualStencilFunc, stencilRef: 0,
     }),
   );
   mesh.rotation.x = -Math.PI / 2;

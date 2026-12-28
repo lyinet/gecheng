@@ -423,6 +423,17 @@ export function App() {
   const [financeDrawerOpen, setFinanceDrawerOpen] = useState<boolean>(false);
   const [saveSlotsPanelOpen, setSaveSlotsPanelOpen] = useState<boolean>(false);
 
+  const selectOverlay = useCallback((layer: OverlayLayer | null) => {
+    const controller = overlayRef.current;
+    if (!controller) return;
+    void controller.select(controller.activeLayer === layer ? null : layer, {
+      deferUntilSnapshot: syncStateRef.current.resyncing,
+    });
+    // 切层时会先清空旧纹理，白模跟随同步更新的选择，等待新纹理期间保持开启。
+    viewportRef.current?.setHeatmapMode(controller.activeLayer !== null);
+    setActiveOverlay(controller.activeLayer);
+  }, []);
+
   const showToast = useCallback(
     (next: ToastMessage | null) => {
       if (toastTimerRef.current !== null) {
@@ -779,10 +790,10 @@ export function App() {
     const resetTransientUi = (clearOverlaySelection = false) => {
       showToast(null);
       inspector.clear();
-      overlay.reset();
       // 读档强制替换时清掉图层选择；纪元切换的重同步保留用户已开启的图层，
       // 由新快照重新拉取（与 0.0.5.0 行为一致）。
-      if (clearOverlaySelection) setActiveOverlay(null);
+      if (clearOverlaySelection) selectOverlay(null);
+      overlay.reset();
       setHoverReadout(null);
       hoveredCoordRef.current = null;
       setPendingConfirm(null);
@@ -1117,7 +1128,7 @@ export function App() {
       viewportRef.current = null;
       delete window.__SIMCITY_DEBUG__;
     };
-  }, [buildInput, dispatchBulldozeRect, isE2e, launchLobby, refreshHoverPreview, resetBuildInput, selectTool, showToast, syncDragPreview]);
+  }, [buildInput, dispatchBulldozeRect, isE2e, launchLobby, refreshHoverPreview, resetBuildInput, selectOverlay, selectTool, showToast, syncDragPreview]);
 
   const handleResetCamera = () => {
     viewportRef.current?.resetCamera();
@@ -1396,14 +1407,7 @@ export function App() {
         <main className="viewport-stage" ref={stageRef}>
         <div className="canvas-host" ref={canvasHostRef} />
 
-        <OverlayControls active={activeOverlay} onSelect={(layer) => {
-          const controller = overlayRef.current;
-          if (!controller) return;
-          void controller.select(controller.activeLayer === layer ? null : layer, {
-            deferUntilSnapshot: syncStateRef.current.resyncing,
-          });
-          setActiveOverlay(controller.activeLayer);
-        }} />
+        <OverlayControls active={activeOverlay} onSelect={selectOverlay} />
 
         {activeTool === "none" && inspection && (
           <TileInspectorPanel view={inspection} onClose={() => inspectorRef.current?.clear()} />

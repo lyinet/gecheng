@@ -1,5 +1,9 @@
-import { ENVIRONMENT_COLORS, buildingModelId } from "@gecheng/renderer";
-import { MAP_WIDTH, type BuildingInspection, type HudSnapshot, type OverlayLayer } from "@gecheng/shared-protocol";
+import { ENVIRONMENT_COLORS, buildingModelId, powerOverlayStyle, waterOverlayStyle } from "@gecheng/renderer";
+import {
+  MAP_WIDTH, POWER_OVERLAY_NONE, POWER_OVERLAY_POWERED, POWER_OVERLAY_SOURCE, POWER_OVERLAY_UNPOWERED,
+  WATER_OVERLAY_NONE, WATER_OVERLAY_SOURCE, WATER_OVERLAY_UNWATERED, WATER_OVERLAY_WATERED,
+  type BuildingInspection, type HudSnapshot, type OverlayLayer,
+} from "@gecheng/shared-protocol";
 import { BUILDINGS_DATA, buildingName } from "./build-tools";
 
 export function HappinessHud({ hud }: { hud: HudSnapshot | null }) {
@@ -20,13 +24,39 @@ const OVERLAYS = [
   { layer: "land_value", label: "地价", hint: "颜色越深，地价越高" },
 ] as const;
 
+const UTILITY_LEGEND = {
+  power: [
+    [POWER_OVERLAY_NONE, "不在电网"], [POWER_OVERLAY_UNPOWERED, "容量不足"],
+    [POWER_OVERLAY_POWERED, "足额供电"], [POWER_OVERLAY_SOURCE, "源设施"],
+  ],
+  water: [
+    [WATER_OVERLAY_NONE, "不在管网"], [WATER_OVERLAY_UNWATERED, "容量不足"],
+    [WATER_OVERLAY_WATERED, "足额供水"], [WATER_OVERLAY_SOURCE, "源设施"],
+  ],
+} as const;
+
+function UtilityLegend({ layer }: { layer: keyof typeof UTILITY_LEGEND }) {
+  const styleFor = layer === "power" ? powerOverlayStyle : waterOverlayStyle;
+  return UTILITY_LEGEND[layer].map(([value, label]) => {
+    const style = styleFor(value);
+    // 零值在地图上不着色，图例用中性浅灰表示。
+    const backgroundColor = style ? `#${style.color.toString(16).padStart(6, "0")}` : "#f1f2f4";
+    return (
+      <span className="overlay-legend-step" key={value}>
+        <i aria-hidden="true" style={{ backgroundColor }} />
+        <span>{value}</span> {label}
+      </span>
+    );
+  });
+}
+
 export function OverlayControls({ active, onSelect }: {
   active: OverlayLayer | null;
   onSelect: (layer: OverlayLayer) => void;
 }) {
   return (
     <nav className="overlay-controls" aria-label="地图图层">
-      <div className="overlay-buttons">
+      <div className="overlay-buttons" data-testid="overlay-strip">
         <span>图层</span>
         {OVERLAYS.map(({ layer, label, hint }) => (
           <button
@@ -47,12 +77,18 @@ export function OverlayControls({ active, onSelect }: {
           </button>
         ))}
       </div>
-      {(active === "pollution" || active === "land_value") && (
+      {active && (
         <div className="overlay-legend" data-testid="overlay-legend" data-layer={active} aria-live="polite">
-          <span>{active === "pollution" ? "污染轻" : "地价低"} 0</span>
-          <span>50</span>
-          <span>100 {active === "pollution" ? "污染重" : "地价高"}</span>
-          <div style={{ background: `linear-gradient(to right, ${ENVIRONMENT_COLORS[active].join(", ")})` }} />
+          {active === "power" || active === "water" ? (
+            <UtilityLegend layer={active} />
+          ) : (
+            <>
+              <span>{active === "pollution" ? "污染轻" : "地价低"} 0</span>
+              <span>50</span>
+              <span>100 {active === "pollution" ? "污染重" : "地价高"}</span>
+              <div style={{ background: `linear-gradient(to right, ${ENVIRONMENT_COLORS[active].join(", ")})` }} />
+            </>
+          )}
         </div>
       )}
     </nav>

@@ -9,6 +9,7 @@ import {
   LinearMipmapLinearFilter,
   Matrix4,
   MeshLambertMaterial,
+  ReplaceStencilOp,
   SRGBColorSpace,
 } from "three";
 import {
@@ -25,6 +26,42 @@ import { resolvePaletteColor, SCENE_COLORS } from "./palette";
 export interface MergedVisualBucketGeometry {
   body: BufferGeometry | null;
   accent: BufferGeometry | null;
+}
+
+const HEATMAP_WHITE = { value: new Color(0xf2f2f0) };
+
+/** 成品建筑共用视口的模式开关，实例色和顶点色始终保留在原缓冲中。 */
+export function createBuildingMaterial(heatmap: { value: number }): MeshLambertMaterial {
+  const material = new MeshLambertMaterial({
+    vertexColors: true,
+    // 默认模板测试始终通过。只有地面图层读取标记，关闭后该网格已移除。
+    stencilWrite: true,
+    stencilRef: 1,
+    stencilZPass: ReplaceStencilOp,
+  });
+  material.customProgramCacheKey = () => "gecheng-building-heatmap-lambert-v2";
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uHeatmap = heatmap;
+    shader.uniforms.uHeatmapWhite = HEATMAP_WHITE;
+    shader.vertexShader = `uniform float uHeatmap;
+${shader.vertexShader}`.replace(
+      "#include <begin_vertex>",
+      `#include <begin_vertex>
+transformed.y = mix(transformed.y, transformed.y * 0.35, uHeatmap);`,
+    );
+    // 用视空间法线区分立面，白模的明暗与建筑底色、荒废实例色和场景光色无关。
+    shader.fragmentShader = `uniform float uHeatmap;
+uniform vec3 uHeatmapWhite;
+${shader.fragmentShader}`.replace(
+      "#include <opaque_fragment>",
+      `if (uHeatmap > 0.5) {
+  float faceLight = max(dot(normal, vec3(0.36, 0.48, 0.8)), 0.0);
+  outgoingLight = uHeatmapWhite * (0.82 + 0.18 * faceLight);
+}
+#include <opaque_fragment>`,
+    );
+  };
+  return material;
 }
 
 /** 0.0.0.1 内置道路回退规格（当外部未传入 buildings.json 时使用） */

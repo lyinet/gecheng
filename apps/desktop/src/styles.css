@@ -728,6 +728,24 @@ html[data-e2e="1"] *::after {
   border: 1px solid rgba(15, 23, 42, 0.12);
 }
 
+.overlay-legend-step {
+  display: grid;
+  grid-template-columns: 14px 3ch 1fr;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.overlay-legend-step i {
+  height: 14px;
+  border: 1px solid rgba(15, 23, 42, 0.18);
+  border-radius: 3px;
+}
+
+.overlay-legend-step:last-child i {
+  border-color: #334155;
+}
+
 .tool-button-zone:hover {
   border-color: #86efac;
   background: #f0fdf4;

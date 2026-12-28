@@ -53,6 +53,7 @@ import {
   FALLBACK_IND_LV1_VISUAL_SPEC,
   FALLBACK_RES_LV1_VISUAL_SPEC,
   buildMergedVisualSpecGeometry,
+  createBuildingMaterial,
   createConstructionScaffoldGeometry,
   createGroundGridTexture,
   createRoadAtlasMaterial,
@@ -268,6 +269,7 @@ export class CityViewport {
   private readonly constructingTiles = new Set<number>();
 
   // 成品建筑实例化桶（按 def_id 分桶，每个型号 1 个 InstancedMesh）
+  private readonly heatmapUniform = { value: 0 };
   private readonly buildingBuckets = new Map<string, BuildingInstanceBucket>();
   /** tileIndex -> 当前所在建筑桶的 def_id */
   private readonly buildingTileDefMap = new Map<number, string>();
@@ -339,6 +341,7 @@ export class CityViewport {
 
     this.renderer = new WebGLRenderer({
       antialias: true,
+      stencil: true,
       powerPreference: "high-performance",
     });
     this.renderer.shadowMap.enabled = false;
@@ -639,6 +642,11 @@ export class CityViewport {
   /** 主动重置相机视角至地图中心 */
   public resetCamera(): void {
     this.cameraController.resetView();
+  }
+
+  public setHeatmapMode(enabled: boolean): void {
+    // 视口持续逐帧绘制，下一帧直接读取共享值，无需重新编译或更新实例。
+    this.heatmapUniform.value = enabled ? 1 : 0;
   }
 
   public setOverlay(layer: OverlayLayer, cells: Uint8Array | null): void {
@@ -954,7 +962,7 @@ export class CityViewport {
         merged.accent.dispose();
       }
       geometry.computeBoundingBox();
-      const material = new MeshLambertMaterial({ vertexColors: true });
+      const material = createBuildingMaterial(this.heatmapUniform);
       const mesh = new InstancedMesh(geometry, material, TILE_COUNT);
       mesh.count = 0;
       mesh.visible = false;
