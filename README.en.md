@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://github.com/lyinet/gecheng/blob/main/LICENSE"><img alt="License MIT" src="https://img.shields.io/badge/license-MIT-green.svg"></a>
   <a href="VERSION"><img alt="Package version 0.0.1.0" src="https://img.shields.io/badge/package-0.0.1.0-blue.svg"></a>
-  <a href="docs/roadmap.md"><img alt="main complete through 0.0.8.0" src="https://img.shields.io/badge/main%20through-0.0.8.0-teal.svg"></a>
+  <a href="docs/roadmap.md"><img alt="main complete through 0.0.9.0" src="https://img.shields.io/badge/main%20through-0.0.9.0-teal.svg"></a>
   <img alt="Platform macOS arm64" src="https://img.shields.io/badge/platform-macOS%20arm64-lightgrey.svg">
   <img alt="Tauri 2" src="https://img.shields.io/badge/Tauri-2-24C8DB.svg">
   <img alt="Rust" src="https://img.shields.io/badge/Rust-1.100.1-dea584.svg">
@@ -19,7 +19,7 @@
 
 Gecheng is a lightweight city builder for macOS. Lay roads, zone districts and connect utilities on a 64×64 map to give residents homes and jobs. At the end of each month, review the budget and use the pollution and land value layers to find neighborhoods that need attention.
 
-> **In development. No installer has been released yet.** The package version in [`VERSION`](VERSION) remains `0.0.1.0`. The `main` branch is playable from source and includes all milestones through **`0.0.8.0` (Launch lobby and preset maps)**.
+> **In development. No installer has been released yet.** The package version in [`VERSION`](VERSION) remains `0.0.1.0`. The `main` branch is playable from source and includes all milestones through **`0.0.9.0` (Heatmaps and alerts)**.
 
 ## Features
 
@@ -33,7 +33,7 @@ Status reflects what you can play on `main`. To see why a home hasn't upgraded, 
 | Power & water | `0.0.2.0–0.0.3.0` Roads and power lines carry electricity. Water towers supply buildings along roads. Check coverage on the map. Homes get priority during shortages. | ✅ Implemented |
 | Fiscal management | [`0.0.4.0`](docs/ipc-v0.0.4.0.md) Set tax rates by zone and fund utilities. Deficit warnings flag trouble, and emergency aid is available once per city at bankruptcy. City restart awaits a unified reset across HTTP, Tauri and `SimBridge`. | ✅ Implemented |
 | Environment & happiness | [`0.0.5.0`](docs/ipc-v0.0.5.0.md) Build pocket parks, check pollution and land value layers, monitor citywide happiness and inspect buildings for upgrades, abandonment and recovery. | ✅ Implemented |
-| Heatmaps & alerts | Refine the four map layers, group related alerts and jump to the affected tile from an alert. | Planned |
+| Heatmaps & alerts | [`0.0.9.0`](docs/ipc-v0.0.9.0.md) Use the 48px strip on the left to switch between power, water, land value and pollution heatmaps and view their legends. With any layer active, buildings appear as opaque white models at 0.35× their normal height. The top-right strip groups alerts by type under [simulation rules §15](docs/sim-rules.md#15-条件预警阈值p0-23). “Locate” centers the camera on the affected tile for building alerts and opens the finance drawer for a fiscal deficit. | ✅ Implemented |
 | AI computing city | Population milestones unlock a power-hungry compute center and an automated factory that displaces industrial jobs. Citizen reactions and council proposals follow. | Planned |
 | AI advisor | Review budget advice and approve actions before they run. Local rules determine the numbers, with optional language models for wording later. | Planned |
 | Saves | [`0.0.7.0`](docs/ipc-v0.0.7.0.md) provides three manual slots, `slot-1..slot-3`, autosaves every five minutes, skips unchanged progress and keeps up to five autosaves. A corrupt save offers an explicit “Restore latest autosave” fallback, and unsaved progress triggers close confirmation. The [`0.0.6.0`](docs/ipc-v0.0.6.0.md) single-slot interface remains compatible. | ✅ Implemented |
@@ -42,12 +42,12 @@ Design goals include offline play, zero telemetry and an installer under 25 MB. 
 
 ## Roadmap at a glance
 
-The [full roadmap](docs/roadmap.md) includes acceptance criteria for each milestone. The `main` branch now includes the `0.0.8.0` launch lobby and preset maps.
+The [full roadmap](docs/roadmap.md) includes acceptance criteria for each milestone. The `main` branch now includes the `0.0.9.0` heatmaps and alerts.
 
 | Phase | Milestones | Status | Scope |
 | :--- | :--- | :--- | :--- |
 | Core loop | 0.0.0.1–0.0.0.4 | ✅ Done | Roads, housing, residents and monthly taxes |
-| Subsystems | 0.0.1.0–0.0.10.0 | 🚧 In progress (landed through 0.0.8.0) | Commerce, industry, jobs, utilities, finance, environment, happiness, multiple-slot manual save/load, autosave, corrupt-save recovery, the launch lobby and preset maps are playable. Heatmap improvements, alerts, onboarding and AI buildings follow. |
+| Subsystems | 0.0.1.0–0.0.10.0 | 🚧 In progress (landed through 0.0.9.0) | Commerce, industry, jobs, utilities, finance, environment, happiness, multiple-slot manual save/load, autosave, corrupt-save recovery, the launch lobby, preset maps, heatmaps and alerts are playable. Onboarding and AI buildings follow. |
 | Local AI rules | 0.0.11.0–0.0.12.0 | Planned | Advisor, citizen reactions and council proposals |
 | Language models | 0.0.13.0–0.0.13.1 | Planned | Optional OpenAI-compatible endpoints with a local template fallback |
 | Polish & playtest prep | 0.0.14.0–0.0.14.2 | Planned | Local playtest stats, diagnostic exports, balance, visuals and controls |
@@ -73,7 +73,7 @@ flowchart LR
     HTTP --> CORE
 ```
 
-See the [architecture](docs/tech-architecture.md), [simulation rules](docs/sim-rules.md) and [project overview](docs/final-plan.md). IPC notes cover the [launch lobby and preset maps](docs/ipc-v0.0.8.0.md), [multiple slots, autosave and corrupt-save recovery](docs/ipc-v0.0.7.0.md), [single-slot save/load](docs/ipc-v0.0.6.0.md) and [environment and happiness](docs/ipc-v0.0.5.0.md).
+See the [architecture](docs/tech-architecture.md), [simulation rules](docs/sim-rules.md) and [project overview](docs/final-plan.md). IPC notes cover [heatmaps and alerts](docs/ipc-v0.0.9.0.md), the [launch lobby and preset maps](docs/ipc-v0.0.8.0.md), [multiple slots, autosave and corrupt-save recovery](docs/ipc-v0.0.7.0.md), [single-slot save/load](docs/ipc-v0.0.6.0.md) and [environment and happiness](docs/ipc-v0.0.5.0.md).
 
 ## Versioning (four segments, A.B.C.D)
 
@@ -144,6 +144,20 @@ SIMCITY_BROWSER_HTTP=1 pnpm exec playwright test \
 
 `VERSION` remains `0.0.1.0`. `SAVE_SCHEMA_VERSION` is 2 and `ENGINE_RULES_VERSION` is 5. With `SIMCITY_SIMCLI_CMD` unset, the gate marked F1 as pending integration.
 
+### Verification results for 0.0.9.0
+
+| Check | Result |
+| :--- | :--- |
+| `pnpm check:full` | Passed (full tier) |
+| Rust workspace (`cargo test --workspace`) | 53 test suites, 503 passed, 0 failed, 0 ignored |
+| Vitest (`pnpm test:unit`) | 33 files, 354 passed, 0 failed |
+| Playwright default (Mock) | 98 discovered, 94 passed, 4 HTTP-only tests skipped |
+| [Heatmaps and alerts](tests/e2e/specs/v0090-heatmap-alerts.spec.ts), Mock | 2 passed |
+| Heatmaps and alerts, Rust core HTTP | 2 passed |
+| Full Playwright run with the Rust core (`SIMCITY_BROWSER_HTTP=1`) | 98 discovered, 97 passed, 1 skipped |
+
+`VERSION` remains `0.0.1.0`. `SAVE_SCHEMA_VERSION` is 2 and `ENGINE_RULES_VERSION` is 5.
+
 ### Browser verification with the Rust core
 
 Playwright uses `MockSimBridge` by default and skips tests that require the Rust core. To test against the Rust core, set `SIMCITY_SAVE_DIR` to **the same dedicated test directory** in both terminals. The lobby suite clears saves and resets the city before and after each test. Without this variable, the Rust core run skips `v0080-lobby-maps` and the tests in `v0060-save-load` and `v0070-multi-slot` that require empty slots or damaged files.
@@ -156,10 +170,11 @@ SIMCITY_BROWSER_HTTP=1 pnpm exec playwright test \
   tests/e2e/specs/v0050-environment.spec.ts \
   tests/e2e/specs/v0060-save-load.spec.ts \
   tests/e2e/specs/v0070-multi-slot.spec.ts \
-  tests/e2e/specs/v0080-lobby-maps.spec.ts
+  tests/e2e/specs/v0080-lobby-maps.spec.ts \
+  tests/e2e/specs/v0090-heatmap-alerts.spec.ts
 ```
 
-Use a dedicated test instance. The environment suite resets the local service's city before and after each test. The [browser acceptance guide](docs/browser-acceptance.md) covers port settings and manual playtesting.
+Use a dedicated test instance. Both the environment suite and the heatmaps and alerts suite reset the local service's city before and after each test. The [browser acceptance guide](docs/browser-acceptance.md) covers port settings and manual playtesting.
 
 ## Contributing
 

@@ -348,6 +348,7 @@ export class CityViewport {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(width, height);
     this.renderer.domElement.dataset.testid = "game-canvas";
+    this.renderer.domElement.dataset.heatmap = "off";
     this.renderer.domElement.style.display = "block";
     this.renderer.domElement.style.width = "100%";
     this.renderer.domElement.style.height = "100%";
@@ -651,6 +652,8 @@ export class CityViewport {
   public setHeatmapMode(enabled: boolean): void {
     // 视口持续逐帧绘制，下一帧直接读取共享值，无需重新编译或更新实例。
     this.heatmapUniform.value = enabled ? 1 : 0;
+    const canvas = this.renderer?.domElement;
+    if (canvas) canvas.dataset.heatmap = enabled ? "on" : "off";
   }
 
   public setOverlay(layer: OverlayLayer, cells: Uint8Array | null): void {
