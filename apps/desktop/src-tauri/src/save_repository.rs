@@ -24,6 +24,53 @@ use thiserror::Error;
 pub const DEFAULT_SAVE_SLOT: &str = "slot-1";
 /// 旧仓内测试与调用方的兼容别名。
 pub const DEFAULT_SLOT: &str = DEFAULT_SAVE_SLOT;
+/// 固定的三个手动存档槽位，顺序也是界面展示顺序。
+pub const MANUAL_SLOTS: [&str; 3] = ["slot-1", "slot-2", "slot-3"];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SlotKind {
+    Manual,
+    Autosave,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SlotStatus {
+    Empty,
+    Ready { receipt: Box<SaveReceipt> },
+    Corrupt { message: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SlotSummary {
+    pub slot: String,
+    pub kind: SlotKind,
+    pub status: SlotStatus,
+}
+
+/// 将序号格式化为规范的自动存档槽位 ID。序号 0 保留为六位零填充形式。
+pub fn autosave_slot_id(seq: u64) -> String {
+    format!("auto-{seq:06}")
+}
+
+fn autosave_sequence(slot: &str) -> Option<u64> {
+    let suffix = slot.strip_prefix("auto-")?;
+    if suffix.is_empty() || !suffix.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let seq = suffix.parse::<u64>().ok()?;
+    (autosave_slot_id(seq) == slot).then_some(seq)
+}
+
+/// 只接受三个手动槽位和规范的自动存档槽位 ID。
+pub fn classify_slot(slot: &str) -> Result<SlotKind, SaveRepoError> {
+    if MANUAL_SLOTS.contains(&slot) {
+        return Ok(SlotKind::Manual);
+    }
+    if autosave_sequence(slot).is_some() {
+        return Ok(SlotKind::Autosave);
+    }
+    Err(SaveRepoError::InvalidSlot)
+}
 
 /// 只从通过完整校验的读回结果构造。保留头和展示信息，调用方无需持有第二份引擎。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -170,14 +217,139 @@ impl LocalSaveRepository {
 
     /// 槽位是文件标识符，展示用城市名只进入 metadata。
     pub fn slot_path(&self, slot: &str) -> Result<PathBuf, SaveRepoError> {
-        if slot.is_empty()
-            || !slot
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-        {
-            return Err(SaveRepoError::InvalidSlot);
-        }
+        classify_slot(slot)?;
         Ok(self.root.join(format!("{slot}.simsave")))
+    }
+
+    fn slot_summary(&self, slot: &str, kind: SlotKind) -> SlotSummary {
+        let status = match self.load(slot) {
+            Ok(save) => SlotStatus::Ready {
+                receipt: Box::new(SaveReceipt::from_decoded(slot, save)),
+            },
+            Err(SaveRepoError::NotFound) if kind == SlotKind::Manual => SlotStatus::Empty,
+            Err(error) => SlotStatus::Corrupt {
+                message: error.user_message().into(),
+            },
+        };
+        SlotSummary {
+            slot: slot.into(),
+            kind,
+            status,
+        }
+    }
+
+    fn read_directory(&self) -> Result<Option<fs::ReadDir>, SaveRepoError> {
+        match fs::read_dir(&self.root) {
+            Ok(entries) => Ok(Some(entries)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(io_error(IoStage::Read)(error)),
+        }
+    }
+
+    /// 返回比目录中现有最大自动存档序号大一的槽位 ID。
+    pub fn next_autosave_slot(&self) -> Result<String, SaveRepoError> {
+        let Some(entries) = self.read_directory()? else {
+            return Ok(autosave_slot_id(1));
+        };
+        let mut maximum = None;
+        for entry in entries {
+            let entry = entry.map_err(io_error(IoStage::Read))?;
+            if !entry
+                .file_type()
+                .map_err(io_error(IoStage::Read))?
+                .is_file()
+            {
+                continue;
+            }
+            let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            let Some(slot) = name.strip_suffix(".simsave") else {
+                continue;
+            };
+            if let Some(sequence) = autosave_sequence(slot) {
+                maximum = Some(maximum.map_or(sequence, |current: u64| current.max(sequence)));
+            }
+        }
+        let next = match maximum {
+            None => 1,
+            Some(sequence) => sequence
+                .checked_add(1)
+                .ok_or(SaveRepoError::RevisionOverflow)?,
+        };
+        Ok(autosave_slot_id(next))
+    }
+
+    /// 按固定顺序列出三个手动槽位。单个槽位的损坏只影响该槽的状态。
+    pub fn list_manual_slots(&self) -> Result<Vec<SlotSummary>, SaveRepoError> {
+        let Some(entries) = self.read_directory()? else {
+            return Ok(MANUAL_SLOTS
+                .into_iter()
+                .map(|slot| SlotSummary {
+                    slot: slot.into(),
+                    kind: SlotKind::Manual,
+                    status: SlotStatus::Empty,
+                })
+                .collect());
+        };
+        for entry in entries {
+            entry.map_err(io_error(IoStage::Read))?;
+        }
+        Ok(MANUAL_SLOTS
+            .into_iter()
+            .map(|slot| self.slot_summary(slot, SlotKind::Manual))
+            .collect())
+    }
+
+    /// 按序号从新到旧列出规范命名的自动存档，损坏文件也保留在列表中。
+    pub fn list_autosaves(&self) -> Result<Vec<SlotSummary>, SaveRepoError> {
+        let Some(entries) = self.read_directory()? else {
+            return Ok(Vec::new());
+        };
+        let mut slots = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(io_error(IoStage::Read))?;
+            if !entry
+                .file_type()
+                .map_err(io_error(IoStage::Read))?
+                .is_file()
+            {
+                continue;
+            }
+            let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            let Some(slot) = name.strip_suffix(".simsave") else {
+                continue;
+            };
+            let Some(sequence) = autosave_sequence(slot) else {
+                continue;
+            };
+            slots.push((sequence, slot.to_owned()));
+        }
+        slots.sort_by_key(|(sequence, _)| std::cmp::Reverse(*sequence));
+        Ok(slots
+            .into_iter()
+            .map(|(_, slot)| self.slot_summary(&slot, SlotKind::Autosave))
+            .collect())
+    }
+
+    /// 删除一个槽位对应的普通存档文件。
+    pub fn delete_slot(&self, slot: &str) -> Result<bool, SaveRepoError> {
+        let path = self.slot_path(slot)?;
+        let metadata = match fs::symlink_metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(io_error(IoStage::Read)(error)),
+        };
+        if !metadata.file_type().is_file() {
+            return Ok(false);
+        }
+        match fs::remove_file(path) {
+            Ok(()) => Ok(true),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(io_error(IoStage::Cleanup)(error)),
+        }
     }
 
     fn next_revision(&self, slot: &str, city_id: &str) -> Result<u64, SaveRepoError> {
@@ -367,6 +539,51 @@ fn read_bounded(path: &Path, stage: IoStage) -> Result<Vec<u8>, SaveRepoError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slot_classification_accepts_only_canonical_names() {
+        assert_eq!(autosave_slot_id(0), "auto-000000");
+        assert!(matches!(
+            classify_slot("auto-000000"),
+            Ok(SlotKind::Autosave)
+        ));
+        for slot in MANUAL_SLOTS {
+            assert!(matches!(classify_slot(slot), Ok(SlotKind::Manual)));
+        }
+        for (sequence, slot) in [
+            (1, "auto-000001"),
+            (42, "auto-000042"),
+            (1_000_000, "auto-1000000"),
+        ] {
+            assert_eq!(autosave_slot_id(sequence), slot);
+            assert!(matches!(classify_slot(slot), Ok(SlotKind::Autosave)));
+        }
+
+        for slot in [
+            "",
+            "slot-0",
+            "slot-01",
+            "slot-4",
+            "auto-1",
+            "auto-0000001",
+            "auto-",
+            "auto-000001-",
+            ".",
+            "..",
+            "../x",
+            "nested/slot",
+            r"nested\slot",
+            "slot 1",
+            "Slot-1",
+            "auto-00000A",
+            "auto-000000\0",
+        ] {
+            assert!(
+                matches!(classify_slot(slot), Err(SaveRepoError::InvalidSlot)),
+                "{slot:?}"
+            );
+        }
+    }
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub(super) enum Fault {
