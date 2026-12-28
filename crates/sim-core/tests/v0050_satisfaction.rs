@@ -131,7 +131,7 @@ fn coal_and_park_scores_use_last_k1_across_midday_saves_and_replay() {
     };
     assert_eq!(home(&city, 2), baseline);
     assert_eq!(city.happiness_avg(), Some(35));
-    assert_eq!(city.hud_snapshot().happiness_avg, None);
+    assert_eq!(city.hud_snapshot().happiness_avg, Some(35));
 
     for (command, before, after, pollution) in [
         (park(3), baseline, green, 59),

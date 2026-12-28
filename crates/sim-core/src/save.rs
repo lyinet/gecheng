@@ -1,14 +1,11 @@
 //! 存档边界（V6、D-T-36）。内核负责版本校验和规范化 JSON，磁盘封装由壳层负责。
 
-pub use sim_protocol::save::{SaveEnvelopeHeader, SaveError, MIGRATIONS, SAVE_MAGIC};
+pub use sim_protocol::save::{
+    migrate_payload, SaveEnvelopeHeader, SaveError, ENGINE_RULES_VERSION, MIGRATIONS, SAVE_MAGIC,
+    SAVE_SCHEMA_VERSION,
+};
 
 use crate::SimState;
-
-// 当前内核的版本用于存档头校验和确定性哈希。协议层同步后可恢复重导出。
-/// D-T-49：规则 5 启用区划升级、荒废、复苏及地价优先开工。
-pub const ENGINE_RULES_VERSION: u32 = 5;
-/// §9.4：新增必填的逐栋计数器，旧结构无法还原连续天数。
-pub const SAVE_SCHEMA_VERSION: u32 = 2;
 
 fn check_schema_version(found: u32) -> Result<(), SaveError> {
     let current = SAVE_SCHEMA_VERSION;
@@ -34,15 +31,6 @@ pub fn validate_save_header(
         return Err(SaveError::IncompatibleRulesOrData);
     }
     Ok(())
-}
-
-/// 测试版不迁移旧档，保留原有 JSON 迁移入口。
-pub fn migrate_payload(
-    from_version: u32,
-    payload: serde_json::Value,
-) -> Result<serde_json::Value, SaveError> {
-    check_schema_version(from_version)?;
-    Ok(payload)
 }
 
 /// 按固定字段顺序和 BTreeMap 键序编码核心状态。

@@ -1,4 +1,5 @@
 import {
+  type BuildingInspection,
   type CommandResult,
   type FullSnapshot,
   type IpcStats,
@@ -8,6 +9,7 @@ import {
   assertOverlayLayer,
   assertTileIndex,
   parseOverlay,
+  validateBuildingInspection,
   validateTileInspection,
   type SimBridge,
   type SimCommand,
@@ -74,6 +76,13 @@ export class HttpSimBridge implements SimBridge {
     this.stats.invokeCount += 1;
     const response = await this.query("/api/sim_inspect_tile", { index }, "application/json");
     return validateTileInspection(await response.json());
+  }
+
+  public async inspectBuilding(index: number): Promise<BuildingInspection | null> {
+    assertTileIndex(index);
+    this.stats.invokeCount += 1;
+    const response = await this.query("/api/sim_inspect_building", { index }, "application/json");
+    return validateBuildingInspection(await response.json());
   }
 
   public async getOverlay(layer: OverlayLayer): Promise<OverlaySnapshot> {

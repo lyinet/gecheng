@@ -15,8 +15,8 @@ export const WATER_OVERLAY_WATERED = 192 as const;
 export const WATER_OVERLAY_SOURCE = 255 as const;
 export const MAX_SAFE_INT = 9007199254740991 as const;
 export const MIN_SAFE_INT = -9007199254740991 as const;
-export const SAVE_SCHEMA_VERSION = 1 as const;
-export const ENGINE_RULES_VERSION = 4 as const;
+export const SAVE_SCHEMA_VERSION = 2 as const;
+export const ENGINE_RULES_VERSION = 5 as const;
 
 export const ROAD_MASK_N = 1 as const;
 export const ROAD_MASK_E = 2 as const;
@@ -61,7 +61,7 @@ flags: number,
  */
 rotation: number, };
 
-export type OverlayLayer = "power" | "water";
+export type OverlayLayer = "power" | "water" | "pollution" | "land_value";
 
 export type BuildingPowerInspection = { building_id: number, anchor_index: number, is_source: boolean, powered: boolean,
 /**
@@ -112,6 +112,34 @@ power: PowerInspection | null,
  * 空地和未接入已发布供水分量的地块为 null。
  */
 water: WaterInspection | null, };
+
+export type SatisfactionBreakdown = { tax: number, utilities: number, pollution: number, employment: number, park: number, policy: number, total: number, };
+
+export type BuildingInspection = { city_epoch: number, state_seq: number,
+/**
+ * 请求的地块下标，可能与左上角锚点不同。
+ */
+index: number, building_id: number, anchor_index: number, def_id: string, level: number, abandoned: boolean,
+/**
+ * 常住人口在断供时保留，荒废后清零。
+ */
+residents: number, resident_capacity: number,
+/**
+ * 当前运转岗位。断供或荒废时为零，容量仍取原等级定义。
+ */
+jobs: number, job_capacity: number,
+/**
+ * 最近发布的水电状态。尚未分配或不适用时为 null。
+ */
+powered: boolean | null, watered: boolean | null,
+/**
+ * 上次日结的占格均值，范围 0..=100。
+ */
+land_value: number, pollution: number, good_days: number, bad_days: number, recover_days: number,
+/**
+ * 住宅为满意度，商业和工业为经营适宜度，市政设施为 null。
+ */
+satisfaction: SatisfactionBreakdown | null, };
 
 export type MonthRecord = { year: number,
 /**

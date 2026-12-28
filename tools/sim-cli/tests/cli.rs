@@ -33,6 +33,20 @@ fn stderr_hash(output: &std::process::Output) -> Option<String> {
         .find_map(|l| l.strip_prefix("state_hash=").map(|s| s.to_string()))
 }
 
+fn check_s6(output: &std::process::Output, month: &str) {
+    let golden: serde_json::Value =
+        serde_json::from_str(include_str!("../../../tests/golden/s6.json")).unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let version = format!("engine_rules_version={}", golden["engineRulesVersion"]);
+    let hash = format!(
+        "game_data_hash={}",
+        golden["gameDataHash"].as_str().unwrap()
+    );
+    assert!(stderr.lines().any(|line| line == version));
+    assert!(stderr.lines().any(|line| line == hash));
+    assert_eq!(stderr_hash(output).unwrap(), golden["hash_by_month"][month]);
+}
+
 #[test]
 fn twelve_months_csv_has_header_and_twelve_rows_with_expected_values() {
     let out = run(&[
@@ -62,6 +76,7 @@ fn twelve_months_csv_has_header_and_twelve_rows_with_expected_values() {
     assert_eq!(row1[2], "-34032", "第 1 月净收支");
     assert_eq!(row1[3], "360", "第 1 月人口");
     assert_eq!(row1[4], "0", "第 1 月失业率");
+    assert_eq!(row1[5], "80", "第 1 月综合满意度");
     assert_eq!(row1[6], "45", "demand_r");
     assert_eq!(row1[7], "13", "demand_c");
     assert_eq!(row1[8], "15", "demand_i");
@@ -69,15 +84,14 @@ fn twelve_months_csv_has_header_and_twelve_rows_with_expected_values() {
     assert_eq!(row1[10], "152", "power_demand");
     assert_eq!(row1[11], "600", "water_supply");
     assert_eq!(row1[12], "114", "water_demand");
-    for idx in [5, 13] {
-        assert_eq!(row1[idx], "", "未实现列 {idx} 为空值");
-    }
+    assert_eq!(row1[13], "", "未实现的里程碑留空");
     // 第 2 行起城市已稳定在 800 名常住人口、300 电力需求和 220 用水需求。
     let row2: Vec<&str> = lines[2].split(',').collect();
     assert_eq!(row2[1], "2550632");
     assert_eq!(row2[2], "149664");
     assert_eq!(row2[3], "800");
     assert_eq!(row2[4], "1666", "第 2 月失业率 16.66%");
+    assert_eq!(row2[5], "66", "第 2 月综合满意度");
     assert_eq!((row2[6], row2[7], row2[8]), ("23", "40", "34"));
     assert_eq!(&row2[9..13], &["1000", "300", "600", "220"]);
     let row3: Vec<&str> = lines[3].split(',').collect();
@@ -91,11 +105,7 @@ fn twelve_months_csv_has_header_and_twelve_rows_with_expected_values() {
     }
     let row12: Vec<&str> = lines[12].split(',').collect();
     assert_eq!(row12[1], "4377632", "第 12 月国库");
-    let hash = stderr_hash(&out).expect("stderr 有 state_hash");
-    assert_eq!(hash.len(), 64);
-    let err = String::from_utf8_lossy(&out.stderr);
-    assert!(err.lines().any(|line| line == "engine_rules_version=4"));
-    assert!(err.contains("game_data_hash="));
+    check_s6(&out, "12");
 }
 
 #[test]
@@ -135,6 +145,7 @@ fn ten_year_run_twice_is_identical() {
     let b = run(&args);
     assert_eq!(a.stdout, b.stdout, "两次 120 月 CSV 完全一致");
     assert_eq!(stderr_hash(&a), stderr_hash(&b), "两次终态哈希一致");
+    check_s6(&a, "120");
 
     let text = String::from_utf8(a.stdout.clone()).unwrap();
     let lines: Vec<&str> = text.lines().collect();

@@ -5,8 +5,8 @@
 use sim_core::save::{decode_state_payload_at_version, encode_state_payload, SAVE_SCHEMA_VERSION};
 use sim_core::SimEngine;
 use sim_protocol::types::{
-    check_safe_u64, encode_overlay, CommandResult, FullSnapshot, IpcError, IpcErrorCode,
-    OverlayLayer, SimCommand, SimSpeed, StateFrame, TileInspection, TILE_COUNT,
+    check_safe_u64, encode_overlay, BuildingInspection, CommandResult, FullSnapshot, IpcError,
+    IpcErrorCode, OverlayLayer, SimCommand, SimSpeed, StateFrame, TileInspection, TILE_COUNT,
 };
 use std::time::Instant;
 
@@ -59,15 +59,34 @@ impl SimService {
         Ok(snapshot)
     }
 
-    pub fn inspect_tile(&self, index: i32) -> Result<TileInspection, IpcError> {
-        let result = u16::try_from(index)
+    fn tile_index(index: i32) -> Result<u16, IpcError> {
+        u16::try_from(index)
             .ok()
-            .and_then(|index| self.engine.inspect_tile(index))
+            .filter(|&i| usize::from(i) < TILE_COUNT)
             .ok_or_else(|| IpcError {
                 code: IpcErrorCode::InvalidArgument,
                 message: format!("地块下标 {index} 超出范围 0..{TILE_COUNT}"),
+            })
+    }
+
+    pub fn inspect_tile(&self, index: i32) -> Result<TileInspection, IpcError> {
+        let result = self
+            .engine
+            .inspect_tile(Self::tile_index(index)?)
+            .ok_or_else(|| IpcError {
+                code: IpcErrorCode::InternalError,
+                message: format!("缺少地块 {index}"),
             })?;
         result.validate_safe_integers()?;
+        Ok(result)
+    }
+
+    /// 合法下标没有已落成建筑时返回 null，越界与地块查询使用同一错误。
+    pub fn inspect_building(&self, index: i32) -> Result<Option<BuildingInspection>, IpcError> {
+        let result = self.engine.inspect_building(Self::tile_index(index)?);
+        if let Some(building) = &result {
+            building.validate_safe_integers()?;
+        }
         Ok(result)
     }
 
@@ -76,6 +95,8 @@ impl SimService {
         let tiles = match layer {
             OverlayLayer::Power => self.engine.power_overlay(),
             OverlayLayer::Water => self.engine.water_overlay(),
+            OverlayLayer::Pollution => self.engine.pollution_overlay(),
+            OverlayLayer::LandValue => self.engine.land_value_overlay(),
         };
         Ok(encode_overlay(self.engine.city_epoch(), seq, &tiles))
     }

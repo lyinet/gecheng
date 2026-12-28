@@ -12,8 +12,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use sim_protocol::types::{
-    CommandResult, FullSnapshot, IpcError, IpcErrorCode, OverlayLayer, SimCommand, SimSpeed,
-    StateFrame, TileInspection,
+    BuildingInspection, CommandResult, FullSnapshot, IpcError, IpcErrorCode, OverlayLayer,
+    SimCommand, SimSpeed, StateFrame, TileInspection,
 };
 use tauri::ipc::{Channel, Response};
 use tauri::State;
@@ -94,6 +94,15 @@ fn sim_get_snapshot(state: State<'_, SharedSim>) -> Result<FullSnapshot, IpcErro
 fn sim_inspect_tile(index: i32, state: State<'_, SharedSim>) -> Result<TileInspection, IpcError> {
     let service = state.service.lock().map_err(|_| lock_err("模拟核心状态"))?;
     service.inspect_tile(index)
+}
+
+#[tauri::command]
+fn sim_inspect_building(
+    index: i32,
+    state: State<'_, SharedSim>,
+) -> Result<Option<BuildingInspection>, IpcError> {
+    let service = state.service.lock().map_err(|_| lock_err("模拟核心状态"))?;
+    service.inspect_building(index)
 }
 
 /// 直接返回 12 字节帧头和行主序图层，避免 JSON 数组。
@@ -200,6 +209,7 @@ pub fn build_app<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
             sim_get_full_snapshot,
             sim_get_snapshot,
             sim_inspect_tile,
+            sim_inspect_building,
             sim_get_overlay,
             sim_dispatch,
             sim_set_speed,

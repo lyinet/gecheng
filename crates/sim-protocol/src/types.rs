@@ -24,6 +24,13 @@ pub const WATER_OVERLAY_SOURCE: u8 = 255;
 pub enum OverlayLayer {
     Power,
     Water,
+    Pollution,
+    LandValue,
+}
+
+/// §8.2 环境热力图逐格编码。检查器保留 0..=100 的原值。
+pub fn encode_environment_value(value: u8) -> u8 {
+    (u16::from(value.min(100)) * 255 / 100) as u8
 }
 
 /// sim_get_overlay 的原始 IPC 载荷（tech-architecture §5.2、§8.2）。
@@ -185,6 +192,59 @@ impl TileInspection {
         }
         Ok(())
     }
+}
+
+/// sim_inspect_building 按占格查询，整栋共享锚点、容量和环境均值。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct BuildingInspection {
+    pub city_epoch: u32,
+    #[ts(type = "number")]
+    pub state_seq: u64,
+    /// 请求的地块下标，可能与左上角锚点不同。
+    pub index: u16,
+    #[ts(type = "number")]
+    pub building_id: u64,
+    pub anchor_index: u16,
+    pub def_id: String,
+    pub level: u8,
+    pub abandoned: bool,
+    /// 常住人口在断供时保留，荒废后清零。
+    pub residents: u32,
+    pub resident_capacity: u32,
+    /// 当前运转岗位。断供或荒废时为零，容量仍取原等级定义。
+    pub jobs: u32,
+    pub job_capacity: u32,
+    /// 最近发布的水电状态。尚未分配或不适用时为 null。
+    pub powered: Option<bool>,
+    pub watered: Option<bool>,
+    /// 上次日结的占格均值，范围 0..=100。
+    pub land_value: u8,
+    pub pollution: u8,
+    pub good_days: u16,
+    pub bad_days: u16,
+    pub recover_days: u16,
+    /// 住宅为满意度，商业和工业为经营适宜度，市政设施为 null。
+    pub satisfaction: Option<SatisfactionBreakdown>,
+}
+
+impl BuildingInspection {
+    pub fn validate_safe_integers(&self) -> Result<(), IpcError> {
+        check_safe_u64(self.state_seq)?;
+        check_safe_u64(self.building_id)?;
+        Ok(())
+    }
+}
+
+/// §8.4 六项有符号分值和加上基础分后截断到 0..=100 的总分。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct SatisfactionBreakdown {
+    pub tax: i16,
+    pub utilities: i16,
+    pub pollution: i16,
+    pub employment: i16,
+    pub park: i16,
+    pub policy: i16,
+    pub total: u8,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -415,7 +475,7 @@ pub enum SimCommand {
     },
     /// 框选拆除（0.0.0.2 起生效）
     BulldozeRect { start: TileCoord, end: TileCoord },
-    /// 放置单体建筑（0.0.2.0 起生效）
+    /// 放置单体建筑（燃煤电站、水塔，0.0.5.0 起支持街心公园 park_small）
     PlaceBuilding {
         def_id: String,
         anchor: TileCoord,

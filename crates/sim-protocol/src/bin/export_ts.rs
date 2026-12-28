@@ -3,15 +3,16 @@ use std::path::PathBuf;
 
 use sim_protocol::save::{ENGINE_RULES_VERSION, SAVE_SCHEMA_VERSION};
 use sim_protocol::types::{
-    AiMode, BendDirection, BuildingPowerInspection, BuildingWaterInspection, CommandErrorCode,
-    CommandResult, FullSnapshot, HudSnapshot, IpcError, IpcErrorCode, MonthRecord, OverlayLayer,
-    PowerInspection, RejectedTile, ReplayEntry, SimCommand, SimSpeed, StateFrame, TerrainKind,
-    TileCoord, TileInspection, TileOccupancy, TileRejectReason, TileSnapshot, WaterInspection,
-    ZoneKind, MAP_HEIGHT, MAP_WIDTH, MAX_SAFE_INT, MIN_SAFE_INT, OVERLAY_HEADER_BYTES,
-    POWER_OVERLAY_NONE, POWER_OVERLAY_POWERED, POWER_OVERLAY_SOURCE, POWER_OVERLAY_UNPOWERED,
-    ROAD_MASK_E, ROAD_MASK_N, ROAD_MASK_S, ROAD_MASK_W, TILE_COUNT, TILE_FLAG_ABANDONED,
-    TILE_FLAG_CONSTRUCTING, TILE_FLAG_NO_POWER, TILE_FLAG_NO_WATER, TILE_FLAG_STALLED,
-    WATER_OVERLAY_NONE, WATER_OVERLAY_SOURCE, WATER_OVERLAY_UNWATERED, WATER_OVERLAY_WATERED,
+    AiMode, BendDirection, BuildingInspection, BuildingPowerInspection, BuildingWaterInspection,
+    CommandErrorCode, CommandResult, FullSnapshot, HudSnapshot, IpcError, IpcErrorCode,
+    MonthRecord, OverlayLayer, PowerInspection, RejectedTile, ReplayEntry, SatisfactionBreakdown,
+    SimCommand, SimSpeed, StateFrame, TerrainKind, TileCoord, TileInspection, TileOccupancy,
+    TileRejectReason, TileSnapshot, WaterInspection, ZoneKind, MAP_HEIGHT, MAP_WIDTH, MAX_SAFE_INT,
+    MIN_SAFE_INT, OVERLAY_HEADER_BYTES, POWER_OVERLAY_NONE, POWER_OVERLAY_POWERED,
+    POWER_OVERLAY_SOURCE, POWER_OVERLAY_UNPOWERED, ROAD_MASK_E, ROAD_MASK_N, ROAD_MASK_S,
+    ROAD_MASK_W, TILE_COUNT, TILE_FLAG_ABANDONED, TILE_FLAG_CONSTRUCTING, TILE_FLAG_NO_POWER,
+    TILE_FLAG_NO_WATER, TILE_FLAG_STALLED, WATER_OVERLAY_NONE, WATER_OVERLAY_SOURCE,
+    WATER_OVERLAY_UNWATERED, WATER_OVERLAY_WATERED,
 };
 use ts_rs::TS;
 
@@ -32,6 +33,8 @@ fn build_generated_ts() -> String {
         BuildingWaterInspection::decl(),
         WaterInspection::decl(),
         TileInspection::decl(),
+        SatisfactionBreakdown::decl(),
+        BuildingInspection::decl(),
         MonthRecord::decl(),
         HudSnapshot::decl(),
         StateFrame::decl(),
@@ -132,6 +135,15 @@ fn build_generated_ts() -> String {
         out.pop();
     }
     out
+}
+
+#[test]
+fn shared_protocol_matches_the_rust_export() {
+    assert_eq!(
+        build_generated_ts(),
+        include_str!("../../../../packages/shared-protocol/src/generated.ts"),
+        "请运行 pnpm export-types 同步协议绑定"
+    );
 }
 
 fn main() {

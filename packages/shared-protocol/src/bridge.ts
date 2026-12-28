@@ -1,4 +1,5 @@
 import type {
+  BuildingInspection,
   CommandResult,
   FullSnapshot,
   OverlayLayer,
@@ -21,6 +22,8 @@ export type Unsubscribe = () => void;
 export interface SimBridge {
   getFullSnapshot(): Promise<FullSnapshot>;
   inspectTile(index: number): Promise<TileInspection>;
+  /** 点击任一占格均可查询。没有已落成建筑时返回 null。 */
+  inspectBuilding(index: number): Promise<BuildingInspection | null>;
   getOverlay(layer: OverlayLayer): Promise<OverlaySnapshot>;
   dispatch(command: SimCommand): Promise<CommandResult>;
   setSpeed(speed: SimSpeed): Promise<StateFrame>;
@@ -62,6 +65,8 @@ export interface IpcStats {
   /** mock 包装按图层记录只读查询次数。 */
   powerOverlayCount?: number;
   waterOverlayCount?: number;
+  pollutionOverlayCount?: number;
+  landValueOverlayCount?: number;
   dispatchCount: number;
   fullSnapshotCount: number;
   stateFrameCount: number;
@@ -97,9 +102,12 @@ export interface MockSimBridgeController {
   ): void;
   /** 设置只读查询的预置结果，传 null 恢复空结果。 */
   setTileInspection(value: TileInspection | null): void;
+  setBuildingInspection(value: BuildingInspection | null): void;
   /** 可直接注入原始响应，读取时与真实桥使用同一解码器。 */
   setPowerOverlay(value: PowerOverlay | OverlayBytes | null): void;
   setWaterOverlay(value: OverlaySnapshot | OverlayBytes | null): void;
+  setPollutionOverlay(value: OverlaySnapshot | OverlayBytes | null): void;
+  setLandValueOverlay(value: OverlaySnapshot | OverlayBytes | null): void;
   /** 手动推送一帧状态（用于验证 state_seq 跳号全量兜底或断流恢复） */
   emitStateFrame(frame: StateFrame): void;
   /** 重置 Mock 城市状态并可选指定初始国库（单位：分） */
@@ -131,8 +139,8 @@ export function assertTileIndex(index: number): void {
 }
 
 export function assertOverlayLayer(layer: OverlayLayer): void {
-  if (layer !== "power" && layer !== "water") {
-    throw new RangeError('图层 layer 只支持 "power" 或 "water"');
+  if (layer !== "power" && layer !== "water" && layer !== "pollution" && layer !== "land_value") {
+    throw new RangeError('图层 layer 只支持 "power" 或 "water"（水电）、"pollution" 或 "land_value"（环境）');
   }
 }
 
@@ -144,6 +152,15 @@ export function validateTileInspection(value: TileInspection): TileInspection {
   if (value.water?.building) {
     assertSafeInteger(value.water.building.building_id, "BuildingWaterInspection.building_id");
   }
+  return value;
+}
+
+export function validateBuildingInspection(value: BuildingInspection | null): BuildingInspection | null {
+  if (value === null) return null;
+  assertSafeInteger(value.state_seq, "BuildingInspection.state_seq");
+  assertSafeInteger(value.building_id, "BuildingInspection.building_id");
+  assertTileIndex(value.index);
+  assertTileIndex(value.anchor_index);
   return value;
 }
 

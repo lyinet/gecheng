@@ -140,6 +140,25 @@ struct InspectRequest {
     index: i32,
 }
 
+fn inspect<T: serde::Serialize>(
+    state: &ServerState,
+    body: &[u8],
+    query: fn(&SimService, i32) -> Result<T, sim_protocol::IpcError>,
+) -> (u16, Value) {
+    let req = match serde_json::from_slice::<InspectRequest>(body) {
+        Ok(req) => req,
+        Err(e) => return bad_request(&format!("index 字段不合法: {e}")),
+    };
+    let Ok(service) = state.service.lock() else {
+        return lock_error();
+    };
+    match query(&service, req.index) {
+        Ok(inspection) => (200, json!(inspection)),
+        Err(e) if matches!(e.code, IpcErrorCode::InvalidArgument) => (400, json!(e)),
+        Err(e) => service_error(e),
+    }
+}
+
 fn respond_to_request(
     stream: &mut impl Write,
     state: &ServerState,
@@ -193,20 +212,8 @@ fn route(state: &ServerState, method: &str, raw_path: &str, body: &[u8]) -> (u16
                 Err(e) => e,
             }
         }
-        ("POST", "/api/sim_inspect_tile") => {
-            let req = match serde_json::from_slice::<InspectRequest>(body) {
-                Ok(req) => req,
-                Err(e) => return bad_request(&format!("index 字段不合法: {e}")),
-            };
-            let Ok(service) = state.service.lock() else {
-                return lock_error();
-            };
-            match service.inspect_tile(req.index) {
-                Ok(inspection) => (200, json!(inspection)),
-                Err(e) if matches!(e.code, IpcErrorCode::InvalidArgument) => (400, json!(e)),
-                Err(e) => service_error(e),
-            }
-        }
+        ("POST", "/api/sim_inspect_tile") => inspect(state, body, SimService::inspect_tile),
+        ("POST", "/api/sim_inspect_building") => inspect(state, body, SimService::inspect_building),
         ("POST", "/api/sim_dispatch") => {
             let value = match json_body(true) {
                 Ok(v) => v,
@@ -471,6 +478,186 @@ mod tests {
         let split = find_subsequence(&response, b"\r\n\r\n").unwrap();
         let body = response.split_off(split + 4);
         (String::from_utf8(response).unwrap(), body)
+    }
+
+    fn post(state: &ServerState, path: &str, body: Value) -> Value {
+        let (headers, bytes) = request(state, path, &serde_json::to_vec(&body).unwrap());
+        assert!(headers.starts_with("HTTP/1.1 200"), "{headers}");
+        assert!(headers.contains("Content-Type: application/json"));
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    fn build(state: &ServerState, command: Value) -> Value {
+        let response = post(state, "/api/sim_dispatch", json!({ "command": command }));
+        assert_eq!(response["result"]["ok"], true, "{response}");
+        assert_eq!(response["result"]["rejected_tiles"], json!([]));
+        response
+    }
+
+    fn district(zones: &[(u16, &str)]) -> ServerState {
+        let state = ServerState {
+            service: Mutex::new(SimService::new(DEFAULT_CITY_SEED, "http-inspect").unwrap()),
+            frames: Mutex::new(VecDeque::new()),
+        };
+        build(
+            &state,
+            json!({
+                "type": "PlaceRoadPath", "start": {"x": 2, "y": 1}, "end": {"x": 16, "y": 1},
+                "bend": "horizontal_first"
+            }),
+        );
+        for (def, x) in [("power_coal_s", 0), ("water_tower_s", 6)] {
+            build(
+                &state,
+                json!({
+                    "type": "PlaceBuilding", "def_id": def, "anchor": {"x": x, "y": 0}, "rotation": 0
+                }),
+            );
+        }
+        for &(x, zone) in zones {
+            let coord = json!({"x": x, "y": 0});
+            build(
+                &state,
+                json!({"type": "PlaceZoneRect", "zone": zone, "start": coord, "end": coord}),
+            );
+        }
+        state
+    }
+
+    fn building(state: &ServerState, index: u16) -> Value {
+        post(
+            state,
+            "/api/sim_inspect_building",
+            json!({ "index": index }),
+        )
+    }
+
+    fn environment_cell(state: &ServerState, layer: &str, index: usize) -> u8 {
+        let input = serde_json::to_vec(&json!({"layer": layer})).unwrap();
+        let (headers, bytes) = request(state, "/api/sim_get_overlay", &input);
+        assert!(headers.starts_with("HTTP/1.1 200"));
+        assert!(headers.contains("Content-Type: application/octet-stream"));
+        assert!(headers.contains("Content-Length: 4108\r\n"));
+        assert_eq!(bytes.len(), 4108);
+        let service = state.service.lock().unwrap();
+        assert_eq!(&bytes[..4], &service.engine().city_epoch().to_le_bytes());
+        assert_eq!(&bytes[4..12], &service.engine().state_seq().to_le_bytes());
+        bytes[12 + index]
+    }
+
+    #[test]
+    fn park_charge_is_immediate_but_hud_inspection_and_overlays_change_at_day_end() {
+        let state = district(&[(2, "residential")]);
+        let snapshot = || post(&state, "/api/sim_get_full_snapshot", json!({}));
+        assert_eq!(snapshot()["hud"].get("happiness_avg"), Some(&Value::Null));
+        let cells = || {
+            (
+                environment_cell(&state, "pollution", 2),
+                environment_cell(&state, "land_value", 2),
+            )
+        };
+        assert_eq!(cells(), (0, 102));
+        let advance = |days| {
+            state
+                .service
+                .lock()
+                .unwrap()
+                .advance_ticks(days * sim_core::clock::TICKS_PER_DAY)
+                .unwrap()
+                .unwrap()
+        };
+        let frame = advance(16);
+        assert_eq!(frame.hud.happiness_avg, Some(35));
+        assert_eq!(snapshot()["hud"]["happiness_avg"], 35);
+        assert_eq!(
+            building(&state, 2),
+            json!({
+                "city_epoch": frame.city_epoch, "state_seq": frame.state_seq, "index": 2,
+                "building_id": 3, "anchor_index": 2, "def_id": "res_lv1", "level": 1, "abandoned": false,
+                "residents": 10, "resident_capacity": 10, "jobs": 0, "job_capacity": 0,
+                "powered": true, "watered": true, "land_value": 3, "pollution": 63,
+                "good_days": 0, "bad_days": 0, "recover_days": 0,
+                "satisfaction": {"tax": 0, "utilities": 10, "pollution": -15, "employment": -20,
+                                 "park": 0, "policy": 0, "total": 35}
+            })
+        );
+        assert_eq!(cells(), (160, 7)); // 63 和 3 按 floor(255 * v / 100) 编码
+        let park = build(
+            &state,
+            json!({
+                "type": "PlaceBuilding", "def_id": "park_small", "anchor": {"x": 3, "y": 0}, "rotation": 0
+            }),
+        );
+        assert_eq!(park["result"]["accepted_tiles"], json!([3]));
+        assert_eq!(park["result"]["total_cost_cents"], 50_000);
+        assert_eq!(
+            park["frame"]["hud"]["treasury_cents"],
+            frame.hud.treasury_cents - 50_000
+        );
+        assert_eq!(park["frame"]["hud"]["happiness_avg"], 35);
+        assert_eq!(building(&state, 3).get("satisfaction"), Some(&Value::Null));
+        assert_eq!(cells(), (160, 7));
+        let next = advance(1);
+        assert_ne!(next.overlay_rev, frame.overlay_rev);
+        let home = building(&state, 2);
+        assert_eq!(home["pollution"], 59);
+        assert_eq!(home["land_value"], 21);
+        assert_eq!(home["satisfaction"]["pollution"], -14);
+        assert_eq!(home["satisfaction"]["park"], 16);
+        assert_eq!(home["satisfaction"]["total"], 52);
+        assert_eq!(snapshot()["hud"]["happiness_avg"], 52);
+        assert_eq!(cells(), (150, 53));
+    }
+
+    #[test]
+    fn business_inspections_include_jobs_and_category_specific_scores() {
+        let state = district(&[(2, "commercial"), (4, "industrial")]);
+        state.service.lock().unwrap().advance_ticks(160).unwrap();
+        let taxes = build(
+            &state,
+            json!({"type": "SetTaxRates", "r": null, "c": 13, "i": 5}),
+        );
+        let frame = &taxes["frame"];
+        for (index, def, jobs, pollution, tax, penalty, total) in [
+            (2, "com_lv1", 8, 76, -12, -19, 39),
+            (4, "ind_lv1", 12, 69, 12, 0, 82),
+        ] {
+            assert_eq!(
+                building(&state, index),
+                json!({
+                    "city_epoch": frame["city_epoch"], "state_seq": frame["state_seq"], "index": index,
+                    "building_id": index + 1, "anchor_index": index, "def_id": def, "level": 1,
+                    "abandoned": false, "residents": 0, "resident_capacity": 0,
+                    "jobs": jobs, "job_capacity": jobs, "powered": true, "watered": true,
+                    "land_value": 0, "pollution": pollution, "good_days": 0, "bad_days": 0, "recover_days": 0,
+                    "satisfaction": {"tax": tax, "utilities": 10, "pollution": penalty,
+                                     "employment": 0, "park": 0, "policy": 0, "total": total}
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn building_inspection_distinguishes_empty_tiles_facilities_and_bad_requests() {
+        let state = district(&[]);
+        assert_eq!(building(&state, 4095), Value::Null);
+        let plant = building(&state, 65);
+        assert_eq!(plant["anchor_index"], 0);
+        assert_eq!(plant.get("satisfaction"), Some(&Value::Null));
+        for (index, code) in [
+            (json!(-1), "invalid_argument"),
+            (json!(4096), "invalid_argument"),
+            (json!(0.5), "BadRequest"),
+            (json!(null), "BadRequest"),
+        ] {
+            let input = serde_json::to_vec(&json!({"index": index})).unwrap();
+            let (headers, body) = request(&state, "/api/sim_inspect_building", &input);
+            assert!(headers.starts_with("HTTP/1.1 400"));
+            assert_eq!(
+                serde_json::from_slice::<Value>(&body).unwrap()["code"],
+                code
+            );
+        }
     }
 
     #[test]

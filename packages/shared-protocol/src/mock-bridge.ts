@@ -1,4 +1,5 @@
 import type {
+  BuildingInspection,
   CommandResult,
   FullSnapshot,
   HudSnapshot,
@@ -15,6 +16,7 @@ import {
   assertSafeInteger,
   assertTileIndex,
   parseOverlay,
+  validateBuildingInspection,
   validateTileInspection,
   type MockSimBridgeController,
   type OverlayBytes,
@@ -102,6 +104,7 @@ export class MockSimBridge implements SimBridge {
   private tiles: TileSnapshot[];
   private listeners = new Set<(frame: StateFrame) => void>();
   private inspection: TileInspection | null = null;
+  private buildingInspection: BuildingInspection | null = null;
   private readonly overlays = new Map<OverlayLayer, OverlayBytes>();
   private nextOverride:
     | CommandResult
@@ -123,8 +126,13 @@ export class MockSimBridge implements SimBridge {
       setTileInspection: (value) => {
         this.inspection = structuredClone(value);
       },
+      setBuildingInspection: (value) => {
+        this.buildingInspection = structuredClone(value);
+      },
       setPowerOverlay: (value) => this.setOverlay("power", value),
       setWaterOverlay: (value) => this.setOverlay("water", value),
+      setPollutionOverlay: (value) => this.setOverlay("pollution", value),
+      setLandValueOverlay: (value) => this.setOverlay("land_value", value),
       emitStateFrame: (frame) => {
         this.emitFrame(frame);
       },
@@ -138,6 +146,7 @@ export class MockSimBridge implements SimBridge {
         this.tiles = createInitialTiles();
         this.nextOverride = null;
         this.inspection = null;
+        this.buildingInspection = null;
         this.overlays.clear();
       },
     };
@@ -211,6 +220,12 @@ export class MockSimBridge implements SimBridge {
     assertTileIndex(index);
     if (this.inspection?.index === index) return structuredClone(validateTileInspection(this.inspection));
     return { city_epoch: this.cityEpoch, state_seq: this.stateSeq, index, power: null, water: null };
+  }
+
+  async inspectBuilding(index: number): Promise<BuildingInspection | null> {
+    assertTileIndex(index);
+    if (this.buildingInspection?.index !== index) return null;
+    return structuredClone(validateBuildingInspection(this.buildingInspection));
   }
 
   private setOverlay(layer: OverlayLayer, value: OverlaySnapshot | OverlayBytes | null): void {

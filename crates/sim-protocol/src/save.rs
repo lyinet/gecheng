@@ -3,12 +3,10 @@ use thiserror::Error;
 
 /// `.simsave` 固定魔数（tech-architecture §9.1）
 pub const SAVE_MAGIC: [u8; 8] = *b"GECHENG\0";
-/// 当前存档结构版本（V6，首版为 1，与展示版本号相互独立）
-pub const SAVE_SCHEMA_VERSION: u32 = 1;
-/// 当前模拟内核规则版本（tech-architecture §6.3，§9.1）
-/// v0.0.3.0 由 3 升至 4（D-T-49）：关闭 E3，供水参与成长、运转与计税，宽容期后累计断供天数。
-/// 此后每次修改模拟规则即加 1。本版无磁盘存档（0.0.6.0 才上线），无拒读旧档影响。
-pub const ENGINE_RULES_VERSION: u32 = 4;
+/// 0.0.5.0 新增必填的逐栋流转计数器，旧结构无法还原连续天数（§9.4）。
+pub const SAVE_SCHEMA_VERSION: u32 = 2;
+/// 规则 5 关闭 E4，启用地价优先开工、升级、荒废与复苏（D-T-49）。
+pub const ENGINE_RULES_VERSION: u32 = 5;
 /// 未压缩 payload 体积上限：32 MiB（tech-architecture §9.5）
 pub const MAX_SAVE_PAYLOAD_BYTES: usize = 32 * 1024 * 1024;
 
@@ -105,8 +103,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn schema_version_and_empty_migrations_in_v0_0_0_1() {
-        assert_eq!(SAVE_SCHEMA_VERSION, 1);
+    fn beta_versions_and_empty_migrations_in_v0_0_5_0() {
+        assert_eq!(ENGINE_RULES_VERSION, 5);
+        assert_eq!(SAVE_SCHEMA_VERSION, 2);
         assert!(MIGRATIONS.is_empty());
     }
 
@@ -132,12 +131,12 @@ mod tests {
 
     #[test]
     fn migrate_legacy_version_without_step_returns_legacy_error() {
-        let err = migrate_payload(0, serde_json::json!({}))
+        let err = migrate_payload(1, serde_json::json!({}))
             .expect_err("缺少迁移步的旧版本应返回 LegacyBetaSave");
         assert_eq!(
             err,
             SaveError::LegacyBetaSave {
-                found: 0,
+                found: 1,
                 current: SAVE_SCHEMA_VERSION,
             }
         );

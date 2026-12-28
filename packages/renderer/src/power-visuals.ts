@@ -23,7 +23,8 @@ import {
 import { powerOverlayStyle, SCENE_COLORS, waterOverlayStyle } from "./palette";
 
 const ICON_SIZE = 22;
-const LAYERS = ["power", "water"] as const;
+const LAYERS = ["power", "water"] as const satisfies readonly OverlayLayer[];
+type UtilityLayer = (typeof LAYERS)[number];
 type OutageIcon = { x: number; z: number; defId: string | null; paired: boolean };
 
 /** 用整栋建筑的占地求中心，允许仅部分格收到缺电标记。无 ID 的格使用独立的键空间。 */
@@ -45,7 +46,7 @@ function groupOutages(tiles: Iterable<TileSnapshot>) {
     group.count++;
     group.flags |= tile.flags;
   }
-  const icons: Record<OverlayLayer, OutageIcon[]> = { power: [], water: [] };
+  const icons: Record<UtilityLayer, OutageIcon[]> = { power: [], water: [] };
   for (const { x, z, count, defId, flags } of groups.values()) {
     const power = (flags & TILE_FLAG_NO_POWER) !== 0;
     const water = (flags & TILE_FLAG_NO_WATER) !== 0;
@@ -58,11 +59,11 @@ function groupOutages(tiles: Iterable<TileSnapshot>) {
 }
 
 /** 返回占地中心，屏幕偏移由渲染时的正交投影决定。 */
-export function collectOutageIcons(tiles: Iterable<TileSnapshot>, layer: OverlayLayer = "power") {
+export function collectOutageIcons(tiles: Iterable<TileSnapshot>, layer: UtilityLayer = "power") {
   return groupOutages(tiles)[layer].map(({ x, z, defId }) => ({ x, z, defId }));
 }
 
-function createOverlay(layer: OverlayLayer) {
+function createOverlay(layer: UtilityLayer) {
   const pixels = new Uint8Array(TILE_COUNT * 4);
   const texture = new DataTexture(pixels, MAP_WIDTH, MAP_HEIGHT);
   texture.colorSpace = SRGBColorSpace;
@@ -81,7 +82,7 @@ function createOverlay(layer: OverlayLayer) {
 }
 
 /** 每种告警用一张徽标纹理和一批屏幕朝向的点，缩放地图时图标仍保持可读。 */
-function createOutagePoints(layer: OverlayLayer) {
+function createOutagePoints(layer: UtilityLayer) {
   if (typeof document === "undefined") return null;
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = 64;
@@ -121,8 +122,8 @@ function release(object: Mesh<PlaneGeometry, MeshBasicMaterial> | Points<BufferG
 
 export class UtilityVisuals {
   private overlay: ReturnType<typeof createOverlay> | null = null;
-  private readonly points: Record<OverlayLayer, ReturnType<typeof createOutagePoints>> = { power: null, water: null };
-  private icons: Record<OverlayLayer, OutageIcon[]> = { power: [], water: [] };
+  private readonly points: Record<UtilityLayer, ReturnType<typeof createOutagePoints>> = { power: null, water: null };
+  private icons: Record<UtilityLayer, OutageIcon[]> = { power: [], water: [] };
   private offset = 0;
   private readonly buildings = new Map<number, TileSnapshot>();
 
@@ -131,7 +132,7 @@ export class UtilityVisuals {
     private readonly roofHeight: (defId: string | null) => number,
   ) {}
 
-  setOverlay(cells: Uint8Array | null, layer: OverlayLayer = "power") {
+  setOverlay(cells: Uint8Array | null, layer: UtilityLayer = "power") {
     if (cells && cells.length !== TILE_COUNT) throw new RangeError(`图层需要 ${TILE_COUNT} 格`);
     if (this.overlay && (!cells || this.overlay.layer !== layer)) {
       release(this.overlay.mesh);
@@ -193,7 +194,7 @@ export class UtilityVisuals {
     }
   }
 
-  private positionIcons(layer: OverlayLayer) {
+  private positionIcons(layer: UtilityLayer) {
     const positions = this.points[layer]?.geometry.getAttribute("position");
     if (!positions) return;
     // 等距相机的屏幕右向为 (1, 0, -1) / √2，左右各移半个间距，屋顶高度不变。

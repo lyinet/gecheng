@@ -1,23 +1,12 @@
 //! §8.4 住宅满意度与经营适宜度。按需读取当前税率、水电、就业和上次 K1 的环境场。
 
+pub use sim_protocol::types::SatisfactionBreakdown;
 use sim_protocol::types::{
     TileSnapshot, ZoneKind, TILE_FLAG_ABANDONED, TILE_FLAG_NO_POWER, TILE_FLAG_NO_WATER,
 };
 
 use super::SimEngine;
 use crate::{clock::TICKS_PER_DAY, demand, network};
-
-/// T、U、E、J、K、Pol 和最终分值。商业、工业不适用的分项为 0。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SatisfactionBreakdown {
-    pub tax: i16,
-    pub utilities: i16,
-    pub pollution: i16,
-    pub employment: i16,
-    pub park: i16,
-    pub policy: i16,
-    pub total: u8,
-}
 
 /// J 的输入为失业率万分比。超过 15% 后，负分也向下取整。
 pub fn employment_score(unemployment_bp: u32) -> i16 {
@@ -60,7 +49,7 @@ impl SimEngine {
         )
     }
 
-    fn residential_employment_score(&self) -> i16 {
+    pub(super) fn residential_employment_score(&self) -> i16 {
         // 脏存档读入会为 HUD 重建两网。满意度的 J 和 U 在下次 K3 前仍取
         // 同一次已分配的水电，避免拆除导电公园后仅靠存读档就改变分值。
         let counts = if self.state.power_topology_dirty
@@ -72,13 +61,6 @@ impl SimEngine {
             self.city_counts()
         };
         employment_score(demand::unemployment_bp(&counts))
-    }
-
-    fn scoring_anchor(&self, id: u64) -> Option<&TileSnapshot> {
-        self.state
-            .tiles
-            .iter()
-            .find(|tile| tile.is_anchor && tile.building_id == Some(id))
     }
 
     fn park_bonus_at(&self, index: u16) -> Option<u8> {
@@ -139,7 +121,7 @@ impl SimEngine {
 
     /// 已落成住宅的 H 及分项，含未入住、停摆住宅。不存在、施工中或类别不符时返回 None。
     pub fn residential_satisfaction(&self, building_id: u64) -> Option<SatisfactionBreakdown> {
-        let anchor = self.scoring_anchor(building_id)?;
+        let anchor = self.building_anchor(building_id)?;
         self.score_at(
             anchor,
             ZoneKind::Residential,
@@ -149,12 +131,12 @@ impl SimEngine {
 
     /// 已落成商业的 B_C 及分项，不计就业。
     pub fn commercial_suitability(&self, building_id: u64) -> Option<SatisfactionBreakdown> {
-        self.score_at(self.scoring_anchor(building_id)?, ZoneKind::Commercial, 0)
+        self.score_at(self.building_anchor(building_id)?, ZoneKind::Commercial, 0)
     }
 
     /// 已落成工业的 B_I 及分项，不计就业、污染和公园。
     pub fn industrial_suitability(&self, building_id: u64) -> Option<SatisfactionBreakdown> {
-        self.score_at(self.scoring_anchor(building_id)?, ZoneKind::Industrial, 0)
+        self.score_at(self.building_anchor(building_id)?, ZoneKind::Industrial, 0)
     }
 
     /// 按常住人口加权，停摆住宅仍保留居民。失业率只统计运转人口，全城只算一次。

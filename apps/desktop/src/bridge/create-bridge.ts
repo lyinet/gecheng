@@ -5,6 +5,7 @@ import {
   type IpcStats,
   type MockSimBridgeController,
   type MockSimBridgeOptions,
+  type OverlayLayer,
   type SimBridge,
   type StateFrame,
   type Unsubscribe,
@@ -14,6 +15,13 @@ import {
 } from "@gecheng/shared-protocol";
 import { HttpSimBridge } from "./http-bridge";
 import { TauriSimBridge } from "./tauri-bridge";
+
+const overlayCounters = {
+  power: "powerOverlayCount",
+  water: "waterOverlayCount",
+  pollution: "pollutionOverlayCount",
+  land_value: "landValueOverlayCount",
+} as const satisfies Record<OverlayLayer, keyof IpcStats>;
 
 export interface BridgeBundle {
   bridge: SimBridge;
@@ -74,6 +82,8 @@ export function createSimBridge(): BridgeBundle {
     mode: "mock",
     powerOverlayCount: 0,
     waterOverlayCount: 0,
+    pollutionOverlayCount: 0,
+    landValueOverlayCount: 0,
     invokeCount: 0,
     dispatchCount: 0,
     fullSnapshotCount: 0,
@@ -97,11 +107,15 @@ export function createSimBridge(): BridgeBundle {
       stats.invokeCount += 1;
       return mock.inspectTile(index);
     },
+    async inspectBuilding(index) {
+      assertTileIndex(index);
+      stats.invokeCount += 1;
+      return mock.inspectBuilding(index);
+    },
     async getOverlay(layer) {
       assertOverlayLayer(layer);
       stats.invokeCount += 1;
-      if (layer === "power") stats.powerOverlayCount += 1;
-      else stats.waterOverlayCount += 1;
+      stats[overlayCounters[layer]] += 1;
       return mock.getOverlay(layer);
     },
     async dispatch(command) {

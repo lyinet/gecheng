@@ -1,5 +1,6 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import {
+  type BuildingInspection,
   type CommandResult,
   type FullSnapshot,
   type IpcStats,
@@ -10,6 +11,7 @@ import {
   assertOverlayLayer,
   assertTileIndex,
   parseOverlay,
+  validateBuildingInspection,
   validateTileInspection,
   type SimBridge,
   type SimCommand,
@@ -60,6 +62,17 @@ export class TauriSimBridge implements SimBridge {
     this.stats.invokeCount += 1;
     try {
       return validateTileInspection(await invoke<TileInspection>("sim_inspect_tile", { index }));
+    } catch (error) {
+      throw queryError(error);
+    }
+  }
+
+  public async inspectBuilding(index: number): Promise<BuildingInspection | null> {
+    assertTileIndex(index);
+    this.stats.invokeCount += 1;
+    try {
+      const building = await invoke<BuildingInspection | null>("sim_inspect_building", { index });
+      return validateBuildingInspection(building);
     } catch (error) {
       throw queryError(error);
     }

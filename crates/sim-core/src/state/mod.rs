@@ -23,9 +23,10 @@ use crate::pollution::{self, PollutionField};
 use crate::rng::{DeterministicRng, RngState};
 use crate::water::{self, WaterGrid};
 use sim_protocol::types::{
-    AiMode, CommandErrorCode, CommandResult, FullSnapshot, HudSnapshot, MonthRecord, ReplayEntry,
-    SimCommand, SimSpeed, StateFrame, TileInspection, TileOccupancy, TileSnapshot,
-    TILE_FLAG_ABANDONED, TILE_FLAG_CONSTRUCTING, WATER_OVERLAY_NONE,
+    encode_environment_value, AiMode, BuildingInspection, CommandErrorCode, CommandResult,
+    FullSnapshot, HudSnapshot, MonthRecord, ReplayEntry, SimCommand, SimSpeed, StateFrame,
+    TileInspection, TileOccupancy, TileSnapshot, ZoneKind, TILE_FLAG_ABANDONED,
+    TILE_FLAG_CONSTRUCTING, TILE_FLAG_STALLED, WATER_OVERLAY_NONE,
 };
 
 /// 开局初始国库余额：¥50,000（5,000,000 分，sim-rules §1）
@@ -494,6 +495,72 @@ impl SimEngine {
         })
     }
 
+    fn building_anchor(&self, id: u64) -> Option<&TileSnapshot> {
+        self.state
+            .tiles
+            .iter()
+            .find(|tile| tile.is_anchor && tile.building_id == Some(id))
+    }
+
+    /// 按当前占格查实体，暂停建拆后也立即生效。供给取已发布的 K3，环境取上次 K1。
+    pub fn inspect_building(&self, index: u16) -> Option<BuildingInspection> {
+        let tile = self.state.tiles.get(usize::from(index))?;
+        let id = tile.building_id?;
+        let anchor = if tile.is_anchor {
+            tile
+        } else {
+            self.building_anchor(id)?
+        };
+        let def = crate::network::tile_definition(anchor, &self.game_data)?;
+        let abandoned = anchor.flags & TILE_FLAG_ABANDONED != 0;
+        let powered = self.power_grid_cache.buildings.get(&id).map(|b| b.powered);
+        // 脱离道路的需水建筑没有水网分量，但仍有明确的断供结果。
+        let watered = match &self.water_grid_cache {
+            _ if def.water_delta == 0 => None,
+            None => Some(true), // E3
+            Some(grid) => grid.buildings.get(&id).map(|b| b.watered),
+        };
+        let operating = !abandoned
+            && anchor.flags & TILE_FLAG_STALLED == 0
+            && powered == Some(true)
+            && watered == Some(true);
+        let satisfaction = anchor.zone.and_then(|zone| {
+            let employment = if zone == ZoneKind::Residential {
+                self.residential_employment_score()
+            } else {
+                0
+            };
+            self.score_at(anchor, zone, employment)
+        });
+        Some(BuildingInspection {
+            city_epoch: self.city_epoch,
+            state_seq: self.state_seq,
+            index,
+            building_id: id,
+            anchor_index: anchor.index,
+            def_id: def.def_id.clone(),
+            level: anchor.level,
+            abandoned,
+            residents: self
+                .state
+                .resident_by_building
+                .get(&id)
+                .copied()
+                .unwrap_or(0),
+            resident_capacity: def.residents,
+            jobs: if operating { def.jobs } else { 0 },
+            job_capacity: def.jobs,
+            powered,
+            watered,
+            land_value: self.building_land_value(id)?,
+            pollution: self.building_pollution(id)?,
+            good_days: self.state.good_days(id),
+            bad_days: self.state.bad_days(id),
+            recover_days: self.state.recover_days(id),
+            satisfaction,
+        })
+    }
+
     /// 按需读取上次 Tick 发布的电力图层。壳层在同一次读取中附加帧头。
     pub fn power_overlay(&self) -> [u8; map::COUNT] {
         self.power_grid_cache.overlay()
@@ -504,6 +571,15 @@ impl SimEngine {
         self.water_grid_cache
             .as_ref()
             .map_or([WATER_OVERLAY_NONE; map::COUNT], WaterGrid::overlay)
+    }
+
+    /// 环境图层按格编码，不对多格建筑取均值，也不因查询重算日结。
+    pub fn pollution_overlay(&self) -> [u8; map::COUNT] {
+        std::array::from_fn(|i| encode_environment_value(self.pollution_cache.values[i]))
+    }
+
+    pub fn land_value_overlay(&self) -> [u8; map::COUNT] {
+        std::array::from_fn(|i| encode_environment_value(self.land_value_cache.values[i]))
     }
 
     /// 上次 K1 成长前的逐格污染值。新城首次日结前为 0，日内建拆和水电变化等下次 K1。
@@ -1054,7 +1130,7 @@ impl SimEngine {
             emergency_aid_claimed: self.state.emergency_aid_claimed,
             population: u32::try_from(self.state.population.max(0)).unwrap_or(0),
             unemployment_bp: demand::unemployment_bp(&counts),
-            happiness_avg: None,
+            happiness_avg: self.happiness_avg(),
             demand_r: demands.r as i8,
             demand_c: demands.c as i8,
             demand_i: demands.i as i8,

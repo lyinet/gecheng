@@ -12,7 +12,7 @@
 //! - `--script <名>`：在 `tools/sim-cli/scripts/<名>.json` 查找（从仓库根运行）。
 //!   脚本 schema `{"commands":[{"tick":0,"command":{…}}, …]}`，`tick` 必须非递减。
 //! - 逐月在 `state.tick == 300n` 取一行 CSV。列序严格为 sim-rules §14，
-//!   水电供需取月末值，仅 `happiness_avg`、`milestone` 留空。
+//!   水电供需和综合满意度取月末值，无居民时满意度留空，`milestone` 暂留空。
 //! - `bench`：脚本条目必须全部在 tick 0（开局布局，计时开始前全部应用），随后连续 step `<n>` 个 Tick，
 //!   逐 Tick 用单调时钟单独计时；stdout 两行 `avg_tick_us=<整数>`、`max_tick_us=<整数>`
 //!   （微秒，avg = 总和 ÷ ticks 向下取整），stderr 一行 `state_hash=<64 位小写 hex>`。
@@ -199,15 +199,15 @@ fn csv_row(month: u64, engine: &SimEngine, record: &MonthRecord) -> String {
         Some(record.net_cents.to_string()),
         Some(hud.population.to_string()),
         Some(hud.unemployment_bp.to_string()), // unemployment_bp（§6.2 实时导出）
-        None,                                  // happiness_avg
-        Some(hud.demand_r.to_string()),        // demand_r（§6.3 公式）
-        Some(hud.demand_c.to_string()),        // demand_c
-        Some(hud.demand_i.to_string()),        // demand_i
-        Some(hud.power_supply.to_string()),    // power_supply
-        Some(hud.power_demand.to_string()),    // power_demand
-        Some(water.water_supply.to_string()),  // water_supply
-        Some(water.water_demand.to_string()),  // water_demand
-        None,                                  // milestone
+        hud.happiness_avg.map(|avg| avg.to_string()),
+        Some(hud.demand_r.to_string()),       // demand_r（§6.3 公式）
+        Some(hud.demand_c.to_string()),       // demand_c
+        Some(hud.demand_i.to_string()),       // demand_i
+        Some(hud.power_supply.to_string()),   // power_supply
+        Some(hud.power_demand.to_string()),   // power_demand
+        Some(water.water_supply.to_string()), // water_supply
+        Some(water.water_demand.to_string()), // water_demand
+        None,                                 // milestone
     ];
     fields
         .iter()

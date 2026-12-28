@@ -79,12 +79,6 @@ impl GameData {
             .map_err(|e| format!("解析 buildings.json 失败: {e}"))?;
         let mut rules_profile: Vec<RuleSwitch> = serde_json::from_str(RULES_PROFILE_JSON_RAW)
             .map_err(|e| format!("解析 rules_profile.json 失败: {e}"))?;
-        // 规则版本 5 已移除 E4。共享配置同步前，新城、读档和回放均以实际开关计算数据哈希。
-        rules_profile
-            .iter_mut()
-            .find(|rule| rule.id == "E4")
-            .ok_or("rules_profile.json 缺少 E4")?
-            .enabled = false;
         if let Some(enabled) = overrides.e3 {
             let rule = rules_profile
                 .iter_mut()

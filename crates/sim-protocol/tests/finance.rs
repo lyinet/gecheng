@@ -1,9 +1,8 @@
-use serde_json::json;
+use serde_json::{json, Value};
 use sim_protocol::{HudSnapshot, SimCommand};
 
-#[test]
-fn finance_hud_round_trips_with_snake_case_keys_and_integer_percentages() {
-    let wire = json!({
+fn hud_wire() -> Value {
+    json!({
         "tick": 900, "year": 1, "month": 4, "day": 1, "speed": "paused",
         "treasury_cents": -1_000_000, "last_month_net_cents": 0, "monthly_records": [],
         "tax_r": 0, "tax_c": 12, "tax_i": 20, "budget_power": 60, "budget_water": 100,
@@ -14,7 +13,24 @@ fn finance_hud_round_trips_with_snake_case_keys_and_integer_percentages() {
         "power_supply": 0, "power_demand": 0, "power_outage": false,
         "water_supply": 0, "water_demand": 0, "water_outage": false,
         "alerts_count": 0, "milestone_mask": 0, "pending_proposals": 0, "ai_mode": "local_rule"
-    });
+    })
+}
+
+#[test]
+fn happiness_avg_round_trips_as_explicit_null_or_integer() {
+    for score in [None, Some(0), Some(52), Some(100)] {
+        let mut wire = hud_wire();
+        wire["population"] = json!(if score.is_some() { 10 } else { 0 });
+        wire["happiness_avg"] = json!(score);
+        let hud: HudSnapshot = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(hud.happiness_avg, score);
+        assert_eq!(serde_json::to_value(hud).unwrap(), wire);
+    }
+}
+
+#[test]
+fn finance_hud_round_trips_with_snake_case_keys_and_integer_percentages() {
+    let wire = hud_wire();
     let hud: HudSnapshot = serde_json::from_value(wire.clone()).unwrap();
     hud.validate_safe_integers().unwrap();
     assert_eq!((hud.tax_r, hud.tax_c, hud.tax_i), (0, 12, 20));
