@@ -8,7 +8,8 @@ fn hud_wire() -> Value {
         "tax_r": 0, "tax_c": 12, "tax_i": 20, "budget_power": 60, "budget_water": 100,
         "deficit_warning": true, "is_bankrupt": true,
         "emergency_aid_available": true, "emergency_aid_claimed": false,
-        "population": 0, "unemployment_bp": 0, "happiness_avg": null,
+        "population": 0, "jobs_industrial_raw": 0, "displaced_jobs": 0,
+        "jobs_ai": 0, "effective_jobs": 0, "unemployment_bp": 0, "happiness_avg": null,
         "demand_r": 0, "demand_c": 0, "demand_i": 0,
         "power_supply": 0, "power_demand": 0, "power_outage": false,
         "water_supply": 0, "water_demand": 0, "water_outage": false,
@@ -21,9 +22,22 @@ fn hud_wire() -> Value {
 #[test]
 fn legacy_hud_defaults_to_no_condition_alerts() {
     let mut wire = hud_wire();
-    wire.as_object_mut().unwrap().remove("alerts");
+    let fields = wire.as_object_mut().unwrap();
+    for key in [
+        "alerts",
+        "jobs_industrial_raw",
+        "displaced_jobs",
+        "jobs_ai",
+        "effective_jobs",
+    ] {
+        assert!(fields.remove(key).is_some());
+    }
     let hud: HudSnapshot = serde_json::from_value(wire).unwrap();
     assert!(hud.alerts.is_empty());
+    assert_eq!(hud.jobs_industrial_raw, 0);
+    assert_eq!(hud.displaced_jobs, 0);
+    assert_eq!(hud.jobs_ai, 0);
+    assert_eq!(hud.effective_jobs, 0);
 }
 
 #[test]

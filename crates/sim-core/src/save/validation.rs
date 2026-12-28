@@ -138,10 +138,12 @@ pub(crate) fn validate_network(state: &SimState, data: &GameData) -> Result<(), 
                 return Err(invalid());
             }
         } else {
-            let allowed_flags = if def.def_id == command::COMPUTE_CENTER_DEF_ID {
-                TILE_FLAG_NO_POWER | TILE_FLAG_NO_WATER
-            } else {
-                0
+            let allowed_flags = match def.def_id.as_str() {
+                command::COMPUTE_CENTER_DEF_ID => TILE_FLAG_NO_POWER | TILE_FLAG_NO_WATER,
+                command::AUTO_FACTORY_DEF_ID => {
+                    TILE_FLAG_NO_POWER | TILE_FLAG_NO_WATER | TILE_FLAG_STALLED
+                }
+                _ => 0,
             };
             if id <= map::COUNT as u64
                 || !command::is_placeable_building(&def.def_id)

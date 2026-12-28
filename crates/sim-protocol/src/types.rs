@@ -382,6 +382,18 @@ pub struct HudSnapshot {
     /// 本城是否已领取过紧急援助
     pub emergency_aid_claimed: bool,
     pub population: u32,
+    /// 运转中普通工业的原始岗位数（工业税基）。
+    #[serde(default)]
+    pub jobs_industrial_raw: u32,
+    /// 被 AI 自动化工厂替代的岗位数，最多为原始工业岗位数。
+    #[serde(default)]
+    pub displaced_jobs: u32,
+    /// 运转中的算力中心与 AI 自动化工厂提供的岗位数。
+    #[serde(default)]
+    pub jobs_ai: u32,
+    /// 全城有效岗位数，用于就业和住宅需求。
+    #[serde(default)]
+    pub effective_jobs: u32,
     /// 失业率万分比（0..=10000，sim-rules §6.2；劳动力为 0 时为 0；v0.0.1.0 新增，由当前人口与岗位实时导出）
     pub unemployment_bp: u32,
     /// 综合满意度（0..=100；人口为 0 时为 None，前端显示“暂无居民”）
@@ -694,7 +706,7 @@ pub enum SimCommand {
     },
     /// 框选拆除（0.0.0.2 起生效）
     BulldozeRect { start: TileCoord, end: TileCoord },
-    /// 放置单体建筑（燃煤电站、水塔、街心公园、MS2 解锁的算力中心）
+    /// 放置单体建筑（燃煤电站、水塔、街心公园、MS2 算力中心、MS3 AI 自动化工厂）
     PlaceBuilding {
         def_id: String,
         anchor: TileCoord,

@@ -250,6 +250,10 @@ interface FrameOptions {
   tiles?: TileLike[];
   speed?: "paused" | "x1" | "x2" | "x4";
   population?: number;
+  jobsIndustrialRaw?: number;
+  displacedJobs?: number;
+  jobsAi?: number;
+  effectiveJobs?: number;
   tick?: number;
   year?: number;
   month?: number;
@@ -288,6 +292,10 @@ function mockHud(opts: FrameOptions): HudSnapshot {
     last_month_net_cents: opts.lastMonthNetCents ?? 0,
     monthly_records: (opts.monthlyRecords ?? []).map((record) => ({ ai_tax_cents: 0, ...record })),
     population: opts.population ?? 0,
+    jobs_industrial_raw: opts.jobsIndustrialRaw ?? 0,
+    displaced_jobs: opts.displacedJobs ?? 0,
+    jobs_ai: opts.jobsAi ?? 0,
+    effective_jobs: opts.effectiveJobs ?? 0,
     unemployment_bp: opts.unemploymentBp ?? 0,
     happiness_avg: null,
     demand_r: opts.demandR ?? 0,

@@ -124,7 +124,10 @@ test("跳帧重同步期间连续切层，快照到达前不请求，随后只�
     const stats = debug.getIpcStats();
     debug.mock.emitStateFrame({
       city_epoch: stats.lastCityEpoch, state_seq: stats.lastStateSeq + 2, overlay_rev: 0, dirty_tiles: [],
-      hud: { tick: 0, treasury_cents: 5_000_000, last_month_net_cents: 0 },
+      hud: {
+        tick: 0, treasury_cents: 5_000_000, last_month_net_cents: 0,
+        jobs_industrial_raw: 0, displaced_jobs: 0, jobs_ai: 0, effective_jobs: 0,
+      },
     });
     const click = (layer: string) =>
       document.querySelector<HTMLButtonElement>(`[data-testid="toggle-${layer}-overlay"]`)!.click();

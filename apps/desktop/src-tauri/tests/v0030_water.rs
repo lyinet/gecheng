@@ -467,14 +467,20 @@ fn loading_a_pending_cut_rebuilds_all_views_before_the_first_tick() {
 #[test]
 fn a_two_by_two_load_has_one_allocation_and_four_identical_cells() {
     let mut service = utilities();
-    // 与内核水网测试相同，复用电站的 2×2 占格，预置尚未开放建造的工厂。
     let mut state = service.engine().state().clone();
-    for i in [0, 1, 64, 65] {
-        state.tiles[i].def_id = Some("ai_auto_factory".into());
-    }
+    state.milestone_mask |= 1 << 2;
     service
         .load_payload(&encode_state_payload(&state).unwrap())
         .unwrap();
+    dispatch(
+        &mut service,
+        SimCommand::PlaceBuilding {
+            def_id: "ai_auto_factory".into(),
+            anchor: at(3, 2),
+            rotation: 0,
+        },
+    );
+    service.advance_ticks(1).unwrap();
     for dry in [false, true] {
         if dry {
             dispatch(
@@ -488,12 +494,19 @@ fn a_two_by_two_load_has_one_allocation_and_four_identical_cells() {
         }
         let full = service.full_snapshot("test").unwrap();
         let cells = overlay(&service);
-        let factory = water(&service, 0);
+        let factory = water(&service, 131);
+        let jobs = if dry { 0 } else { 10 };
+        assert_eq!(full.hud.jobs_ai, jobs);
+        assert_eq!(full.hud.effective_jobs, jobs);
+        assert_eq!(full.hud.jobs_industrial_raw, 0);
+        assert_eq!(full.hud.displaced_jobs, 0);
+        let inspection = service.inspect_building(196).unwrap().unwrap();
+        assert_eq!(inspection.jobs, jobs);
         assert_eq!(full.hud.water_demand, 30);
         assert_eq!(factory.demand, 30);
         assert_eq!(factory.allocated, if dry { 0 } else { 30 });
-        assert_eq!(factory.building.as_ref().unwrap().anchor_index, 0);
-        for i in [0, 1, 64, 65] {
+        assert_eq!(factory.building.as_ref().unwrap().anchor_index, 131);
+        for i in [131, 132, 195, 196] {
             assert_eq!(water(&service, i as i32), factory);
             assert_eq!(cells[i], if dry { 64 } else { 192 });
             assert_eq!(full.tiles[i].flags & TILE_FLAG_NO_WATER != 0, dry);

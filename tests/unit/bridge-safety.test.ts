@@ -31,6 +31,10 @@ function makeHud(overrides: Partial<HudSnapshot> = {}): HudSnapshot {
     emergency_aid_available: false,
     emergency_aid_claimed: false,
     population: 0,
+    jobs_industrial_raw: 0,
+    displaced_jobs: 0,
+    jobs_ai: 0,
+    effective_jobs: 0,
     unemployment_bp: 0,
     happiness_avg: null,
     demand_r: 0,
@@ -108,6 +112,23 @@ describe("Bridge 安全整数边界（D-T-02）", () => {
       validateFullSnapshotSafeIntegers(makeSnapshot({ hud: makeHud({ tick: MAX_SAFE_INT + 1 }) })),
     ).toThrow(RangeError);
   });
+
+  it.each(["jobs_industrial_raw", "displaced_jobs", "jobs_ai", "effective_jobs"] as const)(
+    "快照和状态帧拒绝越界的岗位字段 %s",
+    (field) => {
+      const hud = makeHud({ [field]: MAX_SAFE_INT + 1 });
+      expect(() => validateFullSnapshotSafeIntegers(makeSnapshot({ hud }))).toThrow(RangeError);
+      expect(() =>
+        validateStateFrameSafeIntegers({
+          city_epoch: 1,
+          state_seq: 1,
+          hud,
+          dirty_tiles: [],
+          overlay_rev: 0,
+        }),
+      ).toThrow(RangeError);
+    },
+  );
 
   it("状态帧中的 state_seq 与脏地块 ID 越界时被拒绝", () => {
     const frame: StateFrame = {

@@ -131,7 +131,7 @@ fn non_plain_and_out_of_bounds_sites_report_the_exact_tile() {
 }
 
 #[test]
-fn invalid_rotations_unknown_and_unopened_definitions_preserve_error_codes() {
+fn invalid_rotations_unknown_and_locked_definitions_preserve_error_codes() {
     let mut engine = fresh();
     for command in [
         tower(at(0, 0), 4),
@@ -152,12 +152,12 @@ fn invalid_rotations_unknown_and_unopened_definitions_preserve_error_codes() {
         anchor: at(0, 0),
         rotation: 0,
     };
-    assert_eq!(
-        unchanged(&mut engine, factory).error,
-        Some(CommandErrorCode::UnsupportedInVersion {
-            feature: "place_building".into(),
-        })
-    );
+    let locked = unchanged(&mut engine, factory);
+    assert!(matches!(
+        locked.error,
+        Some(CommandErrorCode::InvalidArgument { .. })
+    ));
+    assert_eq!(locked.rejected_tiles[0].reason, TileRejectReason::Locked);
 }
 
 #[test]

@@ -886,7 +886,7 @@ pub fn validate_subscription_id(subscription_id: u64) -> Result<u64, IpcError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sim_protocol::types::{BendDirection, CommandErrorCode, TileCoord};
+    use sim_protocol::types::{BendDirection, CommandErrorCode, TileCoord, TileRejectReason};
     use std::fs;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::Arc;
@@ -1088,7 +1088,7 @@ mod tests {
     }
 
     #[test]
-    fn unopened_command_returns_unsupported_error_code() {
+    fn locked_factory_returns_anchor_reason_without_a_frame() {
         let mut service = SimService::new([3u8; 32], "svc-open").unwrap();
         let outcome = service
             .dispatch(SimCommand::PlaceBuilding {
@@ -1097,12 +1097,13 @@ mod tests {
                 rotation: 0,
             })
             .unwrap();
-        assert_eq!(
+        assert!(matches!(
             outcome.result.error,
-            Some(CommandErrorCode::UnsupportedInVersion {
-                feature: "place_building".to_string()
-            })
-        );
+            Some(CommandErrorCode::InvalidArgument { .. })
+        ));
+        let rejected = &outcome.result.rejected_tiles[0];
+        assert_eq!(rejected.index, Some(0));
+        assert_eq!(rejected.reason, TileRejectReason::Locked);
         assert!(outcome.frame.is_none());
     }
 

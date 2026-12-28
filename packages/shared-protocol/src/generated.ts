@@ -233,6 +233,22 @@ emergency_aid_available: boolean,
  */
 emergency_aid_claimed: boolean, population: number,
 /**
+ * 运转中普通工业的原始岗位数（工业税基）。
+ */
+jobs_industrial_raw: number,
+/**
+ * 被 AI 自动化工厂替代的岗位数，最多为原始工业岗位数。
+ */
+displaced_jobs: number,
+/**
+ * 运转中的算力中心与 AI 自动化工厂提供的岗位数。
+ */
+jobs_ai: number,
+/**
+ * 全城有效岗位数，用于就业和住宅需求。
+ */
+effective_jobs: number,
+/**
  * 失业率万分比（0..=10000，sim-rules §6.2；劳动力为 0 时为 0；v0.0.1.0 新增，由当前人口与岗位实时导出）
  */
 unemployment_bp: number,

@@ -197,6 +197,10 @@ function validateHudSafeIntegers(hud: HudSnapshot): HudSnapshot {
   assertSafeInteger(hud.tick, "HudSnapshot.tick");
   assertSafeInteger(hud.treasury_cents, "HudSnapshot.treasury_cents");
   assertSafeInteger(hud.last_month_net_cents, "HudSnapshot.last_month_net_cents");
+  assertSafeInteger(hud.jobs_industrial_raw, "HudSnapshot.jobs_industrial_raw");
+  assertSafeInteger(hud.displaced_jobs, "HudSnapshot.displaced_jobs");
+  assertSafeInteger(hud.jobs_ai, "HudSnapshot.jobs_ai");
+  assertSafeInteger(hud.effective_jobs, "HudSnapshot.effective_jobs");
   for (const record of hud.monthly_records ?? []) {
     assertSafeInteger(record.residential_tax_cents, "MonthRecord.residential_tax_cents");
     assertSafeInteger(record.commercial_tax_cents, "MonthRecord.commercial_tax_cents");

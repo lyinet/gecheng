@@ -335,7 +335,7 @@ fn only_completed_loads_count_including_stalled_and_abandoned_buildings() {
     assert_eq!(water::evaluate(&state, e.game_data()), empty);
 }
 
-// 预置尚未开放的 AI 工厂，复用电站的 2×2 占格、建筑 ID 和落成序号。
+// 预置停产的 AI 工厂，复用电站的 2×2 占格、建筑 ID 和落成序号。
 fn as_factory(state: &mut SimState, anchor: usize) -> u64 {
     let id = state.tiles[anchor].building_id.unwrap();
     for tile in state.tiles.iter_mut().filter(|t| t.building_id == Some(id)) {

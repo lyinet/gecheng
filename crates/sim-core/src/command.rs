@@ -30,12 +30,18 @@ const COAL_PLANT_DEF_ID: &str = "power_coal_s";
 const WATER_TOWER_DEF_ID: &str = "water_tower_s";
 const SMALL_PARK_DEF_ID: &str = "park_small";
 pub(crate) const COMPUTE_CENTER_DEF_ID: &str = "ai_compute_center";
+pub(crate) const AUTO_FACTORY_DEF_ID: &str = "ai_auto_factory";
 const MS2_MASK: u8 = 1 << 1;
+const MS3_MASK: u8 = 1 << 2;
 
 pub(crate) fn is_placeable_building(def_id: &str) -> bool {
     matches!(
         def_id,
-        COAL_PLANT_DEF_ID | WATER_TOWER_DEF_ID | SMALL_PARK_DEF_ID | COMPUTE_CENTER_DEF_ID
+        COAL_PLANT_DEF_ID
+            | WATER_TOWER_DEF_ID
+            | SMALL_PARK_DEF_ID
+            | COMPUTE_CENTER_DEF_ID
+            | AUTO_FACTORY_DEF_ID
     )
 }
 
@@ -207,8 +213,18 @@ impl SimEngine {
                 Vec::new(),
             );
         }
-        if def_id == COMPUTE_CENTER_DEF_ID && self.state().milestone_mask & MS2_MASK == 0 {
-            let mut result = invalid("算力中心尚未解锁，需达成里程碑 MS2");
+        let mask = self.state().milestone_mask;
+        let locked = match def_id {
+            COMPUTE_CENTER_DEF_ID if mask & MS2_MASK == 0 => {
+                Some("算力中心尚未解锁，需达成里程碑 MS2")
+            }
+            AUTO_FACTORY_DEF_ID if mask & MS3_MASK == 0 => {
+                Some("AI 自动化工厂尚未解锁，需达成里程碑 MS3")
+            }
+            _ => None,
+        };
+        if let Some(message) = locked {
+            let mut result = invalid(message);
             result.rejected_tiles.push(rejected_tile(
                 coord_to_index(anchor),
                 anchor,

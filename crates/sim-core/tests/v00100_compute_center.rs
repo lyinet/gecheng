@@ -1,54 +1,20 @@
 //! §4、§7.2–7.4、§12 算力中心。建拆走普通指令，计税和结账走实际 Tick。
 
+#[path = "common/ai.rs"]
+mod ai;
+
+use ai::{apply, at, place, reject, road, save_bytes};
 use sim_core::{clock::TICKS_PER_MONTH, hash::compute_state_hash, save, SimEngine};
 use sim_protocol::types::{
-    BendDirection, CommandErrorCode, CommandResult, SimCommand, TerrainKind, TileCoord,
-    TileOccupancy, TileRejectReason, ZoneKind, TILE_FLAG_ABANDONED, TILE_FLAG_STALLED,
+    CommandErrorCode, SimCommand, TerrainKind, TileOccupancy, TileRejectReason, ZoneKind,
+    TILE_FLAG_ABANDONED, TILE_FLAG_STALLED,
 };
 
 const CENTER: &str = "ai_compute_center";
 const MS2: u8 = 1 << 1;
 
-fn at(x: i32, y: i32) -> TileCoord {
-    TileCoord { x, y }
-}
-
-fn place(def_id: &str, x: i32, y: i32) -> SimCommand {
-    SimCommand::PlaceBuilding {
-        def_id: def_id.into(),
-        anchor: at(x, y),
-        rotation: 0,
-    }
-}
-
-fn apply(city: &mut SimEngine, command: SimCommand) -> CommandResult {
-    let (result, _) = city.apply_command(command);
-    assert!(result.ok && result.rejected_tiles.is_empty(), "{result:?}");
-    result
-}
-
-fn reject(city: &mut SimEngine, command: SimCommand) -> CommandResult {
-    let before = city.state().clone();
-    let (result, dirty) = city.apply_command(command);
-    assert!(!result.ok && result.accepted_tiles.is_empty() && dirty.is_empty());
-    assert_eq!(result.total_cost_cents, 0);
-    assert_eq!(city.state().treasury_cents, before.treasury_cents);
-    assert_eq!(city.state().tiles, before.tiles);
-    assert_eq!(city.state().next_entity_id, before.next_entity_id);
-    assert_eq!(city.state().building_order, before.building_order);
-    result
-}
-
 fn fresh() -> SimEngine {
     SimEngine::new_with_seed([10; 32], "compute-center").unwrap()
-}
-
-fn road(start: TileCoord, end: TileCoord) -> SimCommand {
-    SimCommand::PlaceRoadPath {
-        start,
-        end,
-        bend: BendDirection::HorizontalFirst,
-    }
 }
 
 /// y = 2 的七格道路同时连接电站、水塔和上方三个 2×2 地块。
@@ -126,7 +92,7 @@ fn ms2_requires_month_close_and_survives_population_loss() {
 }
 
 #[test]
-fn footprint_and_cost_are_atomic_and_factory_stays_unsupported() {
+fn footprint_and_cost_are_atomic() {
     let mut state = fresh().state().clone();
     state.milestone_mask = 0b1111;
     state.treasury_cents = 1_499_999;
@@ -141,11 +107,6 @@ fn footprint_and_cost_are_atomic_and_factory_stays_unsupported() {
     assert!(matches!(
         short.error,
         Some(CommandErrorCode::InsufficientFunds { .. })
-    ));
-    let factory = reject(&mut city, place("ai_auto_factory", 2, 0));
-    assert!(matches!(
-        factory.error,
-        Some(CommandErrorCode::UnsupportedInVersion { .. })
     ));
 }
 
@@ -163,6 +124,9 @@ fn full_month_tax_uses_each_rank_once_and_credits_the_treasury() {
         assert_eq!(hud.water_demand, 20 * n);
         assert!(!hud.power_outage && !hud.water_outage);
         assert_eq!(city.inspect_building(67).unwrap().jobs, 20);
+        assert_eq!(hud.jobs_ai, 20 * n);
+        assert_eq!(hud.displaced_jobs, 0);
+        assert_eq!(hud.demand_i, if n == 1 { -60 } else { -100 });
         assert_eq!(hud.demand_r, 40 + 20 * n as i8);
         let record = hud.monthly_records.last().unwrap();
         let upkeep = 2 * 40_000 + 10_000 + 7 * 200 + i64::from(n) * 50_000;
@@ -292,16 +256,6 @@ fn offline_first_center_keeps_its_rank_until_demolished() {
     }
     city.step_ticks(TICKS_PER_MONTH);
     assert_eq!(city.state().monthly_records[1].ai_tax_cents, 150_000);
-}
-
-fn save_bytes(city: &SimEngine) -> Vec<u8> {
-    let metadata = save::SaveMetadata {
-        city_name: city.state().city_name.clone(),
-        updated_at: 1_800_000_000_000,
-        display_version: "0.0.1.0".into(),
-        map_preset: city.state().map_id.clone(),
-    };
-    save::encode_envelope(city, 1, &metadata).unwrap()
 }
 
 #[test]

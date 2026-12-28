@@ -290,7 +290,7 @@ fn invalid_rotation_unknown_and_unopened_definitions_are_rejected() {
             rotation,
         };
         let r = unchanged(&mut engine, cmd);
-        if matches!(def_id, "ai_auto_factory" | "power_line") {
+        if def_id == "power_line" {
             assert_eq!(
                 r.error,
                 Some(CommandErrorCode::UnsupportedInVersion {
@@ -302,6 +302,9 @@ fn invalid_rotation_unknown_and_unopened_definitions_are_rejected() {
                 r.error,
                 Some(CommandErrorCode::InvalidArgument { .. })
             ));
+            if def_id == "ai_auto_factory" {
+                assert_eq!(r.rejected_tiles[0].reason, TileRejectReason::Locked);
+            }
         }
     }
 }

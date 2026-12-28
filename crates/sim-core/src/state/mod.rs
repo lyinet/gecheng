@@ -843,7 +843,7 @@ impl SimEngine {
     /// ② 每 Tick 计税累加（sim-rules §7.2，`docs/ipc-v0.0.1.0.md` §2.3）：
     /// `acc_tax_r += population × 2000 × tax_r × m_tax`、`acc_tax_c += 运转商业岗位 × 3000 × tax_c × m_tax`、
     /// `acc_tax_i += 运转工业原始岗位 × 3000 × tax_i × m_tax`（m_tax 本版恒 100），
-    /// AI 附加税按现存算力中心排位，维护费按全部现存设施计。
+    /// AI 附加税中只有算力中心按现存排位递减，维护费按全部现存设施计。
     /// 人口与岗位都取本 Tick 开始时（指令后、日结前）的现场计数。
     fn accrue_taxes(&mut self) {
         let m_tax = 100i128;
@@ -868,9 +868,10 @@ impl SimEngine {
         self.state.acc_upkeep = saturating_i64(i128::from(self.state.acc_upkeep) + upkeep_delta);
     }
 
-    /// 同一次遍历按栋计维护费并收集算力中心。停产时税基为零，仍占排位。
+    /// 按栋计维护费和工厂附加税。算力中心单独排序，停产时税基为零，仍占排位。
     fn facility_deltas(&self) -> (i128, i128) {
         let mut upkeep = 0i128;
+        let mut ai_tax_base = 0i128;
         let mut centers = Vec::new();
         let mut seen_buildings = std::collections::BTreeSet::new();
         for tile in &self.state.tiles {
@@ -915,7 +916,18 @@ impl SimEngine {
                 100
             };
             upkeep += i128::from(def.monthly_upkeep_cents) * i128::from(budget);
-            if def.def_id == command::COMPUTE_CENTER_DEF_ID {
+            if def.category != "ai" {
+                continue;
+            }
+            let (_, _, operating) = self.building_operation(tile, id, def);
+            let cents = if operating {
+                def.extra_monthly_tax_cents
+            } else {
+                0
+            };
+            if def.def_id == command::AUTO_FACTORY_DEF_ID {
+                ai_tax_base += i128::from(cents) * 100;
+            } else if def.def_id == command::COMPUTE_CENTER_DEF_ID {
                 let seq = self
                     .state
                     .building_order
@@ -923,17 +935,10 @@ impl SimEngine {
                     .get(&id)
                     .copied()
                     .unwrap_or(0);
-                let (_, _, operating) = self.building_operation(tile, id, def);
-                let cents = if operating {
-                    def.extra_monthly_tax_cents
-                } else {
-                    0
-                };
                 centers.push((seq, id, cents));
             }
         }
         centers.sort_unstable();
-        let mut ai_tax_base = 0i128;
         for (rank, (_, _, cents)) in centers.into_iter().enumerate() {
             let percent = match rank {
                 0 => 100,
@@ -954,7 +959,7 @@ impl SimEngine {
         })
     }
 
-    /// 只统计运转住宅的实际入住人口和运转商业、工业、算力中心的岗位。
+    /// 只统计运转住宅的实际入住人口及运转商业、工业、AI 建筑的岗位和替代量。
     pub(crate) fn city_counts(&self) -> CityCounts {
         self.city_counts_with_supply(|_, id, building| {
             !building.is_unpowered_load() && self.has_water(id)
@@ -1023,10 +1028,9 @@ impl SimEngine {
                 }
                 "commercial" => target.jobs_commercial += jobs,
                 "industrial" => target.jobs_industrial_raw += jobs,
-                "ai" if def_id == command::COMPUTE_CENTER_DEF_ID
-                    && tile.flags & TILE_FLAG_STALLED == 0 =>
-                {
+                "ai" if tile.flags & TILE_FLAG_STALLED == 0 => {
                     target.jobs_ai += jobs;
+                    target.job_displacement += i64::from(def.displaced_jobs);
                 }
                 _ => {}
             }
@@ -1281,6 +1285,10 @@ impl SimEngine {
             emergency_aid_available: self.emergency_aid_available(),
             emergency_aid_claimed: self.state.emergency_aid_claimed,
             population: u32::try_from(self.state.population.max(0)).unwrap_or(0),
+            jobs_industrial_raw: u32::try_from(counts.jobs_industrial_raw).unwrap_or(0),
+            displaced_jobs: u32::try_from(demand::displaced_jobs(&counts)).unwrap_or(0),
+            jobs_ai: u32::try_from(counts.jobs_ai).unwrap_or(0),
+            effective_jobs: u32::try_from(demand::effective_jobs(&counts)).unwrap_or(0),
             unemployment_bp: demand::unemployment_bp(&counts),
             happiness_avg: self.happiness_avg(),
             demand_r: demands.r as i8,
