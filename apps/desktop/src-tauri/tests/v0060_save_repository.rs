@@ -1,5 +1,10 @@
 //! P0-19：通过真实目录提交，再由新仓库读回并恢复模拟。
 
+#[path = "save/latency.rs"]
+mod latency;
+#[path = "save/corrupt.rs"]
+mod save_corrupt;
+
 use std::{fs, io::Read, path::PathBuf};
 
 use gecheng_desktop_lib::save_repository::{
