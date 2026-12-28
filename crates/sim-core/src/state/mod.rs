@@ -34,6 +34,13 @@ use sim_protocol::types::{
 
 /// 开局初始国库余额：¥50,000（5,000,000 分，sim-rules §1）
 pub const INITIAL_TREASURY_CENTS: i64 = 5_000_000;
+/// §12（人口阈值，奖励分）。数组下标对应存档 milestone_mask 的位序，bit0 至 bit3 依次为 MS1 至 MS4。
+const POPULATION_MILESTONES: [(i32, i64); 4] = [
+    (100, 100_000),
+    (300, 300_000),
+    (800, 500_000),
+    (1_500, 1_000_000),
+];
 /// 国库严格低于 ¥2,000 时立即预警（sim-rules §7.5）。
 const DEFICIT_WARNING_CENTS: i64 = 200_000;
 /// 紧急援助按连续三次月结判定，每城一次（§7.5、0.0.4.0 验收 5）。
@@ -1094,10 +1101,10 @@ impl SimEngine {
             .unwrap_or(0)
     }
 
-    /// ④ 月结 K2（sim-rules §7.3 第 1、2、5 步）：
+    /// ④ 月结 K2（sim-rules §7.3 第 1、2、4、5 步）：
     /// `tax_X = acc_tax_x div_euclid 3_000_000`（X = R / C / I）、`upkeep = acc_upkeep div_euclid 30_000`，
     /// 余数各自留存；`net = tax_R + tax_C + tax_I − upkeep`，国库 += net（**不夹 0**）；
-    /// 写月度记录（滚动 12 条），设 `last_month_net_cents = net`。第 3、4 步尚未实现。
+    /// 写月度记录（滚动 12 条），设 `last_month_net_cents = net`。第 3 步清理到期政策尚未实现。
     pub(crate) fn run_month_step(&mut self) {
         let tax_r = self.state.acc_tax_r.div_euclid(3_000_000);
         let tax_r_rem = self.state.acc_tax_r.rem_euclid(3_000_000);
@@ -1136,7 +1143,16 @@ impl SimEngine {
             self.state.monthly_records.remove(0);
         }
 
-        // 第 5 步：按结算后的余额和本期月报更新预警与援助，破产直接由余额判定。
+        // 第 4 步：按日结后的住宅入住总数逐档发奖，只增加国库，不回写本月净额。
+        for (index, (threshold, reward_cents)) in POPULATION_MILESTONES.into_iter().enumerate() {
+            let bit = 1u8 << index;
+            if self.state.population >= threshold && self.state.milestone_mask & bit == 0 {
+                self.state.treasury_cents = self.state.treasury_cents.saturating_add(reward_cents);
+                self.state.milestone_mask |= bit;
+            }
+        }
+
+        // 第 5 步：按发奖后的余额和本期月报更新预警与援助，破产直接由余额判定。
         self.update_deficit_warning(was_warning);
         self.state.emergency_aid_months = if !self.state.emergency_aid_claimed
             && self.state.treasury_cents <= EMERGENCY_AID_THRESHOLD_CENTS

@@ -62,7 +62,7 @@ fn month_one_and_two_taxes_match_acceptance_numbers() {
         (7_800, 60_000, -52_200)
     );
     assert_eq!(e.hud_snapshot().last_month_net_cents, -52_200);
-    assert_eq!(e.state().treasury_cents, 3_397_800);
+    assert_eq!(e.state().treasury_cents, 3_497_800); // 记账后另发 MS1 奖励。
 
     // 第 2 个月：整月 100 人 → 税 ¥180、维护 ¥600、净 −¥420。
     e.step_ticks(300);
@@ -72,7 +72,7 @@ fn month_one_and_two_taxes_match_acceptance_numbers() {
         (r1.residential_tax_cents, r1.road_upkeep_cents, r1.net_cents),
         (18_000, 60_000, -42_000)
     );
-    assert_eq!(e.state().treasury_cents, 3_355_800);
+    assert_eq!(e.state().treasury_cents, 3_455_800);
 }
 
 #[test]

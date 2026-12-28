@@ -72,7 +72,7 @@ fn twelve_months_csv_has_header_and_twelve_rows_with_expected_values() {
     // 第 1 行：新增 31 格道路连通两片区，一座水塔供水。建造多扣 510000 分，月维护多扣 16200 分。
     let row1: Vec<&str> = lines[1].split(',').collect();
     assert_eq!(row1[0], "1");
-    assert_eq!(row1[1], "2400968", "第 1 月国库");
+    assert_eq!(row1[1], "2800968", "第 1 月国库含 MS1、MS2 奖励");
     assert_eq!(row1[2], "-34032", "第 1 月净收支");
     assert_eq!(row1[3], "360", "第 1 月人口");
     assert_eq!(row1[4], "0", "第 1 月失业率");
@@ -84,10 +84,10 @@ fn twelve_months_csv_has_header_and_twelve_rows_with_expected_values() {
     assert_eq!(row1[10], "152", "power_demand");
     assert_eq!(row1[11], "600", "water_supply");
     assert_eq!(row1[12], "114", "water_demand");
-    assert_eq!(row1[13], "", "未实现的里程碑留空");
+    assert_eq!(row1[13], "", "CSV 里程碑列暂留空");
     // 第 2 行起城市已稳定在 800 名常住人口、300 电力需求和 220 用水需求。
     let row2: Vec<&str> = lines[2].split(',').collect();
-    assert_eq!(row2[1], "2550632");
+    assert_eq!(row2[1], "3450632", "第 2 月国库再计入 MS3 奖励");
     assert_eq!(row2[2], "149664");
     assert_eq!(row2[3], "800");
     assert_eq!(row2[4], "1666", "第 2 月失业率 16.66%");
@@ -104,7 +104,7 @@ fn twelve_months_csv_has_header_and_twelve_rows_with_expected_values() {
         assert_eq!(&row[9..13], &["1000", "300", "600", "220"]);
     }
     let row12: Vec<&str> = lines[12].split(',').collect();
-    assert_eq!(row12[1], "4377632", "第 12 月国库");
+    assert_eq!(row12[1], "5277632", "第 12 月国库");
     check_s6(&out, "12");
 }
 
@@ -152,7 +152,7 @@ fn ten_year_run_twice_is_identical() {
     assert_eq!(lines.len(), 121, "表头 + 120 行");
     let last: Vec<&str> = lines[120].split(',').collect();
     assert_eq!(last[0], "120");
-    assert_eq!(last[1], "24109232", "S6 第 120 月国库");
+    assert_eq!(last[1], "25009232", "S6 第 120 月国库");
     assert_eq!(last[2], "182700", "第 120 月净收支");
     assert_eq!(last[3], "800", "第 120 月人口");
     assert_eq!(&last[9..13], &["1000", "300", "600", "220"]);
@@ -441,8 +441,13 @@ fn s4_bankrupt_recover_profits_with_only_taxes_and_budget_cuts() {
     let (mut engine, steps) = finance_opening("bankrupt_recover");
     assert!(!engine.is_bankrupt());
     engine.step_ticks(TICKS_PER_MONTH);
-    assert!(engine.state().treasury_cents <= 0 && engine.state().population > 0);
-    // 短跑必须停在破产月末，不能越界执行次月调参。
+    // 首月结算后余额为 −71,760 分，MS1 奖励使国库转正，月报仍记亏损。
+    assert_eq!(engine.state().population, 240);
+    assert_eq!(engine.state().milestone_mask, 0b0001);
+    assert_eq!(engine.state().last_month_net_cents, -171_760);
+    assert_eq!(engine.state().treasury_cents, 28_240);
+    assert!(!engine.is_bankrupt());
+    // 短跑必须停在首月发奖后，不能越界执行次月调参。
     check_finance_run("bankrupt_recover", &engine);
 
     for step in steps {

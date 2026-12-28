@@ -122,7 +122,7 @@ fn item1_first_month_and_second_month_tax() {
         "第 1 个月：住宅税 ¥78.00、商业/工业 ¥0、维护 ¥600、净 −¥522.00"
     );
     assert_eq!(engine.hud_snapshot().last_month_net_cents, -52_200);
-    assert_eq!(engine.state().treasury_cents, 3_397_800, "国库 ¥33,978.00");
+    assert_eq!(engine.state().treasury_cents, 3_497_800, "含 MS1 奖励");
 
     // 第 2 个月整月 100 人、50 格路：税 ¥180、维护 ¥600、净 −¥420。
     engine.step_ticks(300);
@@ -134,7 +134,7 @@ fn item1_first_month_and_second_month_tax() {
         "第 2 个月：住宅税 ¥180、维护 ¥600、净 −¥420"
     );
     assert_eq!(engine.hud_snapshot().last_month_net_cents, -42_000);
-    assert_eq!(engine.state().treasury_cents, 3_355_800, "国库 ¥33,558.00");
+    assert_eq!(engine.state().treasury_cents, 3_455_800, "MS1 不重复发放");
     assert_eq!(engine.state().population, 100);
 }
 
