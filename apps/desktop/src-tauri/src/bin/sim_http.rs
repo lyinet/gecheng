@@ -23,7 +23,7 @@ use gecheng_desktop_lib::save_repository::LocalSaveRepository;
 use gecheng_desktop_lib::service::{self, SimService, DEFAULT_CITY_SEED};
 use gecheng_desktop_lib::DISPLAY_VERSION;
 use serde_json::{json, Map, Value};
-use sim_protocol::types::{IpcErrorCode, OverlayLayer, SimCommand, SimSpeed};
+use sim_protocol::types::{IpcErrorCode, NewCityRequest, OverlayLayer, SimCommand, SimSpeed};
 
 /// 帧环形缓冲上限（每帧只有脏地块与 HUD，2048 帧足够覆盖轮询间隙；溢出时前端跳号自愈）
 const MAX_BUFFERED_FRAMES: usize = 2048;
@@ -340,6 +340,30 @@ fn route(state: &ServerState, method: &str, raw_path: &str, body: &[u8]) -> (u16
             Ok(slots) => (200, json!(slots)),
             Err(error) => error,
         },
+        ("GET", "/api/sim_list_map_presets") => {
+            match with_service(state, |service| Ok(service.list_map_presets())) {
+                Ok(presets) => (200, json!(presets)),
+                Err(error) => error,
+            }
+        }
+        ("POST", "/api/sim_new_city") => {
+            let value = match json_body(true) {
+                Ok(v) => v,
+                Err(error) => return error,
+            };
+            let request: NewCityRequest = match serde_json::from_value(value) {
+                Ok(request) => request,
+                Err(error) => return bad_request(&format!("新城市请求不合法: {error}")),
+            };
+            let outcome = match state.replace_city(|service| {
+                service.new_city(&request.city_name, &request.map_id, DISPLAY_VERSION)
+            }) {
+                Ok(outcome) => outcome,
+                Err(error) => return new_slot_service_error(error),
+            };
+            state.broadcast(outcome.frame);
+            (200, json!(outcome.response))
+        }
         ("POST", "/api/sim_save_slot") => {
             let slot = match slot_from_body(body) {
                 Ok(slot) => slot,
@@ -929,6 +953,58 @@ mod tests {
         });
         assert_eq!(status, 500);
         assert_eq!(body["code"], "invalid_argument");
+    }
+
+    #[test]
+    fn new_city_routes_list_presets_and_validate_requests() {
+        let state = ServerState {
+            service: Mutex::new(SimService::new(DEFAULT_CITY_SEED, "http-new").unwrap()),
+            frames: Mutex::new(VecDeque::new()),
+        };
+        let listed = route(&state, "GET", "/api/sim_list_map_presets", b"");
+        assert_eq!(listed.0, 200);
+        assert_eq!(listed.1[0]["id"], "plain");
+        assert_eq!(listed.1[1]["id"], "coastal_plain");
+        assert_eq!(listed.1[2]["id"], "river_valley");
+
+        let created = route(
+            &state,
+            "POST",
+            "/api/sim_new_city",
+            &serde_json::to_vec(&json!({
+                "city_name": "  滨海城  ",
+                "map_id": "coastal_plain"
+            }))
+            .unwrap(),
+        );
+        assert_eq!(created.0, 200);
+        assert_eq!(created.1["snapshot"]["city_name"], "滨海城");
+        assert_eq!(created.1["snapshot"]["map_id"], "coastal_plain");
+        assert_eq!(created.1["snapshot"]["state_seq"], 0);
+        // 新城帧的 state_seq 为 0，`frames_after(0)` 按 `> after_seq` 过滤不到它；直接检查队列。
+        {
+            let frames = state.frames.lock().unwrap();
+            assert_eq!(frames.len(), 1);
+            assert_eq!(frames[0].state_seq, 0);
+            assert_eq!(frames[0].dirty_tiles.len(), 4096);
+            assert_eq!(
+                frames[0].city_epoch,
+                created.1["snapshot"]["city_epoch"].as_u64().unwrap() as u32
+            );
+        }
+
+        for value in [
+            json!({"city_name": "合法城", "map_id": "unknown"}),
+            json!({"city_name": "state_seq", "map_id": "plain"}),
+        ] {
+            let body = serde_json::to_vec(&value).unwrap();
+            let failed = route(&state, "POST", "/api/sim_new_city", &body);
+            assert_eq!(failed.0, 400);
+            assert_eq!(failed.1["code"], "invalid_argument");
+        }
+        for body in [b"{}".as_slice(), b"not-json".as_slice()] {
+            assert!(route(&state, "POST", "/api/sim_new_city", body).0 >= 400);
+        }
     }
 
     #[test]

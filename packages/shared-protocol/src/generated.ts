@@ -239,7 +239,7 @@ alerts_count: number, milestone_mask: number, pending_proposals: number, ai_mode
 
 export type StateFrame = { city_epoch: number, state_seq: number, hud: HudSnapshot, dirty_tiles: Array<TileSnapshot>, overlay_rev: number, };
 
-export type FullSnapshot = { city_id: string, city_epoch: number, state_seq: number, overlay_rev: number,
+export type FullSnapshot = { city_id: string, city_name: string, map_id: string, city_epoch: number, state_seq: number, overlay_rev: number,
 /**
  * 四段展示版本号（来自构建期注入的 VERSION，如 0.0.0.1）
  */
@@ -248,6 +248,12 @@ display_version: string, map_width: number, map_height: number, hud: HudSnapshot
  * 全部 4096 格地块快照（按行主序排列）
  */
 tiles: Array<TileSnapshot>, };
+
+export type MapPresetInfo = { id: string, name: string, };
+
+export type NewCityRequest = { city_name: string, map_id: string, };
+
+export type NewCityResponse = { snapshot: FullSnapshot, };
 
 export type SaveSlotStatus = "empty" | "ready" | "incompatible" | "corrupted" | "error";
 

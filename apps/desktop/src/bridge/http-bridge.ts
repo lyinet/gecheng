@@ -6,6 +6,9 @@ import {
   type SaveSlotList,
   type IpcStats,
   type LoadGameResponse,
+  type MapPresetInfo,
+  type NewCityRequest,
+  type NewCityResponse,
   type OverlayLayer,
   type OverlaySnapshot,
   type SaveGameResponse,
@@ -136,6 +139,21 @@ export class HttpSimBridge implements SimBridge {
     const response = validateLoadGameResponseSafeIntegers(
       await this.post<LoadGameResponse>("/api/sim_load_game", {}),
     );
+    this.pollGeneration += 1;
+    this.stats.lastCityEpoch = response.snapshot.city_epoch;
+    this.stats.lastStateSeq = response.snapshot.state_seq;
+    return response;
+  }
+
+  public async listMapPresets(): Promise<MapPresetInfo[]> {
+    this.stats.invokeCount += 1;
+    return this.get<MapPresetInfo[]>("/api/sim_list_map_presets");
+  }
+
+  public async newCity(request: NewCityRequest): Promise<NewCityResponse> {
+    this.stats.invokeCount += 1;
+    const response = await this.post<NewCityResponse>("/api/sim_new_city", request);
+    validateFullSnapshotSafeIntegers(response.snapshot);
     this.pollGeneration += 1;
     this.stats.lastCityEpoch = response.snapshot.city_epoch;
     this.stats.lastStateSeq = response.snapshot.state_seq;

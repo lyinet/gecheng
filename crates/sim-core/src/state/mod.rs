@@ -1249,6 +1249,8 @@ impl SimEngine {
     pub fn full_snapshot(&self, display_version: impl Into<String>) -> FullSnapshot {
         FullSnapshot {
             city_id: self.state.city_id.clone(),
+            city_name: self.state.city_name.clone(),
+            map_id: self.state.map_id.clone(),
             city_epoch: self.city_epoch,
             state_seq: self.state_seq,
             overlay_rev: self.overlay_rev,

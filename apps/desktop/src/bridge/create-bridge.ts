@@ -5,6 +5,9 @@ import {
   type IpcStats,
   type DeleteSlotResponse,
   type LoadGameResponse,
+  type MapPresetInfo,
+  type NewCityRequest,
+  type NewCityResponse,
   type MockSimBridgeController,
   type MockSimBridgeOptions,
   type OverlayLayer,
@@ -149,6 +152,18 @@ export function createSimBridge(): BridgeBundle {
     async loadGame(): Promise<LoadGameResponse> {
       stats.invokeCount += 1;
       const response = validateLoadGameResponseSafeIntegers(await mock.loadGame());
+      stats.lastCityEpoch = response.snapshot.city_epoch;
+      stats.lastStateSeq = response.snapshot.state_seq;
+      return response;
+    },
+    async listMapPresets(): Promise<MapPresetInfo[]> {
+      stats.invokeCount += 1;
+      return mock.listMapPresets();
+    },
+    async newCity(request: NewCityRequest): Promise<NewCityResponse> {
+      stats.invokeCount += 1;
+      const response = await mock.newCity(request);
+      validateFullSnapshotSafeIntegers(response.snapshot);
       stats.lastCityEpoch = response.snapshot.city_epoch;
       stats.lastStateSeq = response.snapshot.state_seq;
       return response;

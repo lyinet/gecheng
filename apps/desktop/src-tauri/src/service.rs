@@ -8,12 +8,12 @@ use super::save_repository::{
     LocalSaveRepository, SaveRepoError, SaveRepository, SlotKind, SlotSummary, DEFAULT_SAVE_SLOT,
 };
 use sim_core::save::{decode_state_payload_at_version, encode_state_payload, SAVE_SCHEMA_VERSION};
-use sim_core::SimEngine;
+use sim_core::{preset_maps, SimEngine};
 use sim_protocol::save::SaveMetadata;
 use sim_protocol::types::{
     check_safe_u64, encode_overlay, BuildingInspection, CommandResult, DeleteSlotResponse,
     FallbackCandidate as ProtocolFallbackCandidate, FullSnapshot, IpcError, IpcErrorCode,
-    LoadGameResponse, OverlayLayer, SaveGameResponse, SaveSlotInfo,
+    LoadGameResponse, MapPresetInfo, NewCityResponse, OverlayLayer, SaveGameResponse, SaveSlotInfo,
     SaveSlotList as ProtocolSaveSlotList, SaveSlotStatus, SimCommand, SimSpeed,
     SlotLoadError as ProtocolSlotLoadError, StateFrame, TileInspection, TILE_COUNT,
 };
@@ -128,6 +128,13 @@ pub struct DispatchOutcome {
 #[derive(Debug)]
 pub struct LoadGameOutcome {
     pub response: LoadGameResponse,
+    pub frame: StateFrame,
+}
+
+/// 新建城市响应和供订阅者重建城市的全量状态帧。
+#[derive(Debug)]
+pub struct NewCityOutcome {
+    pub response: NewCityResponse,
     pub frame: StateFrame,
 }
 
@@ -519,6 +526,49 @@ impl SimService {
             has_unsaved_progress: self.has_unsaved_progress(),
             fallback,
         })
+    }
+
+    /// 按内核预设的稳定顺序返回可选地图。
+    pub fn list_map_presets(&self) -> Vec<MapPresetInfo> {
+        preset_maps::PRESETS
+            .iter()
+            .map(|preset| MapPresetInfo {
+                id: preset.id.into(),
+                name: preset.name.into(),
+            })
+            .collect()
+    }
+
+    /// 先完整构造并校验新城，再替换当前城市，确保失败路径保留全部旧状态。
+    pub fn new_city(
+        &mut self,
+        city_name: &str,
+        map_id: &str,
+        display_version: &str,
+    ) -> Result<NewCityOutcome, IpcError> {
+        let city_id = self.engine.state().city_id.clone();
+        let next = SimEngine::new_with_preset(DEFAULT_CITY_SEED, city_id, city_name, map_id)
+            .map_err(|message| IpcError {
+                code: IpcErrorCode::InvalidArgument,
+                message,
+            })?;
+        let preview = next.full_snapshot(display_version);
+        preview.validate_safe_integers()?;
+
+        self.engine.replace_city(next);
+        self.scheduler.set_speed(SimSpeed::Paused);
+        let snapshot = self.full_snapshot(display_version)?;
+        let frame = StateFrame {
+            city_epoch: snapshot.city_epoch,
+            state_seq: snapshot.state_seq,
+            hud: snapshot.hud.clone(),
+            dirty_tiles: snapshot.tiles.clone(),
+            overlay_rev: snapshot.overlay_rev,
+        };
+        frame.validate_safe_integers()?;
+        let response = NewCityResponse { snapshot };
+        self.autosave.mark_saved(&self.engine);
+        Ok(NewCityOutcome { response, frame })
     }
 
     /// 删除一个手动槽或规范自动存档，不改变当前城市和未保存进度基线。

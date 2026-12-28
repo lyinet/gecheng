@@ -7,6 +7,9 @@ import type {
   HudSnapshot,
   IpcError,
   LoadGameResponse,
+  MapPresetInfo,
+  NewCityRequest,
+  NewCityResponse,
   OverlayLayer,
   SaveGameResponse,
   SaveSlotList,
@@ -44,6 +47,8 @@ const DEFAULT_SAVE_SLOT = "slot-1";
 
 interface SavedMockGame {
   cityId: string;
+  cityName: string;
+  mapId: string;
   displayVersion: string;
   cityEpoch: number;
   stateSeq: number;
@@ -88,12 +93,48 @@ export interface MockSimBridgeOptions {
   cityId?: string;
 }
 
-function createInitialTiles(): TileSnapshot[] {
+const MAP_PRESETS: MapPresetInfo[] = [
+  { id: "plain", name: "平地" },
+  { id: "coastal_plain", name: "滨海平原" },
+  { id: "river_valley", name: "河谷盆地" },
+];
+
+function profile(y: number, points: readonly number[]): number {
+  const i = Math.floor(y / 8);
+  const offset = y % 8;
+  return Math.floor((points[i]! * (8 - offset) + points[i + 1]! * offset) / 8);
+}
+
+function terrainAt(mapId: string, x: number, y: number): TileSnapshot["terrain"] {
+  if (mapId === "plain") return "plain";
+  if (mapId === "coastal_plain") {
+    const coast = profile(y, [56, 53, 50, 51, 55, 57, 54, 51, 53]);
+    if (x >= coast) return "water";
+    if (
+      (x - 10) ** 2 + (y - 12) ** 2 <= 25 ||
+      (x - 15) ** 2 + (y - 15) ** 2 <= 16 ||
+      (x - 8) ** 2 + (y - 52) ** 2 <= 16
+    ) {
+      return "mountain";
+    }
+    return "plain";
+  }
+  const river = profile(y, [9, 12, 8, 6, 9, 13, 10, 7, 9]);
+  const west = profile(y, [3, 5, 3, 1, 3, 6, 4, 2, 4]);
+  const east = profile(y, [5, 2, 1, 4, 6, 3, 1, 2, 5]);
+  if (x >= river && x < river + 3) return "water";
+  if (x < west || x >= MAP_WIDTH - east) return "mountain";
+  return "plain";
+}
+
+function createInitialTiles(mapId = "plain"): TileSnapshot[] {
   const tiles: TileSnapshot[] = new Array<TileSnapshot>(TILE_COUNT);
   for (let i = 0; i < TILE_COUNT; i += 1) {
+    const x = i % MAP_WIDTH;
+    const y = Math.floor(i / MAP_WIDTH);
     tiles[i] = {
       index: i,
-      terrain: "plain",
+      terrain: terrainAt(mapId, x, y),
       occupancy: "empty",
       zone: null,
       def_id: null,
@@ -106,6 +147,25 @@ function createInitialTiles(): TileSnapshot[] {
     };
   }
   return tiles;
+}
+
+function normalizeCityName(name: string): string {
+  const normalized = name.trim() || "格城";
+  if ([...normalized].length > 16) {
+    throwIpcError({ code: "invalid_argument", message: "城市名不能超过 16 个字符" });
+  }
+  if (["api_key", "apiKey", "ai_secrets", "sk-", "quota", "city_epoch", "state_seq"].some(
+    (forbidden) => normalized.includes(forbidden),
+  )) {
+    throwIpcError({ code: "invalid_argument", message: "城市名包含存档禁止的内容" });
+  }
+  return normalized;
+}
+
+function assertMapPreset(mapId: string): void {
+  if (!MAP_PRESETS.some((preset) => preset.id === mapId)) {
+    throwIpcError({ code: "invalid_argument", message: "未知地图预设" });
+  }
 }
 
 function resolveScenarioTreasury(options: MockSimBridgeOptions): number {
@@ -165,11 +225,13 @@ function throwIpcError(error: IpcError): never {
 
 /**
  * 薄桩内存模拟桥接（D-T-16、tech-architecture §10.2）：
- * 仅负责注入初始场景、透传测试预置的 CommandResult 与手动推送的 StateFrame；
- * 严禁在 TypeScript 侧复写任何模拟规则（不扣款、不校验占用/余额、不计算道路掩码）。
+ * 负责注入初始场景、预设地图地形、透传测试预置的 CommandResult 与手动推送的 StateFrame；
+ * 不在 TypeScript 侧复写城市经营规则（不扣款、不校验占用/余额、不计算道路掩码）。
  */
 export class MockSimBridge implements SimBridge {
   private cityId: string;
+  private cityName = "格城";
+  private mapId = "plain";
   private displayVersion: string;
   private cityEpoch = 1;
   private stateSeq = 0;
@@ -245,6 +307,8 @@ export class MockSimBridge implements SimBridge {
         this.emitFrame(frame);
       },
       reset: (resetOpts) => {
+        this.cityName = "格城";
+        this.mapId = "plain";
         this.cityEpoch = resetOpts?.cityEpoch ?? this.cityEpoch + 1;
         this.stateSeq = 0;
         this.commandSeq = 0;
@@ -272,6 +336,8 @@ export class MockSimBridge implements SimBridge {
   private buildFullSnapshotSync(): FullSnapshot {
     return {
       city_id: this.cityId,
+      city_name: this.cityName,
+      map_id: this.mapId,
       city_epoch: this.cityEpoch,
       state_seq: this.stateSeq,
       overlay_rev: this.overlayRev,
@@ -298,6 +364,39 @@ export class MockSimBridge implements SimBridge {
 
   async getFullSnapshot(): Promise<FullSnapshot> {
     return this.buildFullSnapshotSync();
+  }
+
+  async listMapPresets(): Promise<MapPresetInfo[]> {
+    return structuredClone(MAP_PRESETS);
+  }
+
+  async newCity(request: NewCityRequest): Promise<NewCityResponse> {
+    const cityName = normalizeCityName(request.city_name);
+    assertMapPreset(request.map_id);
+    this.cityName = cityName;
+    this.mapId = request.map_id;
+    this.cityEpoch = assertSafeInteger(this.cityEpoch + 1, "NewCityResponse.snapshot.city_epoch");
+    this.stateSeq = 0;
+    this.commandSeq = 0;
+    this.overlayRev = 0;
+    this.speed = "paused";
+    this.hud = createInitialHud(DEFAULT_TREASURY_CENTS);
+    this.tiles = createInitialTiles(this.mapId);
+    this.nextOverride = null;
+    this.inspection = null;
+    this.buildingInspection = null;
+    this.overlays.clear();
+    this.savedStateSeq = 0;
+    const snapshot = this.buildFullSnapshotSync();
+    const frame: StateFrame = {
+      city_epoch: snapshot.city_epoch,
+      state_seq: 0,
+      hud: structuredClone(snapshot.hud),
+      dirty_tiles: structuredClone(snapshot.tiles),
+      overlay_rev: 0,
+    };
+    this.emitFrame(frame);
+    return { snapshot };
   }
 
   async inspectTile(index: number): Promise<TileInspection> {
@@ -364,6 +463,8 @@ export class MockSimBridge implements SimBridge {
     assertSafeInteger(revision, "SaveGameResponse.revision");
     return {
       cityId: seed.cityId ?? this.cityId,
+      cityName: this.cityName,
+      mapId: this.mapId,
       displayVersion: seed.displayVersion ?? this.displayVersion,
       cityEpoch: this.cityEpoch,
       stateSeq: this.stateSeq,
@@ -430,6 +531,8 @@ export class MockSimBridge implements SimBridge {
 
   private async restoreSavedGame(slot: string, saved: SavedMockGame): Promise<LoadGameResponse> {
     this.cityId = saved.cityId;
+    this.cityName = saved.cityName;
+    this.mapId = saved.mapId;
     this.displayVersion = saved.displayVersion;
     this.cityEpoch = assertSafeInteger(this.cityEpoch + 1, "LoadGameResponse.snapshot.city_epoch");
     this.stateSeq = 0;

@@ -53,6 +53,8 @@ function makeHud(overrides: Partial<HudSnapshot> = {}): HudSnapshot {
 function makeSnapshot(overrides: Partial<FullSnapshot> = {}): FullSnapshot {
   return {
     city_id: "city-unit",
+    city_name: "格城",
+    map_id: "plain",
     city_epoch: 1,
     state_seq: 0,
     overlay_rev: 0,

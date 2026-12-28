@@ -7,6 +7,9 @@ import type {
   HudSnapshot,
   IpcError,
   LoadGameResponse,
+  MapPresetInfo,
+  NewCityRequest,
+  NewCityResponse,
   OverlayLayer,
   SaveGameResponse,
   SaveSlotList,
@@ -38,6 +41,8 @@ export interface SimBridge {
   setSpeed(speed: SimSpeed): Promise<StateFrame>;
   saveGame(): Promise<SaveGameResponse>;
   loadGame(): Promise<LoadGameResponse>;
+  listMapPresets(): Promise<MapPresetInfo[]>;
+  newCity(request: NewCityRequest): Promise<NewCityResponse>;
   getSaveSlotInfo(): Promise<SaveSlotInfo>;
   listSaveSlots(): Promise<SaveSlotList>;
   saveSlot(slot: string): Promise<SaveGameResponse>;

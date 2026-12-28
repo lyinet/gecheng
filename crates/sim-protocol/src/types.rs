@@ -424,6 +424,8 @@ impl StateFrame {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct FullSnapshot {
     pub city_id: String,
+    pub city_name: String,
+    pub map_id: String,
     pub city_epoch: u32,
     #[ts(type = "number")]
     pub state_seq: u64,
@@ -435,6 +437,26 @@ pub struct FullSnapshot {
     pub hud: HudSnapshot,
     /// 全部 4096 格地块快照（按行主序排列）
     pub tiles: Vec<TileSnapshot>,
+}
+
+/// 可供新建城市选择的地图预设。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct MapPresetInfo {
+    pub id: String,
+    pub name: String,
+}
+
+/// 按城市名和地图预设新建城市。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct NewCityRequest {
+    pub city_name: String,
+    pub map_id: String,
+}
+
+/// 新建城市成功后的完整状态。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct NewCityResponse {
+    pub snapshot: FullSnapshot,
 }
 
 impl FullSnapshot {

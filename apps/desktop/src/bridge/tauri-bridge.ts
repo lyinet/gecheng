@@ -6,6 +6,9 @@ import {
   type FullSnapshot,
   type IpcStats,
   type LoadGameResponse,
+  type MapPresetInfo,
+  type NewCityRequest,
+  type NewCityResponse,
   type OverlayBytes,
   type OverlayLayer,
   type OverlaySnapshot,
@@ -134,6 +137,28 @@ export class TauriSimBridge implements SimBridge {
       const response = validateLoadGameResponseSafeIntegers(
         await invoke<LoadGameResponse>("sim_load_game"),
       );
+      this.stats.lastCityEpoch = response.snapshot.city_epoch;
+      this.stats.lastStateSeq = response.snapshot.state_seq;
+      return response;
+    } catch (error) {
+      throw queryError(error);
+    }
+  }
+
+  public async listMapPresets(): Promise<MapPresetInfo[]> {
+    this.stats.invokeCount += 1;
+    try {
+      return await invoke<MapPresetInfo[]>("sim_list_map_presets");
+    } catch (error) {
+      throw queryError(error);
+    }
+  }
+
+  public async newCity(request: NewCityRequest): Promise<NewCityResponse> {
+    this.stats.invokeCount += 1;
+    try {
+      const response = await invoke<NewCityResponse>("sim_new_city", { request });
+      validateFullSnapshotSafeIntegers(response.snapshot);
       this.stats.lastCityEpoch = response.snapshot.city_epoch;
       this.stats.lastStateSeq = response.snapshot.state_seq;
       return response;

@@ -15,8 +15,9 @@ use std::sync::Mutex;
 
 use sim_protocol::types::{
     BuildingInspection, CommandResult, DeleteSlotResponse, FullSnapshot, IpcError, IpcErrorCode,
-    LoadGameResponse, OverlayLayer, SaveGameResponse, SaveSlotInfo, SaveSlotList, SimCommand,
-    SimSpeed, SlotLoadError, StateFrame, TileInspection,
+    LoadGameResponse, MapPresetInfo, NewCityRequest, NewCityResponse, OverlayLayer,
+    SaveGameResponse, SaveSlotInfo, SaveSlotList, SimCommand, SimSpeed, SlotLoadError, StateFrame,
+    TileInspection,
 };
 use tauri::ipc::{Channel, Response};
 use tauri::{Manager, State};
@@ -119,6 +120,28 @@ fn sim_get_save_slot_info(state: State<'_, SharedSim>) -> Result<SaveSlotInfo, I
 fn sim_list_save_slots(state: State<'_, SharedSim>) -> Result<SaveSlotList, IpcError> {
     let service = state.service.lock().map_err(|_| lock_err("模拟核心状态"))?;
     service::save_slot_list_to_protocol(service.list_save_slots()?)
+}
+
+/// 列出可用于新建城市的地图预设。
+#[tauri::command]
+fn sim_list_map_presets(state: State<'_, SharedSim>) -> Result<Vec<MapPresetInfo>, IpcError> {
+    let service = state.service.lock().map_err(|_| lock_err("模拟核心状态"))?;
+    Ok(service.list_map_presets())
+}
+
+/// 按城市名和地图预设新建城市，并广播新城的全量状态帧。
+#[tauri::command]
+fn sim_new_city(
+    request: NewCityRequest,
+    state: State<'_, SharedSim>,
+) -> Result<NewCityResponse, IpcError> {
+    let (response, frame) = {
+        let mut service = state.service.lock().map_err(|_| lock_err("模拟核心状态"))?;
+        let outcome = service.new_city(&request.city_name, &request.map_id, DISPLAY_VERSION)?;
+        (outcome.response, outcome.frame)
+    };
+    state.broadcast_frame(&frame);
+    Ok(response)
 }
 
 /// 保存到指定手动槽位。
@@ -314,6 +337,8 @@ pub fn build_app<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
             sim_load_game,
             sim_get_save_slot_info,
             sim_list_save_slots,
+            sim_list_map_presets,
+            sim_new_city,
             sim_save_slot,
             sim_load_slot,
             sim_delete_save_slot,
