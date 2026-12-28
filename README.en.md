@@ -4,7 +4,8 @@
 
 <p align="center">
   <a href="https://github.com/lyinet/gecheng/blob/main/LICENSE"><img alt="License MIT" src="https://img.shields.io/badge/license-MIT-green.svg"></a>
-  <a href="docs/roadmap.md"><img alt="Version 0.0.0.1" src="https://img.shields.io/badge/version-0.0.0.1-blue.svg"></a>
+  <a href="VERSION"><img alt="Package version 0.0.1.0" src="https://img.shields.io/badge/package-0.0.1.0-blue.svg"></a>
+  <a href="docs/roadmap.md"><img alt="main complete through 0.0.5.0" src="https://img.shields.io/badge/main%20through-0.0.5.0-teal.svg"></a>
   <img alt="Platform macOS arm64" src="https://img.shields.io/badge/platform-macOS%20arm64-lightgrey.svg">
   <img alt="Tauri 2" src="https://img.shields.io/badge/Tauri-2-24C8DB.svg">
   <img alt="Rust" src="https://img.shields.io/badge/Rust-1.100.1-dea584.svg">
@@ -16,92 +17,115 @@
 
 # GECHENG
 
-A lightweight city-builder strategy game for macOS: lay roads, zone residential, commercial and industrial districts, build power plants and water towers, watch buildings rise and residents move in — then balance taxes, upkeep, pollution and citizen happiness every month. Grow big enough and you can build a power-hungry compute center and an AI automated factory that takes industrial jobs away.
+Gecheng is a lightweight city builder for macOS. Lay roads, zone districts and connect utilities on a 64×64 map to give residents homes and jobs. At the end of each month, review the budget and use the pollution and land value layers to find neighborhoods that need attention.
 
-> **Core loop in one line**: lay roads → zone → connect water and power → residents move in and work → taxes settle at month end → adjust with heatmaps and citizen buzz, repeat until you unlock the AI-computing city.
-
-> ⚠️ In development — no installer released yet. Current version `0.0.0.1` (first release) is underway: a 64×64 map, click to lay one road tile, live treasury deductions and a version readout in the top bar. No payments, no telemetry, fully playable offline without an AI key (online AI is planned).
+> **In development. No installer has been released yet.** The package version in [`VERSION`](VERSION) remains `0.0.1.0`. The `main` branch has completed milestones through **`0.0.5.0` (Environment & Happiness)** and is playable from source.
 
 ## Features
 
-“Planned” means frozen in the roadmap but not yet shipped. No mock screenshots — real ones land with the first playable build.
+Status reflects what you can play on `main`. To see why a home hasn't upgraded, open the building inspector. It breaks the happiness score down into taxes, utilities, pollution, employment, parks and policy.
 
 | Feature | Description | Status |
 | :--- | :--- | :--- |
-| Core loop | R/C/I zoning growth, residents moving in, taxes by simulated tick, monthly budget table | Planned (0.0.0.2–0.0.0.4) |
-| Water & power networks | Roads carry water; plants feed buildings via roads and power lines; overload sheds load in a fixed order (homes last) | Planned |
-| City finance | Category tax rates, power/water budgets, deficit warnings, bankruptcy rescue | Planned |
-| Environment & happiness | Pollution and land-value decay, pocket parks, 5-dimensional satisfaction, upgrades and abandonment | Planned |
-| Heatmaps & alerts | Four heatmaps; one click flies the camera to the problem tile | Planned |
-| AI computing city | Population milestones unlock a compute center (rich but power-hungry) and an AI factory (rich, but takes industrial jobs); citizens buzz, council proposes | Planned |
-| AI advisor | Reads your city's ledger and suggests — never acts without your confirmation; local rules first, LLM later (the model picks templates and writes copy, it **never decides numbers**) | Planned |
-| Saves | Multiple slots, autosave, corrupt-save rollback; schema versioning and migrations from day one | Planned |
-| Light & offline | Installer target under 25 MB, zero telemetry, zero remote services, fully playable offline | Design principle (from the first build) |
-| Procedural art | Fixed isometric orthographic camera; all 16 building types generated in code, no bought assets | Design principle (from the first build) |
+| Core loop | Lay roads, zone residential, commercial and industrial districts, and track occupancy, jobs and demand. Taxes accrue each tick and appear in the monthly budget. | ✅ Implemented |
+| Power & water | `0.0.2.0–0.0.3.0` Roads and power lines carry electricity. Water towers supply buildings along roads. Check coverage on the map. Homes get priority during shortages. | ✅ Implemented |
+| Fiscal management | [`0.0.4.0`](docs/ipc-v0.0.4.0.md) Set tax rates by zone and fund utilities. Deficit warnings flag trouble, and emergency aid is available once per city at bankruptcy. City restart awaits a unified reset across HTTP, Tauri and `SimBridge`. | ✅ Implemented |
+| Environment & happiness | [`0.0.5.0`](docs/ipc-v0.0.5.0.md) Build pocket parks, check pollution and land value layers, monitor citywide happiness and inspect buildings for upgrades, abandonment and recovery. | ✅ Implemented |
+| Heatmaps & alerts | Refine the four map layers, group related alerts and jump to the affected tile from an alert. | Planned |
+| AI computing city | Population milestones unlock a power-hungry compute center and an automated factory that displaces industrial jobs. Citizen reactions and council proposals follow. | Planned |
+| AI advisor | Review budget advice and approve actions before they run. Local rules determine the numbers, with optional language models for wording later. | Planned |
+| Saves | In-game saves and loads, multiple slots, autosave and recovery from corrupt saves. | Planned |
+
+Design goals include offline play, zero telemetry and an installer under 25 MB. The city uses a fixed isometric view and procedurally generated buildings.
 
 ## Roadmap at a glance
 
-Full per-version acceptance criteria: [`docs/roadmap.md`](docs/roadmap.md). 23 versions, 37 P0 items:
+The [full roadmap](docs/roadmap.md) includes acceptance criteria for each milestone. Next up is manual saving and loading in a single slot for `0.0.6.0`.
 
-| Phase | Versions | What's playable |
-| :--- | :--- | :--- |
-| Core loop | 0.0.0.1–0.0.0.4 ✅ in progress | Roads, homes filling up, first monthly taxes — loop closed |
-| Subsystems | 0.0.1.0–0.0.10.0 | Commerce/industry, water & power, finance, pollution & happiness, saves, heatmaps, both AI buildings |
-| AI, local rules | 0.0.11.0–0.0.12.0 | AI advisor, citizen buzz and council proposals (local templates) |
-| LLMs on | 0.0.13.0–0.0.13.1 | Model settings page; advisor/copy via any OpenAI-compatible endpoint, silent local fallback |
-| Polish & playtest prep | 0.0.14.0–0.0.14.2 | Local playtest stats, diagnostic exports, balance tuning, look & feel |
-| MVP test release | 0.1.0.0 | All gates green; macOS arm64 installer to seed testers |
+| Phase | Milestones | Status | Scope |
+| :--- | :--- | :--- | :--- |
+| Core loop | 0.0.0.1–0.0.0.4 | ✅ Done | Roads, housing, residents and monthly taxes |
+| Subsystems | 0.0.1.0–0.0.10.0 | 🚧 In progress (landed through 0.0.5.0) | Commerce, industry, jobs, utilities, finance, environment and happiness are playable. Saves, preset maps, heatmap improvements, alerts, onboarding and AI buildings follow. |
+| Local AI rules | 0.0.11.0–0.0.12.0 | Planned | Advisor, citizen reactions and council proposals |
+| Language models | 0.0.13.0–0.0.13.1 | Planned | Optional OpenAI-compatible endpoints with a local template fallback |
+| Polish & playtest prep | 0.0.14.0–0.0.14.2 | Planned | Local playtest stats, diagnostic exports, balance, visuals and controls |
+| MVP test release | 0.1.0.0 | Planned | Distribute a macOS arm64 installer to early testers once all checks pass |
 
 ## Tech stack & architecture
 
 | Layer | Choice |
 | :--- | :--- |
-| Desktop shell | Tauri 2 (macOS arm64; one-command local gates, manual distribution, no remote CI) |
-| Simulation core | Rust `sim-core`: zero-IO deterministic sim (fixed timestep, hash-checkable replays) |
-| AI gateway | Rust `ai-gateway`: single-flight, quotas, strict parsing, silent local fallback |
-| Rendering & UI | Three.js isometric orthographic rendering (instanced meshes) + React HUD, IPC only via Bridge |
-| Types | Rust `sim-protocol` exports a single `generated.ts` via ts-rs, committed to the repo |
-| Toolchain | Rust (pinned by `rust-toolchain.toml`), TypeScript, pnpm workspace, Vite (port 1420) |
+| Desktop shell | Tauri 2 targeting macOS arm64 |
+| Simulation core | Rust `sim-core` runs a deterministic simulation at a fixed timestep with no file or network I/O |
+| Rendering & UI | Three.js orthographic isometric rendering and a React HUD that reads state and sends commands through `SimBridge` |
+| Types | Rust `sim-protocol` uses ts-rs to export a checked-in `generated.ts` |
+| Toolchain | Rust, TypeScript, pnpm workspace and Vite (port 1420) |
 
 ```mermaid
 flowchart LR
-    P["Player input"] --> HUD["React HUD + Three.js<br/>isometric rendering"]
-    HUD --> BR["SimBridge / AiBridge<br/>(only invoke entry)"]
-    BR --> IPC["Tauri IPC"]
-    IPC --> LOOP["Simulation thread<br/>(single writer, fixed step)"]
-    LOOP --> CORE["sim-core<br/>deterministic kernel"]
-    CORE -.->|"snapshots, 100 ms batch"| IPC
-    IPC -.->|"Channel frames"| BR
-    LOOP --> SAVE["SaveRepository<br/>atomic saves"]
-    HUD -.-> AIGW["ai-gateway<br/>advisor / proposal copy"]
-    AIGW -.->|"optional HTTPS"| LLM["Player-configured LLM"]
-    AIGW -.->|"fallback"| LOCAL["Local template rules"]
+    UI["React + Three.js"] --> BR["SimBridge"]
+    BR -->|Desktop| IPC["Tauri IPC"]
+    BR -->|?backend=http| HTTP["sim_http"]
+    BR -->|?e2e=1| MOCK["MockSimBridge"]
+    IPC --> CORE["sim-core"]
+    HTTP --> CORE
 ```
 
-Details: [`docs/tech-architecture.md`](docs/tech-architecture.md) · rules: [`docs/sim-rules.md`](docs/sim-rules.md) · overview: [`docs/final-plan.md`](docs/final-plan.md).
+See the [architecture](docs/tech-architecture.md), [simulation rules](docs/sim-rules.md) and [project overview](docs/final-plan.md). The [Environment & Happiness IPC notes](docs/ipc-v0.0.5.0.md) cover map layers, the building inspector and reset behavior.
 
 ## Versioning (four segments, A.B.C.D)
 
-- **First release** `0.0.0.1`; **patch** bumps D (`0.0.0.3 → 0.0.0.4`); **minor** bumps C and zeroes the rest (`0.0.0.4 → 0.0.1.0`); **major** bumps B and zeroes the rest (`0.0.14.2 → 0.1.0.0`); A changes only at a formal release.
-- The single source of truth is the root `VERSION` file. Cargo/npm/Tauri only accept three segments, mapped as `A.B.(C×1000+D)` (validated C≤64, D≤999); UI and logs show four segments; git tags are `v<A.B.C.D>` (e.g. `v0.0.1.0` ↔ `0.0.1000`).
-- Every version ships one iteration note (`docs/iterations/v<version>.md`) and one macOS arm64 installer; `pnpm check` tightens automatically by tier: base (patch) → full (minor) → release (major).
+- Milestones start at `0.0.0.1`. A patch increments D, a minor version increments C and a major version increments B. Each bump resets the following segments to zero. A is reserved for a formal release.
+- The root [`VERSION`](VERSION) file sets the package version. Cargo, npm and Tauri use `A.B.(C×1000+D)` (C ≤ 64, D ≤ 999), so `0.0.1.0` maps to `0.0.1000`. The UI and logs show all four segments.
+- Features on `main` can advance ahead of the package version. Release tags follow `v<A.B.C.D>`. See [`docs/iterations`](docs/iterations) for iteration notes.
 
-## Build from source
+## Build & verification
+
+Install Node.js, pnpm 10 and Rust 1.100.1 as pinned in [`rust-toolchain.toml`](rust-toolchain.toml). Desktop development also requires the Tauri 2 system dependencies.
 
 ```bash
 git clone https://github.com/lyinet/gecheng.git
 cd gecheng
-pnpm install          # install all workspace dependencies
-pnpm dev              # local dev: Vite + Tauri desktop window
-pnpm check            # one-command local gate, tier auto-selected, fail-fast
-pnpm package:build    # build the macOS arm64 installer (runs tauri build --target aarch64-apple-darwin)
+pnpm install
+pnpm dev              # Start Vite and the Tauri desktop window
 ```
 
-You need the Rust toolchain pinned in `rust-toolchain.toml` (currently `1.100.1`), `pnpm` 10 and Node.js; the gate verifies version consistency and toolchain first and fails fast otherwise. Test installers use free ad-hoc signing without notarization — see the playtest notes bundled with the first build.
+Run these commands as needed from the repository root.
+
+```bash
+pnpm exec playwright install chromium   # Install Chromium before the first browser test
+pnpm typecheck                         # Check workspace types
+pnpm check                             # Select a gate based on the version change
+pnpm check:full                        # Full local gate, including browser and core performance tests
+pnpm package:build                     # Build an arm64 installer locally on macOS
+```
+
+### Verification results for 0.0.5.0
+
+| Check | Verified result |
+| :--- | :--- |
+| Rust workspace (`cargo test --workspace`) | 397 passed, 0 ignored |
+| Vitest (`pnpm vitest run`) | All 254 tests passed across 24 files |
+| Playwright default (`pnpm exec playwright test`) | 80 discovered, 76 passed, 4 HTTP-only tests skipped |
+| Playwright with the Rust core (`SIMCITY_BROWSER_HTTP=1`) | All 8 passed, including 4 HTTP-only tests and 4 environment tests |
+
+`pnpm check:full` passed. With `SIMCITY_SIMCLI_CMD` unset, the gate marked F1 as pending integration and did not run its S1–S6 scenarios. The Rust browser tests ran separately. The four environment tests passed in both modes and count toward both rows.
+
+### Browser verification with the Rust core
+
+Playwright uses `MockSimBridge` by default and skips tests that require the Rust core. To test against the real simulation, run `pnpm dev:browser` in one terminal. Wait for the local simulation service (port 8787) and Vite (port 1420), then run the following in a second terminal.
+
+```bash
+SIMCITY_BROWSER_HTTP=1 pnpm exec playwright test \
+  tests/e2e/specs/browser-http.spec.ts \
+  tests/e2e/specs/v0050-environment.spec.ts
+```
+
+Use a dedicated test instance. The environment suite resets the local service's city before and after each test. The [browser acceptance guide](docs/browser-acceptance.md) covers port settings and manual playtesting.
 
 ## Contributing
 
-Issues and PRs welcome. Read the acceptance criteria in [`docs/roadmap.md`](docs/roadmap.md) and [`docs/decisions.md`](docs/decisions.md) first: to change a frozen decision, add a decision row, then land it with a version. Work on your own branch (e.g. `dev/<version>-<role>`), keep `pnpm check` green, and never commit secrets, tokens, personal emails or absolute local paths.
+Issues and pull requests are welcome. Read the acceptance criteria in the [roadmap](docs/roadmap.md) and review [project decisions](docs/decisions.md) first. Document any change to a settled decision before implementing it. Work on your own branch, keep `pnpm check` green and never commit secrets, tokens, personal email addresses or absolute local paths.
 
 ## License
 

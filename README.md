@@ -4,7 +4,8 @@
 
 <p align="center">
   <a href="https://github.com/lyinet/gecheng/blob/main/LICENSE"><img alt="许可证 MIT" src="https://img.shields.io/badge/license-MIT-green.svg"></a>
-  <a href="docs/roadmap.md"><img alt="版本 0.0.0.1" src="https://img.shields.io/badge/version-0.0.0.1-blue.svg"></a>
+  <a href="VERSION"><img alt="打包版本 0.0.1.0" src="https://img.shields.io/badge/package-0.0.1.0-blue.svg"></a>
+  <a href="docs/roadmap.md"><img alt="main 已完成至 0.0.5.0" src="https://img.shields.io/badge/main%20through-0.0.5.0-teal.svg"></a>
   <img alt="平台 macOS arm64" src="https://img.shields.io/badge/platform-macOS%20arm64-lightgrey.svg">
   <img alt="Tauri 2" src="https://img.shields.io/badge/Tauri-2-24C8DB.svg">
   <img alt="Rust" src="https://img.shields.io/badge/Rust-1.100.1-dea584.svg">
@@ -16,88 +17,111 @@
 
 # 格城（GECHENG）
 
-一款在 macOS 上玩的轻量城市建造策略游戏：铺路、划住宅／商业／工业区、建电站与水塔，看房子长出来、居民搬进来，每月在税收、维护费、污染与市民满意度之间找平衡——城市长大后，还能建起耗电的算力中心与抢工作的人工智能自动化工厂。
+格城是一款面向 macOS 的轻量城市建造策略游戏。在 64×64 的地图上铺路、划区、接通水电，让居民有房住、有工作。月底核对收支，再用污染和地价图层找出需要改善的街区。
 
-> **核心玩法一句话**：铺路 → 划区 → 通水电 → 居民入住开工 → 月底收税结算 → 看着热力图和市民热搜再调整，如此循环滚动，直到人口破千、解锁算力都市。
-
-> ⚠️ 项目开发中，尚未发布安装包。当前版本 `0.0.0.1`（首版）正在开发：64×64 地图、点一下铺一格路、顶栏国库实时扣款并显示版本号。无付费、无联网统计、不配 AI Key 也能完整游玩（联网增强在规划中）。
+> **开发中，尚未发布安装包。** 根目录 [`VERSION`](VERSION) 记录的打包版本仍为 `0.0.1.0`。`main` 已完成至 **`0.0.5.0`（环境与满意度）**，可以从源码试玩。
 
 ## 特色玩法
 
-表中「规划中」表示已冻结进路线图、尚未随版本发布的功能；不放假截图，首个可玩包发布后补真实截图。
+下表按 `main` 的实现进度标注。想了解一栋住宅为什么没升级，可以打开建筑检查器，查看满意度总分及税率、水电、污染、就业、公园和政策六项分值。
 
 | 特色 | 说明 | 状态 |
 | :--- | :--- | :--- |
-| 核心循环 | R/C/I 区划生长、居民入住、按运行 Tick 计税、月度收支表 | 规划中（0.0.0.2–0.0.0.4 逐版落地） |
-| 水电网络 | 道路伴随供水；电站经道路与高压线供电，不足时按固定顺序切负荷（住宅最后断） | 规划中 |
-| 财政经营 | 分类税率、电力／供水拨款、赤字预警、破产自救与紧急援助 | 规划中 |
-| 环境与满意度 | 污染与地价衰减场、街心公园、5 维满意度、房子升级与荒废 | 规划中 |
-| 热力图与预警 | 4 张热力图、预警条一键飞到问题地块 | 规划中 |
-| AI 算力都市 | 人口里程碑解锁算力中心（税收高、极耗电）与 AI 自动化工厂（税收高、挤占工业岗位），市民在「热搜」里吐槽、议会在提案里二选一 | 规划中 |
-| AI 市政顾问 | 看得懂本城账本、给建议但不擅自动手，玩家点「确认执行」才生效；先本地规则版，后接大模型（模型只选模板、写文案，**不决定数值**） | 规划中 |
-| 存档 | 多槽位、自动存档、坏档一键回退；schemaVersion 与迁移框架首版即有 | 规划中 |
-| 轻量离线 | 安装包目标 25 MB 以内、零遥测、零远端服务，断网可完整游玩 | 设计原则（首包起兑现） |
-| 程序化画面 | 固定等距正交视角，16 组建筑全部由代码生成、不采购美术素材 | 设计原则（首包起兑现） |
+| 核心循环 | 铺路、划住宅／商业／工业区，观察入住、就业和分区需求，按模拟步计税，月底查看收支 | ✅ 已实现 |
+| 水电网络 | `0.0.2.0–0.0.3.0` 道路和高压线输电，水塔沿道路供水。通过图层查看供给，短缺时优先保障住宅 | ✅ 已实现 |
+| 财政经营 | [`0.0.4.0`](docs/ipc-v0.0.4.0.md) 调整分类税率和水电拨款，追踪赤字预警，破产时可领取一次紧急援助。重开城市仍待统一 HTTP、Tauri 和 `SimBridge` 的重置接口 | ✅ 已实现 |
+| 环境与满意度 | [`0.0.5.0`](docs/ipc-v0.0.5.0.md) 建街心小公园，查看污染和地价图层、全市满意度，在建筑检查器中跟踪升级、荒废与恢复 | ✅ 已实现 |
+| 热力图与预警 | 完善现有四张图层的热力图显示，合并同类预警，点击预警定位问题地块 | 规划中 |
+| AI 算力都市 | 人口达标后解锁耗电的算力中心和减少工业岗位的 AI 自动化工厂，引入市民热搜与议会提案 | 规划中 |
+| AI 市政顾问 | 根据城市账本给出建议，由玩家确认执行。先用本地规则，后续可选接入大模型生成文案，数值由规则决定 | 规划中 |
+| 存档 | 游戏内手动存读档、多槽位、自动存档与坏档回退 | 规划中 |
+
+设计目标是支持离线游玩、零遥测，安装包控制在 25 MB 以内。城市采用固定等距视角，建筑由代码生成。
 
 ## 路线图摘要
 
-完整逐版验收见 [`docs/roadmap.md`](docs/roadmap.md)。共 23 个版本、37 个 P0 条目：
+[完整路线图](docs/roadmap.md) 列出各里程碑的验收标准。下一步是 `0.0.6.0` 的单槽位手动存读档。
 
-| 阶段 | 版本 | 能玩到什么 |
-| :--- | :--- | :--- |
-| 核心循环 | 0.0.0.1–0.0.0.4 ✅ 进行中 | 铺路、住宅入住、月底收税，核心循环闭环 |
-| 各子系统 | 0.0.1.0–0.0.10.0 | 商业工业、水电、财政、污染满意度、存档、热力图、两座 AI 建筑 |
-| AI 本地规则版 | 0.0.11.0–0.0.12.0 | AI 顾问、市民热搜与议会提案（本地模板） |
-| 接大模型 | 0.0.13.0–0.0.13.1 | AI 模型设置页，顾问／文案可接 OpenAI 兼容接口，失败静默回退本地 |
-| 打磨与试玩准备 | 0.0.14.0–0.0.14.2 | 本地试玩统计、诊断包、数值校准、外观手感打磨 |
-| MVP 测试版 | 0.1.0.0 | 全部门禁通过，macOS arm64 安装包发种子试玩 |
+| 阶段 | 里程碑 | 进度 | 主要内容 |
+| :--- | :--- | :--- | :--- |
+| 核心循环 | 0.0.0.1–0.0.0.4 | ✅ 已完成 | 铺路、住宅入住、月底收税 |
+| 各子系统 | 0.0.1.0–0.0.10.0 | 🚧 进行中（已落地至 0.0.5.0） | 商业与工业、就业、水电、财政、环境与满意度已落地。后续包括存档、预设地图、热力图与预警、新手引导和 AI 建筑 |
+| AI 本地规则版 | 0.0.11.0–0.0.12.0 | 规划中 | 市政顾问、市民热搜与议会提案 |
+| 接入大模型 | 0.0.13.0–0.0.13.1 | 规划中 | 可选的 OpenAI 兼容接口，失败时回退到本地模板 |
+| 打磨与试玩准备 | 0.0.14.0–0.0.14.2 | 规划中 | 本地试玩统计、诊断包、数值校准、画面和操作打磨 |
+| MVP 测试版 | 0.1.0.0 | 规划中 | 通过全部门禁后向首批试玩者分发 macOS arm64 安装包 |
 
 ## 技术栈与架构
 
 | 层 | 选型 |
 | :--- | :--- |
-| 桌面壳 | Tauri 2（macOS arm64，本机一键本地检查与手工分发，无远程 CI） |
-| 模拟内核 | Rust `sim-core`：零 IO、确定性模拟（固定步长、状态哈希可回放） |
-| AI 网关 | Rust `ai-gateway`：单飞、配额、三段解析、失败静默回退本地规则 |
-| 渲染与界面 | Three.js 正交等距渲染（材质桶 InstancedMesh）+ React HUD，只经 Bridge 调 IPC |
-| 类型 | Rust `sim-protocol` 用 ts-rs 单文件导出 `generated.ts` 并提交入库 |
-| 语言与工具链 | Rust（`rust-toolchain.toml` 钉版）、TypeScript、pnpm workspace、Vite（1420 端口） |
+| 桌面壳 | Tauri 2，目标平台为 macOS arm64 |
+| 模拟内核 | Rust `sim-core` 以固定步长运行确定性模拟，不直接读写文件或网络 |
+| 渲染与界面 | Three.js 正交等距渲染与 React HUD，通过 `SimBridge` 读取状态并发送指令 |
+| 类型 | Rust `sim-protocol` 使用 ts-rs 导出 `generated.ts` 并纳入版本管理 |
+| 工具链 | Rust、TypeScript、pnpm 工作区、Vite（端口 1420） |
 
 ```mermaid
 flowchart LR
-    P["玩家操作"] --> HUD["React HUD + Three.js<br/>等距渲染"]
-    HUD --> BR["SimBridge / AiBridge<br/>（唯一 invoke 入口）"]
-    BR --> IPC["Tauri IPC"]
-    IPC --> LOOP["模拟线程<br/>（单写者，固定步长）"]
-    LOOP --> CORE["sim-core<br/>确定性内核"]
-    CORE -.->|"快照 100 ms 合批"| IPC
-    IPC -.->|"Channel 帧"| BR
-    LOOP --> SAVE["SaveRepository<br/>原子存档"]
-    HUD -.-> AIGW["ai-gateway<br/>顾问 / 提案文案"]
-    AIGW -.->|"可选 HTTPS"| LLM["玩家自配的大模型"]
-    AIGW -.->|"失败回退"| LOCAL["本地模板规则"]
+    UI["React + Three.js"] --> BR["SimBridge"]
+    BR -->|桌面| IPC["Tauri IPC"]
+    BR -->|?backend=http| HTTP["sim_http"]
+    BR -->|?e2e=1| MOCK["MockSimBridge"]
+    IPC --> CORE["sim-core"]
+    HTTP --> CORE
 ```
 
-详细设计见 [`docs/tech-architecture.md`](docs/tech-architecture.md)，数值规则见 [`docs/sim-rules.md`](docs/sim-rules.md)，总览见 [`docs/final-plan.md`](docs/final-plan.md)。
+参阅[技术架构](docs/tech-architecture.md)、[模拟规则](docs/sim-rules.md)和[项目总览](docs/final-plan.md)。当前图层、建筑检查器及重置接口的说明见[环境与满意度 IPC](docs/ipc-v0.0.5.0.md)。
 
 ## 版本号说明（四段式 A.B.C.D）
 
-- **首版** `0.0.0.1`；**小版本**只改第 4 位（D+1，如 `0.0.0.3 → 0.0.0.4`）；**稍大版本**改第 3 位并清零后面（C+1，如 `0.0.0.4 → 0.0.1.0`）；**大版本**改第 2 位并清零后面（B+1，如 `0.0.14.2 → 0.1.0.0`）；第 1 位（A）正式发布时由项目定。
-- 唯一来源是根目录 `VERSION` 文件；Cargo／npm／Tauri 只认三段号，按 `A.B.(C×1000+D)` 映射（校验 C≤64、D≤999），界面与日志显示四段号，Git tag 写 `v<A.B.C.D>`（如 `v0.0.1.0` 对应工程三段号 `0.0.1000`）。
-- 每版一份迭代记录（`docs/iterations/v<版本号>.md`）与一包 macOS arm64 安装包；`pnpm check` 按档位自动加严：小版本基础档、稍大版本加 full 档、大版本再加 release 档。
+- 首个里程碑为 `0.0.0.1`。小版本递增 D，稍大版本递增 C，大版本递增 B，每次将后续位清零。A 在正式发布时确定。
+- 打包版本以根目录 [`VERSION`](VERSION) 为准。Cargo、npm 和 Tauri 使用三段号 `A.B.(C×1000+D)`（C ≤ 64，D ≤ 999），例如 `0.0.1.0` 对应 `0.0.1000`。界面与日志显示四段号。
+- `main` 上的功能进度可以领先于打包版本。发布时使用 `v<A.B.C.D>` 格式的 Git 标签，迭代记录见 [`docs/iterations`](docs/iterations)。
 
-## 从源码构建
+## 构建与验证
+
+准备 Node.js、pnpm 10 和 [`rust-toolchain.toml`](rust-toolchain.toml) 指定的 Rust 1.100.1。桌面开发需要 Tauri 2 的系统依赖。
 
 ```bash
 git clone https://github.com/lyinet/gecheng.git
 cd gecheng
-pnpm install          # 安装全部工作区依赖（含 Rust/Cargo 工作区）
-pnpm dev              # 本地开发：起 Vite + Tauri 桌面窗口
-pnpm check            # 一键本地门禁（按本版档位自动选档，失败即停）
-pnpm package:build    # 打 macOS arm64 安装包（内部执行 tauri build --target aarch64-apple-darwin）
+pnpm install
+pnpm dev              # 启动 Vite 和 Tauri 桌面窗口
 ```
 
-本机需要与 `rust-toolchain.toml` 一致的 Rust 工具链（当前 `1.100.1`）、`pnpm` 10 与 Node.js；门禁第一步会校验版本号一致性与工具链版本，不一致直接失败。测试版安装包只做免费 ad-hoc 签名、无公证，打开方式见首包随附的试玩须知。
+在仓库根目录按需运行以下命令。
+
+```bash
+pnpm exec playwright install chromium   # 首次运行浏览器测试时安装 Chromium
+pnpm typecheck                         # 工作区类型检查
+pnpm check                             # 按版本变化自动选择门禁档位
+pnpm check:full                        # 完整本地门禁，含浏览器测试和内核性能检查
+pnpm package:build                     # 在 macOS 上本地构建 arm64 安装包
+```
+
+### 0.0.5.0 验证结果
+
+| 检查 | 本次结果 |
+| :--- | :--- |
+| Rust 工作区（`cargo test --workspace`） | 397 项通过，0 项忽略 |
+| Vitest（`pnpm vitest run`） | 24 个文件，254 项全部通过 |
+| Playwright 默认模式（`pnpm exec playwright test`） | 共 80 项，76 项通过，4 项仅在 HTTP 模式运行，默认跳过 |
+| Playwright 真内核（`SIMCITY_BROWSER_HTTP=1`） | 8 项全部通过，含 4 项 HTTP 专用用例和 4 项环境用例 |
+
+`pnpm check:full` 通过。由于未设置 `SIMCITY_SIMCLI_CMD`，门禁将 F1 记为待接线，未执行该步骤的 S1–S6 跑批。真内核测试单独运行，其中 4 项环境用例在默认模式下也已通过，两种模式的结果有重叠。
+
+### 浏览器真内核验证
+
+默认的 Playwright 测试使用 `MockSimBridge`，仅支持真内核的用例会跳过。要验证真实的 Rust 模拟，在第一个终端运行 `pnpm dev:browser`，等本地内核服务（8787）和 Vite（1420）就绪，再在第二个终端运行以下命令。
+
+```bash
+SIMCITY_BROWSER_HTTP=1 pnpm exec playwright test \
+  tests/e2e/specs/browser-http.spec.ts \
+  tests/e2e/specs/v0050-environment.spec.ts
+```
+
+环境用例会在每条测试前后重置本地服务中的城市。请使用专门的测试实例，端口设置和手动试玩步骤见[浏览器验收指南](docs/browser-acceptance.md)。
 
 ## 参与贡献
 
