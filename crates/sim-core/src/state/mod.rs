@@ -4,6 +4,8 @@
 //! `city_epoch`/`state_seq`/`overlay_rev` 是前端渲染序号，不进状态哈希（§6.3），
 //! 因此放在 `SimEngine` 的独立字段上，不做进 `SimState`。
 
+pub mod satisfaction;
+
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -499,7 +501,7 @@ impl SimEngine {
 
     /// 按当前建筑的占格读取上次 K1 污染，2×2 建筑取四格均值向下取整（§8.3）。
     pub fn building_pollution(&self, building_id: u64) -> Option<u8> {
-        self.building_average(building_id, &self.pollution_cache.values)
+        self.building_average(building_id, |index| self.pollution_at(index))
     }
 
     /// 上次 K1 成长前的逐格地价。首次日结前只有基价 40 和水体加成，日内建拆等下次 K1。
@@ -512,15 +514,15 @@ impl SimEngine {
 
     /// 按当前建筑的占格读取上次 K1 地价，2×2 建筑取四格均值向下取整（§8.3）。
     pub fn building_land_value(&self, building_id: u64) -> Option<u8> {
-        self.building_average(building_id, &self.land_value_cache.values)
+        self.building_average(building_id, |index| self.land_value_at(index))
     }
 
-    fn building_average(&self, building_id: u64, values: &[u8]) -> Option<u8> {
+    fn building_average(&self, building_id: u64, sample: impl Fn(u16) -> Option<u8>) -> Option<u8> {
         let mut total = 0u32;
         let mut count = 0u32;
         for tile in &self.state.tiles {
             if tile.building_id == Some(building_id) {
-                total += u32::from(*values.get(usize::from(tile.index))?);
+                total += u32::from(sample(tile.index)?);
                 count += 1;
             }
         }
@@ -722,6 +724,16 @@ impl SimEngine {
 
     /// 只统计运转住宅的实际入住人口和运转商业、工业的岗位。
     fn city_counts(&self) -> CityCounts {
+        self.city_counts_with_supply(|_, id, building| {
+            !building.is_unpowered_load() && self.has_water(id)
+        })
+    }
+
+    /// 共享人口、岗位和刚落成区划的统计规则，调用方选择已入网建筑的供给采样。
+    fn city_counts_with_supply(
+        &self,
+        supplied: impl Fn(&TileSnapshot, u64, &crate::power::BuildingPower) -> bool,
+    ) -> CityCounts {
         let mut counts = CityCounts::default();
         let mut new_power = BTreeMap::<u16, u32>::new();
         let mut new_water = BTreeMap::<u16, u32>::new();
@@ -744,9 +756,7 @@ impl SimEngine {
                 continue;
             };
             let target = match self.power_grid_cache.buildings.get(&id) {
-                Some(building) if !building.is_unpowered_load() && self.has_water(id) => {
-                    &mut counts
-                }
+                Some(building) if supplied(tile, id, building) => &mut counts,
                 // 仅日结后、下一 Tick 前的 HUD 会看到尚未入网的落成区划。
                 // 两网分别累计整批需求，另一网断供也不释放配额。终端绑定最小邻路分量。
                 None if self.state.power_topology_dirty && tile.zone.is_some() => {
