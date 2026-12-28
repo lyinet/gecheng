@@ -47,6 +47,15 @@ pub struct SlotSummary {
     pub status: SlotStatus,
 }
 
+/// 通过完整校验的自动存档展示信息。是否切换城市由玩家决定。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FallbackCandidate {
+    pub slot: String,
+    pub saved_at_unix_ms: u64,
+    pub tick: u64,
+    pub month: Option<u8>,
+}
+
 /// 将序号格式化为规范的自动存档槽位 ID。序号 0 保留为六位零填充形式。
 pub fn autosave_slot_id(seq: u64) -> String {
     format!("auto-{seq:06}")
@@ -185,6 +194,11 @@ pub trait SaveRepository: Send {
         Err(unsupported_operation(IoStage::Read))
     }
 
+    /// 按固定的展示顺序列出三个手动槽位。
+    fn list_manual_slots(&self) -> Result<Vec<SlotSummary>, SaveRepoError> {
+        Err(unsupported_operation(IoStage::Read))
+    }
+
     /// 按序号从新到旧列出自动存档。
     fn list_autosaves(&self) -> Result<Vec<SlotSummary>, SaveRepoError> {
         Err(unsupported_operation(IoStage::Read))
@@ -197,6 +211,43 @@ pub trait SaveRepository: Send {
 
     /// 启动时、首次保存前调用，返回清理的临时文件数。
     fn cleanup_temp_files(&mut self) -> Result<usize, SaveRepoError>;
+}
+
+/// 按仓储提供的顺序寻找最近的可用自动存档，排除本次读档失败的目标。
+pub fn find_fallback_autosave(
+    repository: &dyn SaveRepository,
+    exclude_slot: Option<&str>,
+) -> Result<Option<FallbackCandidate>, SaveRepoError> {
+    let autosaves = repository.list_autosaves()?;
+    Ok(fallback_from_autosaves(
+        repository,
+        &autosaves,
+        exclude_slot,
+    ))
+}
+
+/// 列表查询可以复用已经枚举的槽位。文件可能在枚举后变化，推荐前仍需完整解码。
+pub(crate) fn fallback_from_autosaves(
+    repository: &dyn SaveRepository,
+    autosaves: &[SlotSummary],
+    exclude_slot: Option<&str>,
+) -> Option<FallbackCandidate> {
+    autosaves.iter().find_map(|entry| {
+        if Some(entry.slot.as_str()) == exclude_slot
+            || entry.kind != SlotKind::Autosave
+            || !matches!(classify_slot(&entry.slot), Ok(SlotKind::Autosave))
+        {
+            return None;
+        }
+        let save = repository.load(&entry.slot).ok()?;
+        let hud = save.engine.hud_snapshot();
+        Some(FallbackCandidate {
+            slot: entry.slot.clone(),
+            saved_at_unix_ms: save.metadata.updated_at,
+            tick: hud.tick,
+            month: Some(hud.month),
+        })
+    })
 }
 
 /// §4.1、§9.1：对规范 JSON 原始字节再检查一次，覆盖展示文本中的认证信息。
@@ -510,6 +561,10 @@ impl SaveRepository for LocalSaveRepository {
         LocalSaveRepository::next_autosave_slot(self)
     }
 
+    fn list_manual_slots(&self) -> Result<Vec<SlotSummary>, SaveRepoError> {
+        LocalSaveRepository::list_manual_slots(self)
+    }
+
     fn list_autosaves(&self) -> Result<Vec<SlotSummary>, SaveRepoError> {
         LocalSaveRepository::list_autosaves(self)
     }
@@ -716,6 +771,39 @@ mod tests {
             map_preset: "plain".into(),
         };
         (city, meta)
+    }
+
+    #[test]
+    fn fallback_rechecks_listed_saves_and_excludes_the_failed_target() {
+        let dir = TestDir::new();
+        let mut repo = LocalSaveRepository::new(&dir.0);
+        let (mut city, meta) = fixture();
+        city.step_ticks(3);
+        let hud = city.hud_snapshot();
+        repo.save("auto-000001", &city, &meta).unwrap();
+        city.step_ticks(1);
+        repo.save("auto-000002", &city, &meta).unwrap();
+        let listed = repo.list_autosaves().unwrap();
+        assert!(matches!(listed[0].status, SlotStatus::Ready { .. }));
+
+        // 枚举后仅改动最新档的 payload，保留原头部和长度。
+        let path = repo.slot_path("auto-000002").unwrap();
+        let mut bytes = fs::read(&path).unwrap();
+        bytes[SAVE_HEADER_LEN] ^= 1;
+        fs::write(path, bytes).unwrap();
+        assert_eq!(
+            fallback_from_autosaves(&repo, &listed, None),
+            Some(FallbackCandidate {
+                slot: "auto-000001".into(),
+                saved_at_unix_ms: meta.updated_at,
+                tick: hud.tick,
+                month: Some(hud.month),
+            })
+        );
+        assert_eq!(
+            find_fallback_autosave(&repo, Some("auto-000001")).unwrap(),
+            None
+        );
     }
 
     fn assert_unchanged(repo: &LocalSaveRepository, before: &[u8], revision: u64) {

@@ -4,7 +4,8 @@
 
 use super::autosave::{AutosaveController, AutosaveOutcome};
 use super::save_repository::{
-    LocalSaveRepository, SaveRepoError, SaveRepository, DEFAULT_SAVE_SLOT,
+    classify_slot, fallback_from_autosaves, find_fallback_autosave, FallbackCandidate,
+    LocalSaveRepository, SaveRepoError, SaveRepository, SlotKind, SlotSummary, DEFAULT_SAVE_SLOT,
 };
 use sim_core::save::{decode_state_payload_at_version, encode_state_payload, SAVE_SCHEMA_VERSION};
 use sim_core::SimEngine;
@@ -126,6 +127,23 @@ pub struct DispatchOutcome {
 pub struct LoadGameOutcome {
     pub response: LoadGameResponse,
     pub frame: StateFrame,
+}
+
+/// 读档失败时保留目标槽位的错误，并提供可由玩家选择的回退档。
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{error}")]
+pub struct SlotLoadError {
+    #[source]
+    pub error: IpcError,
+    pub fallback: Option<FallbackCandidate>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SaveSlotList {
+    pub manual_slots: Vec<SlotSummary>,
+    pub autosaves: Vec<SlotSummary>,
+    pub has_unsaved_progress: bool,
+    pub fallback: Option<FallbackCandidate>,
 }
 
 impl SimService {
@@ -331,6 +349,56 @@ impl SimService {
             self.save_repository.as_mut(),
             metadata,
         )
+    }
+
+    /// 手动保存只允许写入三个固定槽位，自动存档由轮转逻辑分配。
+    pub fn save_slot(
+        &mut self,
+        slot_id: &str,
+        display_version: &str,
+        saved_at_unix_ms: u64,
+    ) -> Result<SaveGameResponse, IpcError> {
+        if !matches!(classify_slot(slot_id), Ok(SlotKind::Manual)) {
+            return Err(map_save_repo_error(&SaveRepoError::InvalidSlot));
+        }
+        self.save_game(slot_id, display_version, saved_at_unix_ms)
+    }
+
+    /// 只加载指定的手动槽或自动存档。失败时仅探测回退候选，不切换城市。
+    pub fn load_slot(
+        &mut self,
+        slot_id: &str,
+        display_version: &str,
+    ) -> Result<LoadGameOutcome, SlotLoadError> {
+        classify_slot(slot_id).map_err(|error| SlotLoadError {
+            error: map_save_repo_error(&error),
+            fallback: None,
+        })?;
+        self.load_game(slot_id, display_version).map_err(|error| {
+            // 回退目录也可能不可读，仍需向玩家报告原始读档错误。
+            let fallback = find_fallback_autosave(self.save_repository.as_ref(), Some(slot_id))
+                .ok()
+                .flatten();
+            SlotLoadError { error, fallback }
+        })
+    }
+
+    /// 手动槽按固定顺序、自动存档按序号从新到旧返回。
+    pub fn list_save_slots(&self) -> Result<SaveSlotList, IpcError> {
+        let repository = self.save_repository.as_ref();
+        let manual_slots = repository
+            .list_manual_slots()
+            .map_err(|error| map_save_repo_error(&error))?;
+        let autosaves = repository
+            .list_autosaves()
+            .map_err(|error| map_save_repo_error(&error))?;
+        let fallback = fallback_from_autosaves(repository, &autosaves, None);
+        Ok(SaveSlotList {
+            manual_slots,
+            autosaves,
+            has_unsaved_progress: self.has_unsaved_progress(),
+            fallback,
+        })
     }
 
     /// 把当前引擎原子提交到指定槽位，并返回存档回执。
@@ -941,6 +1009,24 @@ mod tests {
         assert_eq!(frame.hud.speed, SimSpeed::Paused);
         handle.advance_ms(10_000);
         assert_eq!(service.poll_ticks_due(), 0);
+    }
+
+    #[test]
+    fn invalid_slot_requests_preserve_unsaved_progress() {
+        let mut service = SimService::new(DEFAULT_CITY_SEED, "slot-check").unwrap();
+        service.dispatch(road(4, 4)).unwrap();
+        let before = service.full_snapshot("test").unwrap();
+        assert!(service.has_unsaved_progress());
+
+        for slot in ["slot-4", "auto-000001"] {
+            let error = service.save_slot(slot, "test", 1).unwrap_err();
+            assert_eq!(error.code, IpcErrorCode::InvalidArgument);
+        }
+        let failure = service.load_slot("auto-1", "test").unwrap_err();
+        assert_eq!(failure.error.code, IpcErrorCode::InvalidArgument);
+        assert_eq!(failure.fallback, None);
+        assert_eq!(service.full_snapshot("test").unwrap(), before);
+        assert!(service.has_unsaved_progress());
     }
 
     #[test]
