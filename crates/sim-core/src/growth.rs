@@ -1,17 +1,7 @@
-//! 三类区划（住宅 / 商业 / 工业）成长与落成（v0.0.1.0，P0-10，sim-rules §5，E2–E4）。
-//!
-//! 状态机：空区划 → 施工中 → Lv1（本版 E4 只到 Lv1，不判升级与荒废）。
-//! 日结 K1 在 `tick % 10 == 9` 的 Tick 末尾触发；第 n 次日结即 `tick = 10n − 1`。
-//! 全部判定读「日初快照」，算完统一提交（sim-rules §5.2）。
-//!
-//! 本版口径（详见 `docs/ipc-v0.0.1.0.md` §2.2）：
-//! - E1 已关闭：住宅需求改用 sim-rules §6.3 公式，名额 `Q = floor((D + 19) / 20)`，每类各算各的；
-//! - 本类需求 ≤ 0 的日子，该类空区划 `ready_days` 清零且当日不计数、不开工；已开工的照常落成；
-//! - 宽容期后开工要求电网可达，E3 关闭时还要求水网可达。落成后按实际分配入住、运转；
-//! - E4：只长到 Lv1，不判升级、不判荒废；
-//! - 落成建筑的 `def_id` 按区划类别取 `res_lv1` / `com_lv1` / `ind_lv1`，居民与岗位数一律从
-//!   `buildings.json` 读（由调用方传入，本模块不写死第二份）。
+//! R/C/I 区划开工与落成（sim-rules §5）。已落成建筑的日结流转见 state/day.rs。
+//! K1 读同一份日初需求和水电分配。已开工的区划照常落成，候选格按类竞争名额。
 
+use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
 use sim_protocol::types::{
@@ -22,6 +12,10 @@ use sim_protocol::types::{
 pub const READY_DAYS: u16 = 5;
 /// 施工中 → Lv1 所需连续施工天数（sim-rules §5.2）
 pub const CONSTRUCT_DAYS: u16 = 10;
+/// §5.2 已落成建筑各转换所需的连续天数。
+pub const UPGRADE_DAYS: u16 = 30;
+pub const ABANDON_DAYS: u16 = 60;
+pub const RECOVER_DAYS: u16 = 15;
 /// 住宅 Lv1 定义 ID
 pub const RES_LV1_DEF_ID: &str = "res_lv1";
 /// 商业 Lv1 定义 ID
@@ -31,11 +25,16 @@ pub const IND_LV1_DEF_ID: &str = "ind_lv1";
 
 /// 按区划类别取 Lv1 建筑定义 ID。
 pub fn lv1_def_id(zone: ZoneKind) -> &'static str {
-    match zone {
-        ZoneKind::Residential => RES_LV1_DEF_ID,
-        ZoneKind::Commercial => COM_LV1_DEF_ID,
-        ZoneKind::Industrial => IND_LV1_DEF_ID,
-    }
+    level_def_id(zone, 1)
+}
+
+pub(crate) fn level_def_id(zone: ZoneKind, level: u8) -> &'static str {
+    let levels = match zone {
+        ZoneKind::Residential => [RES_LV1_DEF_ID, "res_lv2", "res_lv3"],
+        ZoneKind::Commercial => [COM_LV1_DEF_ID, "com_lv2", "com_lv3"],
+        ZoneKind::Industrial => [IND_LV1_DEF_ID, "ind_lv2", "ind_lv3"],
+    };
+    levels[usize::from(level - 1)]
 }
 
 /// 单格区划成长计时器（全部入档并纳入状态哈希，sim-rules §5.2）。
@@ -69,7 +68,7 @@ fn is_constructing(tile: &TileSnapshot) -> bool {
 }
 
 /// 该格 4 邻是否（按 N、E、S、W）有道路。
-fn has_adjacent_road(tiles: &[TileSnapshot], index: u16) -> bool {
+pub(crate) fn has_adjacent_road(tiles: &[TileSnapshot], index: u16) -> bool {
     let coord = crate::map::index_to_coord(index);
     crate::map::cardinal(coord).into_iter().any(|neighbor| {
         crate::map::coord_to_index(neighbor)
@@ -87,7 +86,7 @@ pub fn daily_quota(demand: i32) -> u32 {
 }
 
 /// 区划类别下标：住宅 0、商业 1、工业 2（与 `ZoneKind as u8` 一致）。
-fn zone_slot(zone: ZoneKind) -> usize {
+pub(crate) fn zone_slot(zone: ZoneKind) -> usize {
     match zone {
         ZoneKind::Residential => 0,
         ZoneKind::Commercial => 1,
@@ -95,14 +94,7 @@ fn zone_slot(zone: ZoneKind) -> usize {
     }
 }
 
-/// 执行一次三类日结：推进施工进度、按类名额开工、落成 Lv1。
-///
-/// - `tiles` / `timers`：日初快照的地块与计时器，就地提交；
-/// - `rng_u32`：按行主序（index 升序）为每个空区划格抽的 1 个 `u32`（唯一抽取点，跨类统一排）；
-/// - `demands`：日初快照算出的 R / C / I 需求（顺序：住宅、商业、工业）；
-/// - `residents_lv1`：`res_lv1` 的居民容量（从 `buildings.json` 读）。
-///
-/// 候选排序键 (地价降序=0 相同, rng_u32 升序, index 升序)；每类各用各的当日名额。
+/// 无地价场、免检水电的独立成长入口。预置的随机数按格下标读取。
 pub fn zone_day_step(
     tiles: &mut [TileSnapshot],
     timers: &mut BTreeMap<u16, ZoneTimer>,
@@ -116,7 +108,7 @@ pub fn zone_day_step(
 /// 保留仅检查电网时的调用入口。
 pub use zone_day_step_with_utilities as zone_day_step_with_power;
 
-/// 带水电可达性和开局宽容期的日结成长。
+/// 无地价场时视为同价，仍按随机数和下标破同分。
 pub fn zone_day_step_with_utilities(
     tiles: &mut [TileSnapshot],
     timers: &mut BTreeMap<u16, ZoneTimer>,
@@ -125,6 +117,27 @@ pub fn zone_day_step_with_utilities(
     residents_lv1: i64,
     reachable: &[bool],
     within_grace_period: bool,
+) -> GrowthOutcome {
+    zone_day_step_ranked(
+        tiles,
+        timers,
+        demands,
+        residents_lv1,
+        reachable,
+        within_grace_period,
+        |index| (0, rng_u32.get(index).copied().unwrap_or(0)),
+    )
+}
+
+/// §1.4、§5.2：按行主序跨类遍历，每个满 5 天的候选格每日取一次地价和随机数。
+pub(crate) fn zone_day_step_ranked(
+    tiles: &mut [TileSnapshot],
+    timers: &mut BTreeMap<u16, ZoneTimer>,
+    demands: [i32; 3],
+    residents_lv1: i64,
+    reachable: &[bool],
+    within_grace_period: bool,
+    mut rank: impl FnMut(usize) -> (u8, u32),
 ) -> GrowthOutcome {
     let mut outcome = GrowthOutcome::default();
     let mut dirty: Vec<u16> = Vec::new();
@@ -158,7 +171,7 @@ pub fn zone_day_step_with_utilities(
     }
 
     // 2) 空区划 → 施工中：ready_days +1，满 5 日成候选，按本类名额开工
-    let mut candidates: [Vec<(u16, u32)>; 3] = [Vec::new(), Vec::new(), Vec::new()];
+    let mut candidates = [Vec::new(), Vec::new(), Vec::new()];
     let empty_zones: Vec<u16> = (0..tiles.len())
         .filter(|&index| is_empty_zone(&tiles[index]) && !is_constructing(&tiles[index]))
         .map(|index| index as u16)
@@ -186,8 +199,8 @@ pub fn zone_day_step_with_utilities(
         timer.zone = zone;
         timer.ready_days = timer.ready_days.saturating_add(1);
         if timer.ready_days >= READY_DAYS {
-            let rng = rng_u32.get(position).copied().unwrap_or(0);
-            candidates[slot].push((idx, rng));
+            let (land_value, rng) = rank(position);
+            candidates[slot].push((Reverse(land_value), rng, idx));
         }
     }
 
@@ -195,16 +208,12 @@ pub fn zone_day_step_with_utilities(
         if pool.is_empty() {
             continue;
         }
-        pool.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)));
+        pool.sort_unstable();
         let max_start = usize::try_from(daily_quota(demands[slot])).unwrap_or(usize::MAX);
-        for &(idx, _) in pool.iter().take(max_start) {
+        for &(_, _, idx) in pool.iter().take(max_start) {
             tiles[idx as usize].flags |= TILE_FLAG_CONSTRUCTING;
-            let timer = timers.entry(idx).or_insert(ZoneTimer {
-                zone: tiles[idx as usize].zone.unwrap_or(ZoneKind::Residential),
-                ready_days: 0,
-                construct_days: 0,
-            });
-            // 开工后清理「主计数」；施工计数从 0 开始
+            let timer = timers.get_mut(&idx).expect("候选格已登记计时器");
+            timer.ready_days = 0;
             timer.construct_days = 0;
             dirty.push(idx);
         }
@@ -324,6 +333,37 @@ mod tests {
         zone_day_step(&mut tiles, &mut timers, &rng_u32, [0, 20, 20], 10);
         assert_eq!(timers.get(&idx).map(|t| t.ready_days), Some(0));
         assert_eq!(tiles[idx as usize].flags & TILE_FLAG_CONSTRUCTING, 0);
+    }
+
+    #[test]
+    fn only_ready_candidates_draw_in_row_order_then_rank_by_land_rng_and_index() {
+        let mut tiles = new_tiles();
+        let mut timers = BTreeMap::new();
+        for x in 0..4 {
+            tiles[64 + x].occupancy = TileOccupancy::Road;
+            empty_zone_tile(&mut tiles, x as i32, 0, ZoneKind::Residential);
+        }
+        let mut draws = Vec::new();
+        for _ in 0..READY_DAYS {
+            zone_day_step_ranked(
+                &mut tiles,
+                &mut timers,
+                [40, 0, 0],
+                10,
+                &[],
+                true,
+                |index| {
+                    draws.push(index);
+                    [(40, 0), (50, 2), (50, 2), (50, 1)][index]
+                },
+            );
+        }
+        assert_eq!(draws, [0, 1, 2, 3]);
+        // 两个名额：3 的随机数更小，1 与 2 并列时下标更小。0 的地价最低。
+        assert!(!is_constructing(&tiles[0]));
+        assert!(is_constructing(&tiles[1]));
+        assert!(!is_constructing(&tiles[2]));
+        assert!(is_constructing(&tiles[3]));
     }
 
     #[test]

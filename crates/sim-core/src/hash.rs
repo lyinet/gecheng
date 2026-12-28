@@ -9,8 +9,7 @@
 
 use sha2::{Digest, Sha256};
 
-use crate::SimState;
-use sim_protocol::save::ENGINE_RULES_VERSION;
+use crate::{save::ENGINE_RULES_VERSION, SimState};
 use sim_protocol::types::{SimSpeed, TileOccupancy};
 
 /// 计算城市状态哈希（十六进制小写）。
@@ -127,15 +126,18 @@ pub fn compute_state_hash(state: &SimState, game_data_hash: &str) -> String {
         hasher.update(timer.construct_days.to_le_bytes());
     }
 
-    // 默认状态不追加任何字节，保留 E3 的原编码。非默认时按建筑 ID 升序编码。
-    if state.water_dirty() || !state.bad_days_by_building.is_empty() {
-        hasher.update(b"WATER_V1");
-        hasher.update([
-            u8::from(state.water_topology_dirty),
-            u8::from(state.water_capacity_dirty),
-        ]);
-        hasher.update((state.bad_days_by_building.len() as u64).to_le_bytes());
-        for (&id, &days) in &state.bad_days_by_building {
+    // 规则 5：水网调度和逐栋连续天数。等级、定义及荒废位已在地块段编码。
+    hasher.update([
+        u8::from(state.water_topology_dirty),
+        u8::from(state.water_capacity_dirty),
+    ]);
+    for counters in [
+        &state.good_days_by_building,
+        &state.bad_days_by_building,
+        &state.recover_days_by_building,
+    ] {
+        hasher.update((counters.len() as u64).to_le_bytes());
+        for (&id, &days) in counters {
             hasher.update(id.to_le_bytes());
             hasher.update(days.to_le_bytes());
         }

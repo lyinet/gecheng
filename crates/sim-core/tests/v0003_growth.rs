@@ -271,17 +271,18 @@ fn quota_growth_population_20_40_60() {
     }
 }
 
-/// 验收 1（E4）：落成后再跑 60 个游戏日仍是 Lv1、人口不变。
+/// 验收 1：紧邻燃煤电站，地价不足以升级，满意度仍高于荒废线。
 #[test]
-fn e4_keeps_level_one_without_upgrade_or_abandon() {
+fn home_next_to_coal_stays_at_level_one() {
     let mut engine = powered_roadside_zone();
     engine.step_ticks(151);
     assert_eq!(population(&engine), 10);
 
     engine.step_ticks(600);
     let t = tile(&engine, 11, 9);
-    assert_eq!(t.level, 1, "E4 不升级");
-    assert_eq!(t.flags, 0, "E4 不荒废");
+    assert!(engine.land_value_at(t.index).unwrap() < 45);
+    assert_eq!(t.level, 1);
+    assert_eq!(t.flags, 0);
     assert_eq!(population(&engine), 10);
 }
 

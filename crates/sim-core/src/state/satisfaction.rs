@@ -53,7 +53,7 @@ fn score(
 
 impl SimEngine {
     /// 已入网的 R/C/I 最近一次 K3 实际分配，E3 开启时免检供水。
-    fn k3_supply(&self, tile: &TileSnapshot) -> (bool, bool) {
+    pub(super) fn k3_supply(&self, tile: &TileSnapshot) -> (bool, bool) {
         (
             tile.flags & TILE_FLAG_NO_POWER == 0,
             self.water_grid_cache.is_none() || tile.flags & TILE_FLAG_NO_WATER == 0,
@@ -88,7 +88,7 @@ impl SimEngine {
             .map(|&sum| sum.min(20) as u8)
     }
 
-    fn score_at(
+    pub(super) fn score_at(
         &self,
         anchor: &TileSnapshot,
         kind: ZoneKind,
@@ -96,10 +96,10 @@ impl SimEngine {
     ) -> Option<SatisfactionBreakdown> {
         let id = anchor.building_id?;
         let def = network::tile_definition(anchor, &self.game_data)?;
-        let tax_rate = match (kind, def.category.as_str()) {
-            (ZoneKind::Residential, "residential") => self.state.tax_r,
-            (ZoneKind::Commercial, "commercial") => self.state.tax_c,
-            (ZoneKind::Industrial, "industrial") => self.state.tax_i,
+        let (tax_rate, employment) = match (kind, def.category.as_str()) {
+            (ZoneKind::Residential, "residential") => (self.state.tax_r, employment),
+            (ZoneKind::Commercial, "commercial") => (self.state.tax_c, 0),
+            (ZoneKind::Industrial, "industrial") => (self.state.tax_i, 0),
             _ => return None,
         };
         // K 和 P 都先逐格截断再平均。单格直接采样，避免全城加权时逐栋扫描地图。

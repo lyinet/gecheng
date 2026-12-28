@@ -426,7 +426,7 @@ fn whole_buildings_are_skipped_and_smaller_loads_still_receive_power() {
     e.step_ticks(16 * TICKS_PER_DAY);
     let mut state = e.state().clone();
     state.budget_power = 1;
-    // 预置尚未开放的升级等级。先供住宅 2，余 8 跳过住宅 10，再供商业 3、工业 4。
+    // 预置升级后的等级。先供住宅 2，余 8 跳过住宅 10，再供商业 3、工业 4。
     state.tiles[6].def_id = Some("res_lv3".into());
     state.tiles[6].level = 3;
     let grid = power::evaluate(&state, e.game_data());
@@ -743,6 +743,11 @@ fn powered_opening_standard_matches_all_s6_checkpoints() {
         .iter()
         .any(|r| r.id == "E2" && !r.enabled));
     assert!(!e.game_data().e3_enabled());
+    assert!(e
+        .game_data()
+        .rules_profile
+        .iter()
+        .any(|r| r.id == "E4" && !r.enabled));
     assert_eq!(golden["gameDataHash"], e.game_data().game_data_hash);
     assert_eq!(golden["engineRulesVersion"], save::ENGINE_RULES_VERSION);
     for entry in script["commands"].as_array().unwrap() {

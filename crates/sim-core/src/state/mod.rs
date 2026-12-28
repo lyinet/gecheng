@@ -4,6 +4,7 @@
 //! `city_epoch`/`state_seq`/`overlay_rev` 是前端渲染序号，不进状态哈希（§6.3），
 //! 因此放在 `SimEngine` 的独立字段上，不做进 `SimState`。
 
+mod day;
 pub mod satisfaction;
 
 use std::collections::BTreeMap;
@@ -24,7 +25,7 @@ use crate::water::{self, WaterGrid};
 use sim_protocol::types::{
     AiMode, CommandErrorCode, CommandResult, FullSnapshot, HudSnapshot, MonthRecord, ReplayEntry,
     SimCommand, SimSpeed, StateFrame, TileInspection, TileOccupancy, TileSnapshot,
-    TILE_FLAG_CONSTRUCTING, TILE_FLAG_NO_POWER, TILE_FLAG_NO_WATER, WATER_OVERLAY_NONE,
+    TILE_FLAG_ABANDONED, TILE_FLAG_CONSTRUCTING, WATER_OVERLAY_NONE,
 };
 
 /// 开局初始国库余额：¥50,000（5,000,000 分，sim-rules §1）
@@ -116,14 +117,15 @@ pub struct SimState {
     pub power_topology_dirty: bool,
     #[serde(default)]
     pub power_capacity_dirty: bool,
-    /// 供水调度与连续断供天数在默认值时省略，保持 E3 存档逐字节兼容。
+    /// 供水调度在默认值时省略。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub water_topology_dirty: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub water_capacity_dirty: bool,
-    /// 仅存已落成区划建筑的非零 bad_days，键为 building_id。
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    /// §5.2 以 building_id 为键，只保存已落成区划建筑的非零连续天数。
+    pub good_days_by_building: BTreeMap<u64, u16>,
     pub bad_days_by_building: BTreeMap<u64, u16>,
+    pub recover_days_by_building: BTreeMap<u64, u16>,
     /// 地块无法还原上次 K1 时才保存。只供查询，下次日结先重算再使用，不影响未来模拟和哈希。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pollution_sources: Option<Vec<pollution::Source>>,
@@ -154,6 +156,13 @@ impl SimState {
         self.water_topology_dirty || self.water_capacity_dirty
     }
 
+    pub fn good_days(&self, building_id: u64) -> u16 {
+        self.good_days_by_building
+            .get(&building_id)
+            .copied()
+            .unwrap_or(0)
+    }
+
     pub fn bad_days(&self, building_id: u64) -> u16 {
         self.bad_days_by_building
             .get(&building_id)
@@ -161,27 +170,11 @@ impl SimState {
             .unwrap_or(0)
     }
 
-    /// K1 提交成长前取快照。只保留仍断供的区划，恢复时清零。E4 暂不判荒废。
-    fn update_bad_days(&mut self, within_grace_period: bool) {
-        if within_grace_period {
-            self.bad_days_by_building.clear();
-            return;
-        }
-        self.bad_days_by_building = self
-            .tiles
-            .iter()
-            .filter(|tile| {
-                tile.zone.is_some()
-                    && tile.occupancy == TileOccupancy::Building
-                    && tile.level > 0
-                    && tile.flags & TILE_FLAG_CONSTRUCTING == 0
-                    && tile.flags & (TILE_FLAG_NO_POWER | TILE_FLAG_NO_WATER) != 0
-            })
-            .filter_map(|tile| {
-                let id = tile.building_id?;
-                Some((id, self.bad_days(id).saturating_add(1)))
-            })
-            .collect();
+    pub fn recover_days(&self, building_id: u64) -> u16 {
+        self.recover_days_by_building
+            .get(&building_id)
+            .copied()
+            .unwrap_or(0)
     }
 
     fn resident_population(&self) -> i32 {
@@ -199,7 +192,7 @@ fn completed_residence(tile: &TileSnapshot, data: &GameData) -> Option<(u64, u32
     let id = tile.building_id?;
     if tile.occupancy != TileOccupancy::Building
         || tile.level == 0
-        || tile.flags & TILE_FLAG_CONSTRUCTING != 0
+        || tile.flags & (TILE_FLAG_CONSTRUCTING | TILE_FLAG_ABANDONED) != 0
     {
         return None;
     }
@@ -296,7 +289,9 @@ impl SimEngine {
             power_capacity_dirty: false,
             water_topology_dirty: false,
             water_capacity_dirty: false,
+            good_days_by_building: BTreeMap::new(),
             bad_days_by_building: BTreeMap::new(),
+            recover_days_by_building: BTreeMap::new(),
             pollution_sources: None,
             replay_log: Vec::new(),
         };
@@ -351,6 +346,17 @@ impl SimEngine {
                     .filter_map(|tile| completed_residence(tile, &game_data)),
             );
         }
+        // 荒废住宅在复苏前不能由读档或 K3 重新填满。
+        for tile in &state.tiles {
+            if tile.flags & TILE_FLAG_ABANDONED != 0 {
+                if let Some(count) = tile
+                    .building_id
+                    .and_then(|id| state.resident_by_building.get_mut(&id))
+                {
+                    *count = 0;
+                }
+            }
+        }
         state.population = state.resident_population();
         state.emergency_aid_months = state.restored_emergency_aid_months();
         let command_seq = state.command_seq;
@@ -369,16 +375,22 @@ impl SimEngine {
         }
         let water_grid_cache =
             (!game_data.e3_enabled()).then(|| water::evaluate(&state, &game_data));
+        // 两网脏标记不影响连续天数。只剔除已经拆除、非区划或状态不匹配的记录。
+        let zone = |id: &u64| {
+            let anchor = power_grid_cache.buildings.get(id)?.anchor_index;
+            let tile = &state.tiles[usize::from(anchor)];
+            tile.zone.map(|_| tile)
+        };
+        state.good_days_by_building.retain(|id, days| {
+            *days > 0 && zone(id).is_some_and(|t| t.level < 3 && t.flags & TILE_FLAG_ABANDONED == 0)
+        });
+        state.bad_days_by_building.retain(|id, days| {
+            *days > 0 && zone(id).is_some_and(|t| t.flags & TILE_FLAG_ABANDONED == 0)
+        });
+        state.recover_days_by_building.retain(|id, days| {
+            *days > 0 && zone(id).is_some_and(|t| t.flags & TILE_FLAG_ABANDONED != 0)
+        });
         if let Some(grid) = &water_grid_cache {
-            // 水网只登记已落成建筑。清理无效归属，仍在断供中的有效计数留待 K1 更新。
-            state.bad_days_by_building.retain(|id, days| {
-                *days > 0
-                    && grid.buildings.get(id).is_some_and(|building| {
-                        state.tiles[usize::from(building.anchor_index)]
-                            .zone
-                            .is_some()
-                    })
-            });
             if !state.water_dirty()
                 && state
                     .tiles
@@ -518,6 +530,17 @@ impl SimEngine {
     }
 
     fn building_average(&self, building_id: u64, sample: impl Fn(u16) -> Option<u8>) -> Option<u8> {
+        // K1 逐栋查询时复用 K3 的锚点索引，避免每座单格建筑都重扫全图。
+        // 刚建拆的建筑可能还未入网，仍按当前占格查询。
+        if let Some(building) = self.power_grid_cache.buildings.get(&building_id) {
+            let anchor = &self.state.tiles[usize::from(building.anchor_index)];
+            if anchor.building_id == Some(building_id)
+                && crate::network::tile_definition(anchor, &self.game_data)
+                    .is_some_and(|def| def.footprint == [1, 1])
+            {
+                return sample(anchor.index);
+            }
+        }
         let mut total = 0u32;
         let mut count = 0u32;
         for tile in &self.state.tiles {
@@ -744,7 +767,7 @@ impl SimEngine {
                 continue;
             };
             if tile.level < 1
-                || tile.flags & TILE_FLAG_CONSTRUCTING != 0
+                || tile.flags & (TILE_FLAG_CONSTRUCTING | TILE_FLAG_ABANDONED) != 0
                 || !seen_buildings.insert(id)
             {
                 continue;
@@ -967,61 +990,6 @@ impl SimEngine {
         } else {
             0
         };
-    }
-
-    /// K1 日结：依次重算污染、地价，再执行三类区划成长与落成（sim-rules §8.3、§5、§6.3）。
-    ///
-    /// 读日初快照（当日开工、落成之前的人口与岗位，与当日计税累加同一份）算 RCI 需求与各类名额
-    /// → 按行主序为每个空区划格（任一类、尚无建筑）抽 1 个 `u32`（rng 唯一抽取点，跨类按 index 升序）
-    /// → 统一提交。
-    pub(crate) fn run_day_step(&mut self, dirty: &mut Vec<TileSnapshot>) {
-        self.pollution_cache = PollutionField::evaluate(&self.state, &self.game_data);
-        self.land_value_cache.recalculate(&self.pollution_cache);
-        self.state.pollution_sources = None;
-        let counts = self.city_counts();
-        let demands = demand::demands(
-            &counts,
-            i64::from(self.state.tax_r),
-            i64::from(self.state.tax_c),
-            i64::from(self.state.tax_i),
-        );
-
-        // 日初快照：只对本 Tick 开始时仍无建筑的区划格抽 rng（跨类统一按 index 升序）
-        let mut rng_u32: Vec<u32> = vec![0u32; self.state.tiles.len()];
-        let mut rng = DeterministicRng::from_state(self.state.rng);
-        for (index, tile) in self.state.tiles.iter().enumerate() {
-            if tile.zone.is_some() && tile.building_id.is_none() {
-                rng_u32[index] = rng.next_u32();
-            }
-        }
-        self.state.rng = rng.snapshot();
-
-        let within_grace_period = self.state.tick < clock::TICKS_PER_DAY * 90;
-        if self.water_grid_cache.is_some() {
-            self.state.update_bad_days(within_grace_period);
-        }
-        let residents_lv1 = self.res_lv1_residents();
-        let reachable = self.utility_reachable_tiles();
-        // 规则版本 4 沿用原开工排序。地价优先会改变 S6 的落成序号和状态哈希（D-T-41）。
-        let outcome = crate::growth::zone_day_step_with_utilities(
-            &mut self.state.tiles,
-            &mut self.state.zone_timers,
-            &rng_u32,
-            demands.as_array(),
-            residents_lv1,
-            &reachable,
-            within_grace_period,
-        );
-        let completed_building_ids = outcome.completed_building_ids;
-        for &id in &completed_building_ids {
-            self.state.building_order.record(id);
-            self.state.resident_by_building.entry(id).or_insert(0);
-        }
-        if !completed_building_ids.is_empty() {
-            self.mark_network_topology_dirty();
-            self.mark_network_capacity_dirty();
-        }
-        dirty.extend(outcome.dirty_tiles);
     }
 
     fn utility_reachable_tiles(&self) -> Vec<bool> {

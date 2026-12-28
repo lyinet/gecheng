@@ -352,8 +352,8 @@ fn one_non_anchor_tile_demolishes_the_entire_plant_and_returns_one_refund() {
 }
 
 #[test]
-fn bulldoze_preserves_v0010_masks_dirty_order_and_v4_hashes() {
-    // 保留 v0.0.1.0 的道路掩码与脏格顺序，哈希按规则版本 4 独立建城。
+fn bulldoze_preserves_v0010_masks_dirty_order_and_v5_hashes() {
+    // 保留 v0.0.1.0 的道路掩码与脏格顺序，哈希按规则版本 5 独立建城。
     for (hit, expected, baseline_hash) in [
         (
             at(12, 10),
@@ -362,17 +362,17 @@ fn bulldoze_preserves_v0010_masks_dirty_order_and_v4_hashes() {
                 (652, ROAD_MASK_E | ROAD_MASK_W),
                 (653, ROAD_MASK_E),
             ][..],
-            "e43d8bdedcf7393528538582109137ee9417d82506c03e98f26390b3eca29a04",
+            "87cde994ea31cb75b1290b0505254f8b620c9eb5a5189948f478fdc4d5011f67",
         ),
         (
             at(14, 10),
             &[(653, ROAD_MASK_W), (654, ROAD_MASK_W)][..],
-            "766d01b4d7660ec1a655bcf19a8ac42806b0e3efa1f2dd018757a3eb2ae8774b",
+            "69fbbab5e35dc9b84e1bc93f32b0c34aa6e106ebc8a2761fd2ce9e029002805e",
         ),
         (
             at(12, 9),
             &[(588, ROAD_MASK_S), (652, ROAD_MASK_E | ROAD_MASK_W)][..],
-            "3a99d723c951975df399dbed16625870213db9f802db46adfe8dc87fcbebd3c8",
+            "62acad02719d9f34744fba2d46d9c63d72e033baa8041f67329c8ae8ce7c6195",
         ),
     ] {
         let mut engine = SimEngine::new_from_seed([1; 32]).unwrap();

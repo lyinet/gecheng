@@ -363,7 +363,7 @@ fn park_bridges_power_at_k3_and_industry_emits_only_at_supplied_k1_even_in_grace
     }
 }
 
-// 预置未开放的等级和 AI 建筑，仍由 K3 实际分配水电，不改变 E4 或建造权限。
+// 预置各等级工业和 AI 建筑，仍由 K3 实际分配水电，不改变建造权限。
 fn with_load(def_id: &str, level: u8, flags: u8) -> SimEngine {
     let mut city = fresh();
     apply(&mut city, coal_plant(0, 0));

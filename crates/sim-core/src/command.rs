@@ -402,7 +402,9 @@ impl SimEngine {
             if let Some(id) = tile.building_id {
                 state.building_order.by_id.remove(&id);
                 state.resident_by_building.remove(&id);
+                state.good_days_by_building.remove(&id);
                 state.bad_days_by_building.remove(&id);
+                state.recover_days_by_building.remove(&id);
                 removed_settled_building = true;
             }
             let result = growth::clear_zone_tile(tile, residents);

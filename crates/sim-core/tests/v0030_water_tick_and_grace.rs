@@ -5,7 +5,8 @@ use sha2::{Digest, Sha256};
 use sim_core::{coord_to_index, game_data::RuleOverrides, hash, save, SimEngine};
 use sim_protocol::types::{
     BendDirection::HorizontalFirst, SimCommand, TileCoord, TileSnapshot, ZoneKind,
-    TILE_FLAG_CONSTRUCTING, TILE_FLAG_NO_POWER, TILE_FLAG_NO_WATER, TILE_FLAG_STALLED,
+    TILE_FLAG_ABANDONED, TILE_FLAG_CONSTRUCTING, TILE_FLAG_NO_POWER, TILE_FLAG_NO_WATER,
+    TILE_FLAG_STALLED,
 };
 
 const SEED: [u8; 32] = [0x31; 32];
@@ -91,7 +92,7 @@ fn play_to_dirty_save(engine: &mut SimEngine) {
 }
 
 #[test]
-fn legacy_e3_preserves_ede5023_payload_and_versioned_state_hash() {
+fn legacy_e3_preserves_water_override_and_v5_state_hash() {
     let mut engine = legacy_e3();
     assert!(engine.game_data().e3_enabled());
     assert_ne!(
@@ -114,14 +115,14 @@ fn legacy_e3_preserves_ede5023_payload_and_versioned_state_hash() {
         assert!(city.water_overlay().iter().all(|&cell| cell == 0));
         assert_eq!(city.compute_state_hash(), engine.compute_state_hash());
     }
-    // 状态哈希含规则版本，按 v4 固定。存档摘要仍与 ede5023 的相同指令流逐字节一致。
+    // E3 只豁免供水。规则 5 按候选格抽随机数，结构 2 保存全部成长天数。
     assert_eq!(
         engine.compute_state_hash(),
-        "371617be8573935b4ef701311aa5ac408b209bf739a6bb5e70f2b79f87275338"
+        "fed910a3d31f64cb035ced7c6f45109d9335fc5caf17ec702842ab1a550bbd24"
     );
     assert_eq!(
         format!("{:x}", Sha256::digest(payload)),
-        "7234278d89dcc8dbab864a0255fac9fc846d700d7933be130d221ab8e1788c16"
+        "58f7ca67093f6dd5ab4f0079205cbc9090ceea79bb07259b28a054cdf91cd5fc"
     );
 }
 
@@ -190,7 +191,7 @@ fn roads_tower_and_water_budget_only_change_outages_at_k3() {
 }
 
 #[test]
-fn grace_ends_after_day_90_and_e4_keeps_level_one_past_60_bad_days() {
+fn grace_ends_after_day_90_and_zones_are_abandoned_on_bad_day_60() {
     let mut engine = fresh();
     district(&mut engine);
     engine.step_ticks(50);
@@ -233,8 +234,14 @@ fn grace_ends_after_day_90_and_e4_keeps_level_one_past_60_bad_days() {
     assert_eq!(engine.state().population, 0);
     apply(&mut engine, budget(0));
     apply(&mut engine, common::coal_plant(0, 0));
-    engine.step_ticks(590);
-    assert_district(&engine, TILE_FLAG_NO_WATER, 61);
+    engine.step_ticks(570);
+    assert_district(&engine, TILE_FLAG_NO_WATER, 59);
+    engine.step_ticks(10);
+    assert_district(&engine, TILE_FLAG_NO_WATER, 0);
+    for x in 3..=5 {
+        assert_ne!(tile(&engine, at(x, 0)).flags & TILE_FLAG_ABANDONED, 0);
+    }
+    assert!(engine.state().power_topology_dirty && engine.state().water_topology_dirty);
     assert_eq!(engine.state().population, 0);
 
     let id = tile(&engine, HOME).building_id.unwrap();

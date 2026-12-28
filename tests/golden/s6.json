@@ -2,11 +2,11 @@
   "seed": 1,
   "script": "opening_standard",
   "hash_by_month": {
-    "12": "02f17c8347e23eea711bf07bcf6c1c25fb8a8dc3420378b879c4fd4a17cbb532",
-    "60": "7cf44a7c85e0c9f55e300dc682f0e97aa79f82a863bbc20c49e90537cca81c05",
-    "120": "b01b7c9080bb06ac4f008fb0998550e41c4c0cbff89f07ee0f12a269fc292dae"
+    "12": "228a27951d3ef1878bd10ca875b985d7ef1808848014bf70ba5898a58dc4b849",
+    "60": "d2b96321fb730f2719c74b9892b291a4aeb71bd9dc4cc7dded0e005938a6620f",
+    "120": "f865f9c93d6a8ff248ca6ad0e22e2727e551f6db26d95151b00ed1c322fc2173"
   },
-  "engineRulesVersion": 4,
-  "gameDataHash": "1e2cece6ae9dac24e9b85d9dcf4c83ab02170440cc0110e062c4747803458759",
+  "engineRulesVersion": 5,
+  "gameDataHash": "fec94a80d5dd0271e5ce267085cfd28d3c2bd9645d569c890fba8922901137f0",
   "scriptSha256": "7be93f9633c71efffdd700f0092e595a8094418eb2c4d781ea262dd9d7b1739a"
 }

@@ -5,7 +5,7 @@
 //! `v0010_acceptance.rs` 的三区划用例。
 //!
 //! 对应验收单 §2.3 第 1–4、6 条的内核部分：
-//! - 住宅区划 15 日成长、每日开工名额 2（E1 已关闭，空城 D_R = 40）、E4 口径、断邻清零；
+//! - 住宅区划 15 日成长、每日开工名额 2（E1 已关闭，空城 D_R = 40）、低地价住宅保持原级、断邻清零；
 //! - 不连道路/只有斜角道路不开工；
 //! - 日历（tick 400 = 第 1 年 2 月 11 日、tick 3600 = 第 2 年 1 月 1 日）；
 //! - 区划批量扣款、冲突格、资金边界、商业/工业已放开、4,096 上限；
@@ -161,9 +161,9 @@ fn single_zone_grows_on_day_fifteen() {
     );
 }
 
-/// 验收 1（E4）：落成后再跑 60 日，不升级、不荒废、人口不变。
+/// 验收 1：供给正常、地价不足的住宅，落成后再跑 60 日仍保持原级。
 #[test]
-fn completed_house_stays_lv1_under_e4() {
+fn completed_house_stays_lv1_on_low_value_land() {
     let mut engine = setup_single_zone();
     advance_days(&mut engine, 15);
     engine.step_ticks(1);
