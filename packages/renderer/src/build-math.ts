@@ -128,10 +128,11 @@ export interface RoadCostPreview {
 export interface BulldozeConfirmOptions {
   /** 单格道路实付造价（分，默认 10_000） */
   unitRoadCostCents?: number;
-  /** 高压线每格、电站和水塔每座的配置造价（分），未传的项目不计返款。 */
+  /** 高压线每格、市政设施每座的配置造价（分），未传的项目不计返款。 */
   unitLineCostCents?: number;
   plantCostCents?: number;
   waterTowerCostCents?: number;
+  parkCostCents?: number;
   /** 触发轻确认的可拆格数阈值（默认 5） */
   threshold?: number;
   /** 地图宽度（默认 64） */
@@ -394,6 +395,12 @@ export function previewZoneCost(
   return previewRoadCost(coords, tiles, treasuryCents, unitCostCents, mapWidth, mapHeight);
 }
 
+/** 区划建筑使用快照等级对应的 visualSpec，市政设施保留原型号。 */
+export function buildingModelId(defId: string, level: number): string {
+  if (level < 1 || level > 3 || !/^(res|com|ind)_lv[123]$/.test(defId)) return defId;
+  return defId.slice(0, -1) + level;
+}
+
 /**
  * 严格依据快照字段解析单个地块的展示形态（绝不自行推演成长或占地规则）
  * 判定顺序：施工中标记 > 成品建筑 > 道路 > 空区划 > 空地
@@ -411,7 +418,7 @@ export function resolveTileVisualKind(tile: TileSnapshot): TileVisualState {
     return {
       kind: "building",
       zone: tile.zone,
-      defId: tile.def_id,
+      defId: buildingModelId(tile.def_id, tile.level),
       level: tile.level,
     };
   }
@@ -477,6 +484,7 @@ export function needsBulldozeConfirm(
       removableTiles.push(coord);
       if (tile.occupancy === "road") refundCents += refund(unitRoadCostCents);
       if (tile.occupancy === "power_line") refundCents += refund(options.unitLineCostCents);
+      if (tile.def_id === "park_small") refundCents += refund(options.parkCostCents);
       const tower = tile.def_id === "water_tower_s";
       if (tower) hasWaterTower = true;
       if (

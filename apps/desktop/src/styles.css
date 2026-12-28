@@ -352,6 +352,7 @@ html[data-e2e="1"] *::after {
 /* 主画布区域：抽屉关闭时占满全宽，抽屉打开时自动收窄（1440×760 下 1100×712 ≈ 71.6% ≥ 70%） */
 .viewport-stage {
   position: relative;
+  container-type: inline-size;
   flex: 1 1 0;
   min-width: 0;
   min-height: 0;
@@ -464,6 +465,74 @@ html[data-e2e="1"] *::after {
 .tool-button-water[data-active="true"] {
   background: #0369a1;
   border-color: #0369a1;
+}
+
+.tool-button-park:hover,
+.tool-button-land_value:hover {
+  background: #ecfdf5;
+  border-color: #10b981;
+}
+
+.tool-button-park[data-active="true"],
+.tool-button-land_value[data-active="true"] {
+  background: #08734d;
+  border-color: #065f46;
+}
+
+.tool-button-pollution[data-active="true"] {
+  background: #783b5d;
+  border-color: #632c4b;
+}
+
+.overlay-controls {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  font-size: 12px;
+  color: #475569;
+}
+
+.overlay-buttons,
+.overlay-legend {
+  padding: 5px;
+  background: rgba(255, 255, 255, 0.96);
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.12);
+}
+
+.overlay-buttons {
+  display: grid;
+  width: 48px;
+  gap: 4px;
+  text-align: center;
+}
+
+.overlay-buttons .tool-button {
+  height: 34px;
+  padding: 0;
+  border-radius: 7px;
+}
+
+.overlay-legend {
+  position: absolute;
+  left: calc(100% + 8px);
+  bottom: 0;
+  width: 192px;
+  pointer-events: none;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 9px 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.overlay-legend div {
+  width: 100%;
+  height: 9px;
+  border-radius: 4px;
+  border: 1px solid rgba(15, 23, 42, 0.12);
 }
 
 .tool-button-zone:hover {
@@ -643,6 +712,9 @@ html[data-e2e="1"] *::after {
 }
 
 .inspector-heading {
+  position: sticky;
+  top: 0;
+  background: #fff;
   color: #0f172a;
   padding: 0 0 8px;
   margin-bottom: 8px;
@@ -682,17 +754,105 @@ html[data-e2e="1"] *::after {
   color: #0f172a;
 }
 
+.power-inspector:has(.building-details) {
+  width: 340px;
+}
+
+.building-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+  color: #0f172a;
+  font-size: 15px;
+}
+
+.building-title span {
+  font-size: 12px;
+  padding: 3px 8px;
+  background: #dcfce7;
+  color: #166534;
+  border-radius: 6px;
+}
+
+.building-title span[data-abandoned="true"] {
+  color: #fff;
+  background: #475569;
+}
+
+.building-details dl {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 22px;
+}
+
+.building-details h3,
+.power-inspector summary {
+  margin: 10px 0 6px;
+  padding-top: 10px;
+  border-top: 1px solid #e2e8f0;
+  font-size: 13px;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.power-inspector summary {
+  cursor: pointer;
+  color: #0369a1;
+}
+
+.building-scores dd[data-sign="1"] {
+  color: #047857;
+}
+
+.building-scores dd[data-sign="-1"] {
+  color: #b91c1c;
+}
+
+.building-details p {
+  margin-top: 8px;
+  font-size: 12px;
+}
+
 @media (max-width: 1280px) {
-  .hud-group, .build-island {
+  .hud-group {
+    gap: 5px;
+  }
+}
+
+@media (max-width: 1100px) {
+  .hud-bar {
+    padding: 0 6px;
+  }
+
+  .hud-brand-dot, .hud-divider {
+    display: none;
+  }
+
+  .speed-button, .hud-action-button, .hud-mode-badge {
+    padding: 0 4px;
+  }
+}
+
+@container (max-width: 1400px) {
+  .build-island {
     gap: 5px;
   }
 
-  .tool-button {
+  .build-island .tool-button {
     padding: 0 7px;
   }
+}
 
+@container (max-width: 1280px) {
   .build-island .island-hint {
     display: none;
+  }
+}
+
+@container (max-width: 1080px) {
+  .build-island .tool-button {
+    padding: 0 4px;
   }
 }
 

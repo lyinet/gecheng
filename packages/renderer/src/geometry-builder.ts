@@ -241,6 +241,23 @@ export function buildMergedVisualSpecGeometry(
     bodyGeos.push(createPartGeometry(curbPart), createPartGeometry(centerMarkPart));
   }
 
+  // 高等级楼体沿用数据定义的高度，在立面合入两道或三道窗带，低矮的工业楼也能辨级。
+  const level = spec.levels[0]?.level;
+  const facade = spec.parts[0];
+  if ((level === 2 || level === 3) && facade?.shape === "box") {
+    const [width, height, depth] = facade.size;
+    const [x, y, z] = facade.offset;
+    for (let i = 0; i < level; i++) {
+      bodyGeos.push(createPartGeometry({
+        shape: "box",
+        size: [width + 0.016, height / level * 0.24, depth + 0.016],
+        offset: [x, y - height / 2 + (i + 0.68) * height / level, z],
+        material: "body",
+        color: defId?.startsWith("com_") ? "#dbeafe" : "#475569",
+      }));
+    }
+  }
+
   // 为 1 级住宅合入屋顶坡檐与基座细节，保持单 InstancedMesh 1 DrawCall
   if (defId === "res_lv1") {
     const plinthPart: VisualPartSpec = {

@@ -18,6 +18,7 @@ import {
 } from "@gecheng/renderer";
 import {
   MAP_WIDTH,
+  TILE_FLAG_ABANDONED,
   type BendDirection,
   type FpsStats,
   type FullSnapshot,
@@ -40,6 +41,7 @@ import {
   ROAD_COST_CENTS,
   WATER_TOWER_COST_CENTS,
   ZONE_COST_CENTS,
+  buildingName,
   commandErrorToast,
   createBuildInput,
   describeRejectedReason,
@@ -60,6 +62,7 @@ import { createUtilityOverlayController, createTileInspector, type InspectionVie
 import { createFinanceController, EMPTY_FINANCE } from "./finance-ui";
 import { BankruptBuildNotice, EmergencyAidDialog, FinanceDrawer, FinanceHudAlerts } from "./finance-panels";
 import { TileInspectorPanel, UtilityHud } from "./utility-panels";
+import { HappinessHud, OverlayControls } from "./environment-panels";
 
 declare global {
   interface Window {
@@ -142,6 +145,13 @@ const TOOL_BUTTONS: ReadonlyArray<{
     modeLabel: "市政水塔",
     testId: "tool-water-tower",
     buttonClass: "tool-button-water",
+  },
+  {
+    tool: "park_small",
+    label: `${FACILITIES.park_small.name}（${formatYuan(FACILITIES.park_small.cost_cents)}）`,
+    modeLabel: FACILITIES.park_small.name,
+    testId: "tool-park-small",
+    buttonClass: "tool-button-park",
   },
   ...ZONE_TOOL_METAS.map((meta) => ({
     ...meta,
@@ -232,7 +242,7 @@ function tileIndex(coord: TileCoord): number {
 /**
  * 依据本地只读快照缓存判断悬停地块反馈（严禁调用 IPC，tech-architecture §8.5）
  */
-function evaluateLocalHover(
+export function evaluateLocalHover(
   coord: TileCoord | null,
   tool: ActiveTool,
   tileCache: Map<number, TileSnapshot>,
@@ -243,17 +253,18 @@ function evaluateLocalHover(
 
   if (tool === "none") {
     const visual = tile ? resolveTileVisualKind(tile) : null;
+    if (tile && visual?.kind === "building" && visual.defId) {
+      const state = (tile.flags & TILE_FLAG_ABANDONED) !== 0 ? " · 已荒废" : "";
+      return {
+        coord, status: "inspect",
+        summary: `(${coord.x}, ${coord.y}) · ${buildingName(visual.defId)}${state} · 单击查看详情`,
+      };
+    }
     const label =
       visual?.kind === "constructing"
         ? "施工中"
-        : visual?.kind === "building"
-          ? tile?.def_id === "res_lv1"
-            ? "住宅 1 级"
-            : tile?.def_id === "com_lv1"
-              ? "商业 1 级"
-              : tile?.def_id === "ind_lv1"
-                ? "工业 1 级"
-                : "建筑地块"
+        : tile?.occupancy === "power_line"
+          ? "高压线"
           : visual?.kind === "road"
             ? "普通道路"
             : visual?.kind === "zone"
@@ -265,13 +276,10 @@ function evaluateLocalHover(
               : tile?.terrain === "water"
                 ? "水域"
                 : "空地（平原）";
-    const utilityLabel = tile?.occupancy === "power_line"
-      ? "高压线"
-      : isFacilityTool(tile?.def_id) ? FACILITIES[tile.def_id].name : null;
     return {
       coord,
       status: "inspect",
-      summary: `(${coord.x}, ${coord.y}) · ${utilityLabel ?? label}`,
+      summary: `(${coord.x}, ${coord.y}) · ${label}`,
     };
   }
 
@@ -663,8 +671,7 @@ export function App() {
     const inspector = createTileInspector(bundle.bridge, () => syncStateRef.current.cityEpoch, setInspection);
     inspectorRef.current = inspector;
     const overlay = createUtilityOverlayController(bundle.bridge, (layer, cells) => {
-      if (layer === "water") viewportRef.current?.setWaterOverlay(cells);
-      else viewportRef.current?.setPowerOverlay(cells);
+      viewportRef.current?.setOverlay(layer, cells);
     });
     overlayRef.current = overlay;
 
@@ -753,17 +760,15 @@ export function App() {
         return;
       }
       sync.stateSeq = frame.state_seq;
+      const previous = hudRef.current;
       updateHudFromKernel(frame);
       if (frame.dirty_tiles.length > 0) {
         applySnapshotTiles(frame.dirty_tiles, false);
       }
-      // 纯时间帧不重查。电网或供水网可能在下一 Tick 才发布，且没有可见地块变化。
       const revisionChanged = frame.overlay_rev !== overlay.revision;
       // 跨城重同步期间可能还有旧城市的帧，图层等全量快照确认城市与版本。
       if (revisionChanged && !sync.resyncing) void overlay.sync(frame);
-      if (frame.dirty_tiles.length > 0 || revisionChanged) {
-        void inspector.refresh(frame.dirty_tiles);
-      }
+      void inspector.syncFrame(frame, previous, revisionChanged);
     };
     handleStateFrameRef.current = handleStateFrame;
 
@@ -937,7 +942,11 @@ export function App() {
         initialMode: activeToolRef.current === "none" ? "inspect" : "build",
         instantTransitions: isE2e,
         onTileClick: (coord) => {
-          if (activeToolRef.current === "none") void inspector.select(tileIndex(coord));
+          if (activeToolRef.current !== "none") return;
+          const index = tileIndex(coord);
+          const tile = tileCacheRef.current.get(index);
+          if (tile && tile.occupancy !== "empty") setFinanceDrawerOpen(false);
+          void inspector.select(index, tile);
         },
         onBuildDragStart: handleBuildDragStart,
         onBuildDragMove: handleBuildDragMove,
@@ -1048,6 +1057,7 @@ export function App() {
               {hud ? formatUnemploymentBp(hud.unemployment_bp) : "0.0%"}
             </span>
           </div>
+          <HappinessHud hud={hud} />
           <UtilityHud hud={hud} />
           <div className="hud-demand-group" role="group" aria-label="RCI 需求条（-100 到 100）">
             {demandBars.map((bar) => {
@@ -1134,6 +1144,7 @@ export function App() {
             title="查看财政收支、调整税率与拨款"
             onClick={(event) => {
               event.currentTarget.blur();
+              inspectorRef.current?.clear();
               setFinanceDrawerOpen((prev) => !prev);
             }}
           >
@@ -1163,6 +1174,15 @@ export function App() {
       <div className="workspace-shell" data-drawer-open={financeDrawerOpen ? "true" : "false"}>
         <main className="viewport-stage" ref={stageRef}>
         <div className="canvas-host" ref={canvasHostRef} />
+
+        <OverlayControls active={activeOverlay} onSelect={(layer) => {
+          const controller = overlayRef.current;
+          if (!controller) return;
+          void controller.select(controller.activeLayer === layer ? null : layer, {
+            deferUntilSnapshot: syncStateRef.current.resyncing,
+          });
+          setActiveOverlay(controller.activeLayer);
+        }} />
 
         {activeTool === "none" && inspection && (
           <TileInspectorPanel view={inspection} onClose={() => inspectorRef.current?.clear()} />
@@ -1262,33 +1282,9 @@ export function App() {
               {meta.label}
             </button>
           ))}
-          {(["power", "water"] as const).map((layer) => (
-            <button
-              key={layer}
-              type="button"
-              className={`tool-button tool-button-${layer}`}
-              data-testid={`toggle-${layer}-overlay`}
-              data-active={activeOverlay === layer}
-              aria-pressed={activeOverlay === layer}
-              title={layer === "power"
-                ? "缺电为橙红，已供电为青绿，电源为金黄"
-                : "容量不足为橙红，已供水为蓝色，源设施水塔为深蓝"}
-              onClick={(event) => {
-                event.currentTarget.blur();
-                const controller = overlayRef.current;
-                if (!controller) return;
-                void controller.select(controller.activeLayer === layer ? null : layer, {
-                  deferUntilSnapshot: syncStateRef.current.resyncing,
-                });
-                setActiveOverlay(controller.activeLayer);
-              }}
-            >
-              {layer === "power" ? "电力图层" : "供水图层"}
-            </button>
-          ))}
           <span className="island-hint">
             {isFacilityTool(activeTool) ? "单击放置 · R 旋转 · Esc 取消"
-              : activeTool === "none" ? "单击地块查看供电与供水 · H 回正"
+              : activeTool === "none" ? "单击查看建筑或水电网络 · Esc 关闭"
               : activeTool === "road" || activeTool === "power_line"
                 ? "拖拽建造 · Tab 翻折弯 · Esc 取消"
                 : "拖拽框选 · Space 暂停 · Esc 取消"}

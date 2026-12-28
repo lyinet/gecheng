@@ -15,17 +15,28 @@ import {
   MAP_HEIGHT,
   MAP_WIDTH,
   TILE_COUNT,
+  TILE_FLAG_ABANDONED,
   TILE_FLAG_NO_POWER,
   TILE_FLAG_NO_WATER,
   type OverlayLayer,
   type TileSnapshot,
 } from "@gecheng/shared-protocol";
-import { powerOverlayStyle, SCENE_COLORS, waterOverlayStyle } from "./palette";
+import { buildingModelId } from "./build-math";
+import {
+  landValueOverlayStyle, pollutionOverlayStyle, powerOverlayStyle, SCENE_COLORS, waterOverlayStyle,
+} from "./palette";
 
 const ICON_SIZE = 22;
-const LAYERS = ["power", "water"] as const satisfies readonly OverlayLayer[];
-type UtilityLayer = (typeof LAYERS)[number];
-type OutageIcon = { x: number; z: number; defId: string | null; paired: boolean };
+const OVERLAY_STYLES = {
+  power: powerOverlayStyle,
+  water: waterOverlayStyle,
+  pollution: pollutionOverlayStyle,
+  land_value: landValueOverlayStyle,
+};
+const BADGES = ["power", "water", "abandoned"] as const;
+type Badge = (typeof BADGES)[number];
+const BADGE_FLAGS = { power: TILE_FLAG_NO_POWER, water: TILE_FLAG_NO_WATER, abandoned: TILE_FLAG_ABANDONED };
+type OutageIcon = { x: number; z: number; defId: string | null; slot: number };
 
 /** 用整栋建筑的占地求中心，允许仅部分格收到缺电标记。无 ID 的格使用独立的键空间。 */
 function groupOutages(tiles: Iterable<TileSnapshot>) {
@@ -40,30 +51,29 @@ function groupOutages(tiles: Iterable<TileSnapshot>) {
       group = { x: 0, z: 0, count: 0, defId: tile.def_id, flags: 0 };
       groups.set(key, group);
     }
-    if (tile.is_anchor) group.defId = tile.def_id;
+    if (tile.is_anchor && tile.def_id) group.defId = buildingModelId(tile.def_id, tile.level);
     group.x += (tile.index % MAP_WIDTH) + 0.5;
     group.z += Math.floor(tile.index / MAP_WIDTH) + 0.5;
     group.count++;
     group.flags |= tile.flags;
   }
-  const icons: Record<UtilityLayer, OutageIcon[]> = { power: [], water: [] };
+  const icons: Record<Badge, OutageIcon[]> = { power: [], water: [], abandoned: [] };
   for (const { x, z, count, defId, flags } of groups.values()) {
-    const power = (flags & TILE_FLAG_NO_POWER) !== 0;
-    const water = (flags & TILE_FLAG_NO_WATER) !== 0;
-    if (!power && !water) continue;
-    const icon = { x: x / count, z: z / count, defId, paired: power && water };
-    if (power) icons.power.push(icon);
-    if (water) icons.water.push(icon);
+    if (!flags) continue;
+    const active = BADGES.filter((badge) => (flags & BADGE_FLAGS[badge]) !== 0);
+    active.forEach((badge, index) => {
+      icons[badge].push({ x: x / count, z: z / count, defId, slot: index - (active.length - 1) / 2 });
+    });
   }
   return icons;
 }
 
 /** 返回占地中心，屏幕偏移由渲染时的正交投影决定。 */
-export function collectOutageIcons(tiles: Iterable<TileSnapshot>, layer: UtilityLayer = "power") {
+export function collectOutageIcons(tiles: Iterable<TileSnapshot>, layer: Badge = "power") {
   return groupOutages(tiles)[layer].map(({ x, z, defId }) => ({ x, z, defId }));
 }
 
-function createOverlay(layer: UtilityLayer) {
+function createOverlay(layer: OverlayLayer) {
   const pixels = new Uint8Array(TILE_COUNT * 4);
   const texture = new DataTexture(pixels, MAP_WIDTH, MAP_HEIGHT);
   texture.colorSpace = SRGBColorSpace;
@@ -82,13 +92,15 @@ function createOverlay(layer: UtilityLayer) {
 }
 
 /** 每种告警用一张徽标纹理和一批屏幕朝向的点，缩放地图时图标仍保持可读。 */
-function createOutagePoints(layer: UtilityLayer) {
+function createOutagePoints(layer: Badge) {
   if (typeof document === "undefined") return null;
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = 64;
   const ctx = canvas.getContext("2d");
   if (!ctx) return null;
-  ctx.fillStyle = layer === "water" ? SCENE_COLORS.waterOutageBadge : SCENE_COLORS.outageBadge;
+  ctx.fillStyle = {
+    power: SCENE_COLORS.outageBadge, water: SCENE_COLORS.waterOutageBadge, abandoned: SCENE_COLORS.abandonedBadge,
+  }[layer];
   ctx.strokeStyle = "#fff";
   ctx.lineWidth = 4;
   ctx.beginPath();
@@ -96,9 +108,11 @@ function createOutagePoints(layer: UtilityLayer) {
   ctx.fill();
   ctx.stroke();
   ctx.fillStyle = "#fff";
-  ctx.fill(new Path2D(layer === "water"
-    ? "M32 9 C28 18 17 28 17 38 A15 15 0 0 0 47 38 C47 28 36 18 32 9 Z"
-    : "M33 10 L16 36 H30 L26 55 L49 27 H35 L42 10 Z"));
+  ctx.fill(new Path2D({
+    water: "M32 9 C28 18 17 28 17 38 A15 15 0 0 0 47 38 C47 28 36 18 32 9 Z",
+    power: "M33 10 L16 36 H30 L26 55 L49 27 H35 L42 10 Z",
+    abandoned: "M12 28 L32 11 L52 28 L48 33 L32 20 L16 33 Z M20 34 L25 29 L32 36 L39 29 L44 34 L37 41 L44 48 L39 53 L32 46 L25 53 L20 48 L27 41 Z",
+  }[layer]));
 
   const texture = new CanvasTexture(canvas);
   texture.colorSpace = SRGBColorSpace;
@@ -122,8 +136,8 @@ function release(object: Mesh<PlaneGeometry, MeshBasicMaterial> | Points<BufferG
 
 export class UtilityVisuals {
   private overlay: ReturnType<typeof createOverlay> | null = null;
-  private readonly points: Record<UtilityLayer, ReturnType<typeof createOutagePoints>> = { power: null, water: null };
-  private icons: Record<UtilityLayer, OutageIcon[]> = { power: [], water: [] };
+  private readonly points: Record<Badge, ReturnType<typeof createOutagePoints>> = { power: null, water: null, abandoned: null };
+  private icons: Record<Badge, OutageIcon[]> = { power: [], water: [], abandoned: [] };
   private offset = 0;
   private readonly buildings = new Map<number, TileSnapshot>();
 
@@ -132,7 +146,7 @@ export class UtilityVisuals {
     private readonly roofHeight: (defId: string | null) => number,
   ) {}
 
-  setOverlay(cells: Uint8Array | null, layer: UtilityLayer = "power") {
+  setOverlay(cells: Uint8Array | null, layer: OverlayLayer = "power") {
     if (cells && cells.length !== TILE_COUNT) throw new RangeError(`图层需要 ${TILE_COUNT} 格`);
     if (this.overlay && (!cells || this.overlay.layer !== layer)) {
       release(this.overlay.mesh);
@@ -144,7 +158,7 @@ export class UtilityVisuals {
       this.scene.add(this.overlay.mesh);
     }
     const { pixels, texture } = this.overlay;
-    const styleFor = layer === "water" ? waterOverlayStyle : powerOverlayStyle;
+    const styleFor = OVERLAY_STYLES[layer];
     pixels.fill(0);
     for (let i = 0; i < cells.length; i++) {
       const style = styleFor(cells[i]!);
@@ -175,7 +189,7 @@ export class UtilityVisuals {
     }
     if (!dirty) return;
     this.icons = groupOutages(this.buildings.values());
-    for (const layer of LAYERS) {
+    for (const layer of BADGES) {
       const count = this.icons[layer].length;
       let points = this.points[layer];
       if (!count) {
@@ -194,13 +208,12 @@ export class UtilityVisuals {
     }
   }
 
-  private positionIcons(layer: UtilityLayer) {
+  private positionIcons(layer: Badge) {
     const positions = this.points[layer]?.geometry.getAttribute("position");
     if (!positions) return;
-    // 等距相机的屏幕右向为 (1, 0, -1) / √2，左右各移半个间距，屋顶高度不变。
-    const shift = layer === "water" ? this.offset : -this.offset;
-    this.icons[layer].forEach(({ x, z, defId, paired }, i) => {
-      const dx = paired ? shift : 0;
+    // 等距相机的屏幕右向为 (1, 0, -1) / √2，多枚标识在屋顶上方居中排列。
+    this.icons[layer].forEach(({ x, z, defId, slot }, i) => {
+      const dx = slot * this.offset;
       positions.setXYZ(i, x + dx, this.roofHeight(defId) + 0.65, z - dx);
     });
     positions.needsUpdate = true;
@@ -208,19 +221,19 @@ export class UtilityVisuals {
 
   animate(nowMs: number, unitsPerPixel?: number) {
     // 徽标固定为 22 CSS 像素。缩放时按投影换算，双图标之间始终留 2 像素。
-    const offset = unitsPerPixel === undefined ? this.offset : (ICON_SIZE + 2) / 2 * unitsPerPixel * Math.SQRT1_2;
+    const offset = unitsPerPixel === undefined ? this.offset : (ICON_SIZE + 2) * unitsPerPixel * Math.SQRT1_2;
     const resized = this.offset !== offset;
     this.offset = offset;
-    for (const layer of LAYERS) {
+    for (const layer of BADGES) {
       const points = this.points[layer];
       if (!points) continue;
       if (resized) this.positionIcons(layer);
-      points.material.opacity = 0.68 + 0.32 * Math.cos(nowMs * Math.PI / 600);
+      if (layer !== "abandoned") points.material.opacity = 0.68 + 0.32 * Math.cos(nowMs * Math.PI / 600);
     }
   }
 
   private clearIcons() {
-    for (const layer of LAYERS) {
+    for (const layer of BADGES) {
       const points = this.points[layer];
       if (points) release(points);
       this.points[layer] = null;

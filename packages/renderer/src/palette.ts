@@ -59,6 +59,8 @@ export const SCENE_COLORS = {
   scaffoldPost: 0x92400e,
   outageBadge: "#c62419",
   waterOutageBadge: "#0369a1",
+  abandonedBadge: "#334155",
+  abandonedBody: 0x677383,
 } as const;
 
 const POWER_STYLES: Readonly<Record<number, { color: number; opacity: number } | null>> = {
@@ -82,6 +84,36 @@ export function waterOverlayStyle(value: number) {
 /** 编码是枚举，保留值和空格都不着色。 */
 export function powerOverlayStyle(value: number) {
   return POWER_STYLES[value] ?? null;
+}
+
+/** 环境图层的 0、50、100 色标，同时供图例使用。 */
+export const ENVIRONMENT_COLORS = {
+  pollution: ["#f1f2f4", "#ae7894", "#481c36"],
+  land_value: ["#f1f2f4", "#61b58b", "#06452f"],
+} as const;
+
+// 帧中 50 分的编码为 127。直接按字节查色，不反推或重算场值。
+function environmentScale(colors: readonly [string, string, string]) {
+  const [low, mid, high] = colors.map((color) => resolvePaletteColor(color));
+  return Array.from({ length: 256 }, (_, value) => {
+    const from = value <= 127 ? low! : mid!;
+    const to = value <= 127 ? mid! : high!;
+    const t = value <= 127 ? value / 127 : (value - 127) / 128;
+    const channel = (shift: number) =>
+      Math.round(((from >> shift) & 255) * (1 - t) + ((to >> shift) & 255) * t);
+    return { color: (channel(16) << 16) | (channel(8) << 8) | channel(0), opacity: 0.78 };
+  });
+}
+
+const POLLUTION_STYLES = environmentScale(ENVIRONMENT_COLORS.pollution);
+const LAND_VALUE_STYLES = environmentScale(ENVIRONMENT_COLORS.land_value);
+
+export function pollutionOverlayStyle(value: number) {
+  return POLLUTION_STYLES[value] ?? null;
+}
+
+export function landValueOverlayStyle(value: number) {
+  return LAND_VALUE_STYLES[value] ?? null;
 }
 
 /**

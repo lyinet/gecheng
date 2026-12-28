@@ -29,8 +29,10 @@ import {
   MAP_HEIGHT,
   MAP_WIDTH,
   TILE_COUNT,
+  TILE_FLAG_ABANDONED,
   type BuildingGameDataEntry,
   type FpsStats,
+  type OverlayLayer,
   type TileCoord,
   type TileSnapshot,
   type ZoneKind,
@@ -58,11 +60,14 @@ import {
   createRoadSliceGeometry,
   createZoneTileGeometry,
 } from "./geometry-builder";
-import { SCENE_COLORS } from "./palette";
+import { resolvePaletteColor, SCENE_COLORS } from "./palette";
 import { UtilityVisuals } from "./power-visuals";
 
 export type { ViewportInteractionMode } from "./camera-controller";
-export { VISUAL_COLOR_PALETTE, SCENE_COLORS, powerOverlayStyle, waterOverlayStyle, resolvePaletteColor } from "./palette";
+export {
+  VISUAL_COLOR_PALETTE, SCENE_COLORS, ENVIRONMENT_COLORS, powerOverlayStyle, waterOverlayStyle,
+  pollutionOverlayStyle, landValueOverlayStyle, resolvePaletteColor,
+} from "./palette";
 export { collectOutageIcons } from "./power-visuals";
 export {
   FALLBACK_COM_LV1_VISUAL_SPEC,
@@ -104,6 +109,7 @@ export {
   formatSignedYuan,
   formatUnemploymentBp,
   formatYuan,
+  buildingModelId,
   getRoadSliceUvOffset,
   getZoneTileColorHex,
   isCore2x2BuildingId,
@@ -185,13 +191,15 @@ const PREVIEW_COLOR_BULLDOZE = new Color(0xf97316);
 const ZONE_COLOR_RESIDENTIAL = new Color(getZoneTileColorHex("residential"));
 const ZONE_COLOR_COMMERCIAL = new Color(getZoneTileColorHex("commercial"));
 const ZONE_COLOR_INDUSTRIAL = new Color(getZoneTileColorHex("industrial"));
+const NORMAL_TINT = new Color(0xffffff);
 
 interface BuildingInstanceBucket {
   readonly defId: string;
   readonly geometry: BufferGeometry;
   readonly material: MeshLambertMaterial;
   readonly mesh: InstancedMesh;
-  readonly tileIndices: Set<number>;
+  readonly abandonedByTile: Map<number, boolean>;
+  readonly abandonedTint: Color;
 }
 
 /**
@@ -604,12 +612,16 @@ export class CityViewport {
     this.cameraController.resetView();
   }
 
+  public setOverlay(layer: OverlayLayer, cells: Uint8Array | null): void {
+    this.utilityVisuals.setOverlay(cells, layer);
+  }
+
   public setPowerOverlay(cells: Uint8Array | null): void {
-    this.utilityVisuals.setOverlay(cells);
+    this.setOverlay("power", cells);
   }
 
   public setWaterOverlay(cells: Uint8Array | null): void {
-    this.utilityVisuals.setOverlay(cells, "water");
+    this.setOverlay("water", cells);
   }
 
   /** 应用全量或增量地块快照并刷新道路 / 区划 / 施工脚手架 / 建筑 InstancedMesh 缓冲 */
@@ -640,12 +652,15 @@ export class CityViewport {
       if (prevDef) {
         this.buildingTileDefMap.delete(tileIndex);
         const bucket = this.buildingBuckets.get(prevDef);
-        if (bucket && bucket.tileIndices.delete(tileIndex)) {
+        if (bucket?.abandonedByTile.delete(tileIndex)) {
           dirtyBuildingDefs.add(prevDef);
         }
       }
     };
 
+    if (replaceAll) {
+      for (const index of this.buildingTileDefMap.keys()) removeFromBuilding(index);
+    }
     for (const tile of tiles) {
       const visual = resolveTileVisualKind(tile);
       const idx = tile.index;
@@ -673,14 +688,13 @@ export class CityViewport {
         removeFromConstructing(idx);
         const bucketKey = resolveBuildingBucketKey(visual.defId, this.buildingBuckets);
         const prevDef = this.buildingTileDefMap.get(idx);
-        if (prevDef !== bucketKey) {
-          removeFromBuilding(idx);
-          const bucket = this.buildingBuckets.get(bucketKey);
-          if (bucket) {
-            bucket.tileIndices.add(idx);
-            this.buildingTileDefMap.set(idx, bucketKey);
-            dirtyBuildingDefs.add(bucketKey);
-          }
+        if (prevDef !== bucketKey) removeFromBuilding(idx);
+        const bucket = this.buildingBuckets.get(bucketKey);
+        const abandoned = (tile.flags & TILE_FLAG_ABANDONED) !== 0;
+        if (bucket && bucket.abandonedByTile.get(idx) !== abandoned) {
+          bucket.abandonedByTile.set(idx, abandoned);
+          this.buildingTileDefMap.set(idx, bucketKey);
+          dirtyBuildingDefs.add(bucketKey);
         }
       } else if (visual.kind === "zone" && visual.zone) {
         removeFromRoad(idx);
@@ -906,12 +920,18 @@ export class CityViewport {
       mesh.frustumCulled = false;
       this.scene.add(mesh);
 
+      // 实例色与顶点色相乘。抵消各型号的主体底色，让荒废建筑呈同一冷灰色。
+      const base = new Color(resolvePaletteColor(spec.color));
+      const gray = new Color(SCENE_COLORS.abandonedBody);
       this.buildingBuckets.set(id, {
         defId: id,
         geometry,
         material,
         mesh,
-        tileIndices: new Set<number>(),
+        abandonedByTile: new Map(),
+        abandonedTint: new Color(
+          gray.r / Math.max(base.r, 0.01), gray.g / Math.max(base.g, 0.01), gray.b / Math.max(base.b, 0.01),
+        ),
       });
     }
   }
@@ -975,7 +995,7 @@ export class CityViewport {
     if (!bucket) return;
 
     let instanceIndex = 0;
-    for (const tileIndex of bucket.tileIndices) {
+    for (const [tileIndex, abandoned] of bucket.abandonedByTile) {
       const x = tileIndex % MAP_WIDTH;
       const y = Math.floor(tileIndex / MAP_WIDTH);
       this.dummyObject.position.set(x + 0.5, 0, y + 0.5);
@@ -983,6 +1003,7 @@ export class CityViewport {
       this.dummyObject.scale.set(1, 1, 1);
       this.dummyObject.updateMatrix();
       bucket.mesh.setMatrixAt(instanceIndex, this.dummyObject.matrix);
+      bucket.mesh.setColorAt(instanceIndex, abandoned ? bucket.abandonedTint : NORMAL_TINT);
       instanceIndex += 1;
     }
 
@@ -992,6 +1013,7 @@ export class CityViewport {
       bucket.mesh.setMatrixAt(0, this.identityMatrix);
     }
     bucket.mesh.instanceMatrix.needsUpdate = true;
+    if (bucket.mesh.instanceColor) bucket.mesh.instanceColor.needsUpdate = true;
   }
 
   private computeP95FrameMs(windowSec: number): number {

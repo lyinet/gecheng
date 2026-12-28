@@ -1,5 +1,6 @@
 import { MAP_WIDTH, type HudSnapshot } from "@gecheng/shared-protocol";
 import { powerHud, waterHud, type InspectionView } from "./power-ui";
+import { BuildingDetails } from "./environment-panels";
 
 export function UtilityHud({ hud }: { hud: HudSnapshot | null }) {
   const power = powerHud(hud);
@@ -46,20 +47,28 @@ function NetworkDetails({ title, rows }: { title: string; rows: InspectionView["
 }
 
 export function TileInspectorPanel({ view, onClose }: { view: InspectionView; onClose: () => void }) {
+  const building = view.building;
+  const networks = (
+    <div className="inspector-networks">
+      <NetworkDetails title="供电" rows={view.rows} />
+      <NetworkDetails title="供水" rows={view.waterRows} />
+    </div>
+  );
   return (
-    <aside className="power-inspector" data-testid="power-inspector" aria-label="供电与供水检查器">
+    <aside
+      className="power-inspector"
+      data-testid="power-inspector"
+      aria-label={building ? "建筑检查器" : "供电与供水检查器"}
+    >
       <div className="inspector-heading">
-        <strong>地块检查 · ({view.index % MAP_WIDTH}, {Math.floor(view.index / MAP_WIDTH)})</strong>
-        <button type="button" aria-label="关闭检查器" onClick={onClose}>×</button>
+        <strong>{building ? "建筑检查" : "地块检查"} · ({view.index % MAP_WIDTH}, {Math.floor(view.index / MAP_WIDTH)})</strong>
+        <button type="button" data-testid="close-inspector" aria-label="关闭检查器" onClick={onClose}>×</button>
       </div>
-      {view.message ? (
-        <p role="status">{view.message}</p>
-      ) : (
-        <div className="inspector-networks">
-          <NetworkDetails title="供电" rows={view.rows} />
-          <NetworkDetails title="供水" rows={view.waterRows} />
-        </div>
-      )}
+      {building && <BuildingDetails building={building} />}
+      {view.buildingError && <p role="status">{view.buildingError}</p>}
+      {view.rows.length || view.waterRows.length ? (
+        building ? <details><summary>供电与供水网络</summary>{networks}</details> : networks
+      ) : !building && !view.buildingError && <p role="status">{view.message}</p>}
     </aside>
   );
 }

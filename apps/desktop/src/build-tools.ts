@@ -42,6 +42,7 @@ function buildingDef(defId: string) {
 export const FACILITIES = {
   power_coal_s: { ...buildingDef("power_coal_s"), name: "燃煤电站" },
   water_tower_s: buildingDef("water_tower_s"),
+  park_small: { ...buildingDef("park_small"), name: "街心公园" },
 };
 export const COAL_COST_CENTS = FACILITIES.power_coal_s.cost_cents;
 export const WATER_TOWER_COST_CENTS = FACILITIES.water_tower_s.cost_cents;
@@ -62,6 +63,11 @@ export interface ActiveDragSession {
 
 export function isFacilityTool(tool: string | null | undefined): tool is FacilityTool {
   return tool != null && Object.hasOwn(FACILITIES, tool);
+}
+
+export function buildingName(defId: string) {
+  if (isFacilityTool(defId)) return FACILITIES[defId].name;
+  return BUILDINGS_DATA.buildings.find((b) => b.def_id === defId)?.name ?? defId;
 }
 
 export function rotateFacility(rotation: number, repeat = false): number {
@@ -141,6 +147,7 @@ export function previewBulldoze(
     unitLineCostCents: LINE_COST_CENTS,
     plantCostCents: COAL_COST_CENTS,
     waterTowerCostCents: WATER_TOWER_COST_CENTS,
+    parkCostCents: FACILITIES.park_small.cost_cents,
   });
   const removable = new Set(summary.removableTiles.map((coord) => coordToTileIndex(coord)));
   const items: PreviewTileItem[] = summary.removableTiles.map((coord) => ({ coord, status: "bulldoze" }));

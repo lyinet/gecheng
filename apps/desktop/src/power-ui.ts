@@ -1,4 +1,5 @@
 import type {
+  BuildingInspection,
   HudSnapshot,
   OverlayLayer,
   OverlaySnapshot,
@@ -118,6 +119,8 @@ export interface InspectionView {
   message?: string;
   rows: InspectionRows;
   waterRows: InspectionRows;
+  building?: BuildingInspection;
+  buildingError?: string;
 }
 
 function emptyInspection(index: number, message = "此地块暂无电力信息或供水信息"): InspectionView {
@@ -163,45 +166,81 @@ function inspectionView({ index, power, water }: TileInspection): InspectionView
 
 /** 每次选择、刷新或关闭都会使之前的请求失效，包括对同一格的重复查询。 */
 export function createTileInspector(
-  bridge: Pick<SimBridge, "inspectTile">,
+  bridge: Pick<SimBridge, "inspectTile"> & Partial<Pick<SimBridge, "inspectBuilding">>,
   currentEpoch: () => number,
   publish: (view: InspectionView | null) => void,
 ) {
   let selection: number | null = null;
+  let selectedTile: TileSnapshot | undefined;
+  let networkOnly = false;
   let request = 0;
+
+  function clear() {
+    request += 1;
+    selection = null;
+    selectedTile = undefined;
+    networkOnly = false;
+    publish(null);
+  }
 
   async function refresh(changedTiles?: readonly TileSnapshot[]) {
     if (selection === null) return;
     const index = selection;
     const epoch = currentEpoch();
     const id = ++request;
-    // 拆除帧已确认该格为空，立即作废在途查询，避免等待下一 Tick 或 IPC 往返。
-    if (changedTiles?.some((tile) => tile.index === index && tile.occupancy === "empty")) {
-      publish(emptyInspection(index));
+    const changed = changedTiles?.find((tile) => tile.index === index);
+    if (selectedTile && changed) selectedTile = changed;
+    // 空地立即收起建筑详情。仅查看管网时保留原有的无分量提示。
+    if ((changed ?? selectedTile)?.occupancy === "empty") {
+      if (selectedTile && !networkOnly) clear();
+      else publish(emptyInspection(index));
       return;
     }
-    const isCurrent = () => id === request && epoch === currentEpoch();
-    try {
-      const result = await bridge.inspectTile(index);
-      if (isCurrent() && result.city_epoch === epoch && result.index === index) {
-        publish(inspectionView(result));
-      }
-    } catch {
-      if (isCurrent()) publish(emptyInspection(index, "地块信息查询失败，请重新选择地块"));
+
+    const buildingTile = selectedTile?.occupancy === "building" ? selectedTile : null;
+    const [network, detail] = await Promise.allSettled([
+      bridge.inspectTile(index),
+      buildingTile ? bridge.inspectBuilding?.(index) : null,
+    ]);
+    if (id !== request || epoch !== currentEpoch()) return;
+    const matches = (result: TileInspection | BuildingInspection) =>
+      result.city_epoch === epoch && result.index === index;
+    if (network.status === "fulfilled" && !matches(network.value)) return;
+    const view = network.status === "fulfilled"
+      ? inspectionView(network.value)
+      : emptyInspection(index, "地块信息查询失败，请重新选择地块");
+    const hasNetwork = view.rows.length > 0 || view.waterRows.length > 0;
+    if (detail.status === "rejected") {
+      view.buildingError = "建筑信息查询失败，请重新选择建筑";
+    } else if (detail.value) {
+      const building = detail.value;
+      if (!matches(building) || (buildingTile?.building_id != null && buildingTile.building_id !== building.building_id)) return;
+      view.building = building;
+    } else if (buildingTile && !hasNetwork && network.status === "fulfilled") {
+      clear();
+      return;
     }
+    networkOnly = hasNetwork && !view.building && !view.buildingError;
+    publish(view);
   }
 
   return {
-    select(index: number) {
+    select(index: number, tile?: TileSnapshot) {
       selection = index;
+      selectedTile = tile;
+      if (tile?.occupancy === "empty") return refresh();
+      networkOnly = false;
       publish(emptyInspection(index, "正在查询地块信息…"));
       return refresh();
     },
-    refresh,
-    clear() {
-      request += 1;
-      selection = null;
-      publish(null);
+    syncFrame({ hud, dirty_tiles }: StateFrame, previous: HudSnapshot | null, revisionChanged: boolean) {
+      // K1 日结可能只改变建筑分值或连续天数，地块和图层版本均不变。
+      const scoresChanged = previous?.day !== hud.day ||
+        previous.tax_r !== hud.tax_r || previous.tax_c !== hud.tax_c ||
+        previous.tax_i !== hud.tax_i || previous.happiness_avg !== hud.happiness_avg;
+      if (dirty_tiles.length > 0 || revisionChanged || scoresChanged) return refresh(dirty_tiles);
     },
+    refresh,
+    clear,
   };
 }
