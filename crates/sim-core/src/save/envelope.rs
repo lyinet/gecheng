@@ -15,7 +15,7 @@ use crate::{
     game_data::{GameData, RuleOverrides},
     pollution,
     rng::RngState,
-    state::PublishedNetwork,
+    state::{self, PublishedNetwork},
     BuildingOrder, SimEngine, SimState,
 };
 
@@ -27,12 +27,22 @@ pub struct DecodedSave {
     pub engine: SimEngine,
 }
 
-// 持久化字段白名单。与旧内存夹具不同，零值也必须写入，不能为缺失的必填字段补默认值。
+// 持久化字段白名单。必填字段的零值也必须写入，新增的城市名与地图 ID 在默认值时省略以兼容旧档。
 // remote 派生在编译期核对 SimState 的字段，保存时直接借用，不复制回放。
 #[derive(Serialize, Deserialize)]
 #[serde(remote = "SimState", deny_unknown_fields)]
 struct SavedState {
     city_id: String,
+    #[serde(
+        default = "state::default_city_name",
+        skip_serializing_if = "state::is_default_city_name"
+    )]
+    city_name: String,
+    #[serde(
+        default = "state::default_map_id",
+        skip_serializing_if = "state::is_default_map_id"
+    )]
+    map_id: String,
     tick: u64,
     year: u32,
     month: u8,

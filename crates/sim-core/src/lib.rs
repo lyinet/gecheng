@@ -19,6 +19,7 @@ pub mod map;
 mod network;
 pub mod pollution;
 pub mod power;
+pub mod preset_maps;
 pub mod rng;
 pub mod save;
 pub mod state;

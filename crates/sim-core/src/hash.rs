@@ -8,7 +8,7 @@
 
 use sha2::{Digest, Sha256};
 
-use crate::{save::ENGINE_RULES_VERSION, SimState};
+use crate::{save::ENGINE_RULES_VERSION, state, SimState};
 use sim_protocol::types::{SimSpeed, TileOccupancy};
 
 /// 计算城市状态哈希（十六进制小写）。
@@ -155,6 +155,13 @@ pub fn compute_state_hash(state: &SimState, game_data_hash: &str) -> String {
             state.emergency_aid_months,
             u8::from(state.emergency_aid_claimed),
         ]);
+    }
+
+    // 默认平地旧城保持规则 5 的字节序列。其余城市同时写入两个带长度的 UTF-8 字符串。
+    if !state::is_default_city_name(&state.city_name) || !state::is_default_map_id(&state.map_id) {
+        hasher.update(b"CITY_MAP_V1");
+        update_str(&mut hasher, &state.city_name);
+        update_str(&mut hasher, &state.map_id);
     }
 
     hex_encode(&hasher.finalize())

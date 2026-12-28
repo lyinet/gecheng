@@ -22,6 +22,7 @@ use crate::hash;
 use crate::land_value::LandValueField;
 use crate::map;
 use crate::pollution::{self, PollutionField};
+use crate::preset_maps;
 use crate::rng::{DeterministicRng, RngState};
 use crate::water::{self, WaterGrid};
 use sim_protocol::types::{
@@ -44,6 +45,39 @@ pub const DEFAULT_TAX_RATE: u8 = 9;
 /// 默认水电拨款 100%（P0 只有电力、供水两项，D-G-07）
 pub const DEFAULT_BUDGET_PERCENT: u8 = 100;
 
+pub const DEFAULT_CITY_NAME: &str = "格城";
+pub const MAX_CITY_NAME_CHARS: usize = 16;
+
+pub(crate) fn default_city_name() -> String {
+    DEFAULT_CITY_NAME.into()
+}
+
+pub(crate) fn is_default_city_name(name: &str) -> bool {
+    name == DEFAULT_CITY_NAME
+}
+
+pub(crate) fn default_map_id() -> String {
+    preset_maps::PLAIN.into()
+}
+
+pub(crate) fn is_default_map_id(id: &str) -> bool {
+    id == preset_maps::PLAIN
+}
+
+/// 去掉首尾空白后，空名回退到「格城」。按 Unicode 标量计数，超长直接拒绝，不截断。
+pub(crate) fn normalize_city_name(name: &str) -> Result<&str, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Ok(DEFAULT_CITY_NAME);
+    }
+    if name.chars().count() > MAX_CITY_NAME_CHARS {
+        return Err(format!("城市名不能超过 {MAX_CITY_NAME_CHARS} 个字符"));
+    }
+    // 城市名会原样写入存档，提前拒绝无法保存的名字。
+    crate::save::check_text(name).map_err(|_| "城市名包含存档禁止的内容")?;
+    Ok(name)
+}
+
 /// 实体建筑的落成顺序（sim-rules §1.3）。拆除只清理实体记录，序号不回收。
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BuildingOrder {
@@ -62,6 +96,13 @@ impl BuildingOrder {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SimState {
     pub city_id: String,
+    #[serde(
+        default = "default_city_name",
+        skip_serializing_if = "is_default_city_name"
+    )]
+    pub city_name: String,
+    #[serde(default = "default_map_id", skip_serializing_if = "is_default_map_id")]
+    pub map_id: String,
     pub tick: u64,
     pub year: u32,
     pub month: u8,
@@ -246,16 +287,46 @@ impl SimEngine {
         Self::new_with_rules(seed, city_id, RuleOverrides::default())
     }
 
+    /// 在指定预设上新建城市。空白名称使用默认名，超长、含存档禁止内容或未知地图返回错误。
+    pub fn new_with_preset(
+        seed: [u8; 32],
+        city_id: impl Into<String>,
+        city_name: impl AsRef<str>,
+        map_id: impl AsRef<str>,
+    ) -> Result<Self, String> {
+        Self::new_city(
+            seed,
+            city_id,
+            city_name.as_ref(),
+            map_id.as_ref(),
+            RuleOverrides::default(),
+        )
+    }
+
     pub fn new_with_rules(
         seed: [u8; 32],
         city_id: impl Into<String>,
         rules: RuleOverrides,
     ) -> Result<Self, String> {
+        Self::new_city(seed, city_id, DEFAULT_CITY_NAME, preset_maps::PLAIN, rules)
+    }
+
+    fn new_city(
+        seed: [u8; 32],
+        city_id: impl Into<String>,
+        city_name: &str,
+        map_id: &str,
+        rules: RuleOverrides,
+    ) -> Result<Self, String> {
+        let city_name = normalize_city_name(city_name)?;
+        let tiles = preset_maps::generate(map_id)?;
         let game_data = GameData::load_with_rules(rules)?;
         let rng = DeterministicRng::from_seed(seed);
 
         let state = SimState {
             city_id: city_id.into(),
+            city_name: city_name.into(),
+            map_id: map_id.into(),
             tick: 0,
             year: 1,
             month: 1,
@@ -286,7 +357,7 @@ impl SimEngine {
             milestone_mask: 0,
             pending_proposals: 0,
             ai_mode: AiMode::LocalRule,
-            tiles: map::empty_map(),
+            tiles,
             zone_timers: BTreeMap::new(),
             population: 0,
             resident_by_building: BTreeMap::new(),
@@ -340,7 +411,7 @@ impl SimEngine {
         mut state: SimState,
         game_data: GameData,
     ) -> Result<Self, String> {
-        state.validate_indices()?;
+        state.validate_basics()?;
         // 缺少逐栋记录的旧档只有在已有聚合人口时才回填，避免让未供电的新住宅提前入住。
         if state.resident_by_building.is_empty() && state.population > 0 {
             state.resident_by_building.extend(

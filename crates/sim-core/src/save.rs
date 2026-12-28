@@ -49,7 +49,7 @@ fn check_size(size: usize) -> Result<(), SaveError> {
     Ok(())
 }
 
-fn check_text(text: &str) -> Result<(), SaveError> {
+pub(crate) fn check_text(text: &str) -> Result<(), SaveError> {
     for forbidden in [
         "api_key",
         "apiKey",
@@ -85,7 +85,7 @@ pub fn decode_state_payload(payload: &[u8]) -> Result<SimState, SaveError> {
     let state: SimState =
         serde_json::from_slice(payload).map_err(|e| SaveError::Serialization(e.to_string()))?;
     state
-        .validate_indices()
+        .validate_basics()
         .map_err(SaveError::InvalidStructure)?;
     Ok(state)
 }

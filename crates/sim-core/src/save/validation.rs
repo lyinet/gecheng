@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::{clock, command, game_data::GameData, growth, map, SimState};
+use crate::{clock, command, game_data::GameData, growth, map, preset_maps, state, SimState};
 use sim_protocol::{
     check_safe_i64, check_safe_u64, TerrainKind, TileCoord, TileOccupancy, TileSnapshot,
     TILE_FLAG_ABANDONED, TILE_FLAG_CONSTRUCTING, TILE_FLAG_NO_POWER, TILE_FLAG_NO_WATER,
@@ -10,7 +10,11 @@ use sim_protocol::{
 };
 
 impl SimState {
-    pub(crate) fn validate_indices(&self) -> Result<(), String> {
+    pub(crate) fn validate_basics(&self) -> Result<(), String> {
+        if state::normalize_city_name(&self.city_name)? != self.city_name {
+            return Err("城市名未规范化".into());
+        }
+        let preset = preset_maps::lookup(&self.map_id)?;
         if self.tiles.len() != map::COUNT
             || self
                 .tiles
@@ -23,6 +27,15 @@ impl SimState {
                 .any(|&i| usize::from(i) >= map::COUNT)
         {
             return Err("地图尺寸或地块下标不合法".into());
+        }
+        // 旧档可在 plain 上手工设置地形。新预设建拆均不改变地形，连同占用格一起核对。
+        if preset.id != preset_maps::PLAIN
+            && self
+                .tiles
+                .iter()
+                .any(|tile| tile.terrain != preset.terrain_at(tile.index))
+        {
+            return Err("地块地形与地图预设不符".into());
         }
         // 64 位块号，每块 16 个 u32。set_word_pos 会静默截掉更高位。
         if self.rng.word_pos >= 1 << 68 {
@@ -63,7 +76,7 @@ fn valid_non_building(state: &SimState, tile: &TileSnapshot) -> bool {
 
 /// 同时用于当前地图和有待刷新时保存的上次 K3 输入。
 pub(crate) fn validate_network(state: &SimState, data: &GameData) -> Result<(), String> {
-    state.validate_indices()?;
+    state.validate_basics()?;
     if state.budget_power > 100
         || state.budget_water > 100
         || state.next_entity_id == 0

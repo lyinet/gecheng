@@ -2,7 +2,7 @@
 //! 只记录求值输入，读档时用正常分配算法重算，不接受外部提供的分量或缓存索引。
 
 use super::{BuildingOrder, SimEngine, SimState};
-use crate::{map, power, save::validate_network, water};
+use crate::{map, power, preset_maps, save::validate_network, water};
 use serde::{Deserialize, Serialize};
 use sim_protocol::{TileOccupancy, TileSnapshot};
 
@@ -57,7 +57,7 @@ impl SimEngine {
         prior.budget_power = saved.budget_power;
         prior.budget_water = saved.budget_water;
         prior.building_order = saved.building_order.clone();
-        prior.tiles = map::empty_map();
+        prior.tiles = preset_maps::generate(&prior.map_id)?;
         let mut previous = None;
         for tile in &saved.tiles {
             let i = usize::from(tile.index);
