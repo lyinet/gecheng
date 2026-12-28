@@ -31,7 +31,7 @@ const WATER_TOWER_DEF_ID: &str = "water_tower_s";
 const SMALL_PARK_DEF_ID: &str = "park_small";
 pub(crate) const COMPUTE_CENTER_DEF_ID: &str = "ai_compute_center";
 pub(crate) const AUTO_FACTORY_DEF_ID: &str = "ai_auto_factory";
-const MS2_MASK: u8 = 1 << 1;
+pub(crate) const MS2_MASK: u8 = 1 << 1;
 const MS3_MASK: u8 = 1 << 2;
 
 pub(crate) fn is_placeable_building(def_id: &str) -> bool {

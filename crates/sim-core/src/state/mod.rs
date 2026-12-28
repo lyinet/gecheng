@@ -49,6 +49,8 @@ const EMERGENCY_AID_MONTHS: u8 = 3;
 const EMERGENCY_AID_CENTS: i64 = 2_000_000;
 /// 默认基础税率 9%（sim-rules §7）
 pub const DEFAULT_TAX_RATE: u8 = 9;
+/// 调税指令与顾问补丁共用的税率上限（§1.1）。
+pub(crate) const MAX_TAX_RATE: u8 = 20;
 /// 默认水电拨款 100%（P0 只有电力、供水两项，D-G-07）
 pub const DEFAULT_BUDGET_PERCENT: u8 = 100;
 
@@ -514,10 +516,17 @@ impl SimEngine {
         &self.state
     }
 
+    /// §7.5 连续两月亏损时返回最后一笔月报。低余额和预警保留位不参与此判定。
+    pub(crate) fn consecutive_deficit_month(&self) -> Option<&MonthRecord> {
+        match self.state.monthly_records.as_slice() {
+            [.., prev, last] if prev.net_cents < 0 && last.net_cents < 0 => Some(last),
+            _ => None,
+        }
+    }
+
     fn deficit_triggered(&self) -> bool {
         self.state.treasury_cents < DEFICIT_WARNING_CENTS
-            || matches!(self.state.monthly_records.as_slice(), [.., prev, last]
-                if prev.net_cents < 0 && last.net_cents < 0)
+            || self.consecutive_deficit_month().is_some()
     }
 
     /// 拆除退款可能让国库回到门槛以上，但上月仍亏损。只有两项触发条件
@@ -566,6 +575,11 @@ impl SimEngine {
         self.overlay_rev
     }
 
+    /// 与 HUD 和检查器同一轮 K3 的供需，暂停编辑不提前重算。
+    pub(crate) fn published_power_grid(&self) -> &crate::power::PowerGrid {
+        &self.power_grid_cache
+    }
+
     /// 越界返回 None。有效格没有已发布的水电分量时，对应的检查字段为 None。
     pub fn inspect_tile(&self, index: u16) -> Option<TileInspection> {
         let tile = self.state.tiles.get(usize::from(index))?;
@@ -589,7 +603,7 @@ impl SimEngine {
     }
 
     /// 检查器岗位与 AI 附加税共用已发布的 K3 供给和运转判定。
-    fn building_operation(
+    pub(crate) fn building_operation(
         &self,
         anchor: &TileSnapshot,
         id: u64,
@@ -1439,7 +1453,11 @@ impl SimEngine {
     ) -> (CommandResult, Vec<TileSnapshot>) {
         let epoch = self.city_epoch;
         let old_seq = self.state_seq;
-        if [r, c, i].into_iter().flatten().any(|rate| rate > 20) {
+        if [r, c, i]
+            .into_iter()
+            .flatten()
+            .any(|rate| rate > MAX_TAX_RATE)
+        {
             return (
                 command::error_result(
                     command_id,

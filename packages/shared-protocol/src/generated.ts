@@ -33,6 +33,34 @@ export type SimSpeed = "paused" | "x1" | "x2" | "x4";
 
 export type AiMode = "local_rule" | "remote_llm";
 
+export type AdvisorQueryKind = "diagnose_bottleneck" | "optimize_finances" | "recommend_expansion";
+
+export type AdvisorMode = "local_rules" | "remote_llm";
+
+export type AdvisorTaxPatch = { residential?: number, commercial?: number, industrial?: number, };
+
+export type AdvisorBudgetPatch = { power?: number, water?: number, };
+
+export type AdvisorHighlightKind = "recommend" | "alert";
+
+export type AdvisorHighlight = { x: number, y: number, width: number, height: number, kind: AdvisorHighlightKind, label: string, };
+
+export type AdvisorActionPatch = { "type": "AdjustFinances", taxes?: AdvisorTaxPatch, budget?: AdvisorBudgetPatch, } | { "type": "HighlightTile", highlight: AdvisorHighlight, };
+
+export type AdvisorActionCard = { label: string, patch: AdvisorActionPatch, };
+
+export type AdvisorRuleHit = { rule_id: string, summary: string, detail: string,
+/**
+ * 纯提示（A19）或无可执行改动时省略。
+ */
+action?: AdvisorActionCard, };
+
+export type AdvisorDiagnosis = { mode: AdvisorMode, query: AdvisorQueryKind, summary: string,
+/**
+ * 按规则优先级排列，最多三条。
+ */
+items: Array<AdvisorRuleHit>, state_tick: number, };
+
 export type TerrainKind = "plain" | "water" | "mountain";
 
 export type ZoneKind = "residential" | "commercial" | "industrial";

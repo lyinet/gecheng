@@ -1,6 +1,9 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+mod advisor;
+pub use advisor::*;
+
 /// 地图宽度（格）
 pub const MAP_WIDTH: u16 = 64;
 /// 地图高度（格）

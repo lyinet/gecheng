@@ -7,6 +7,7 @@
 //! 本 crate 只实现约束：唯一随机源 ChaCha8Rng、禁用 HashMap、整数分制货币、
 //! 稳定遍历顺序、`compute_state_hash()`、内存序列化往返。任何 IO 都在壳层。
 
+pub mod advisor;
 pub mod alerts;
 pub mod clock;
 pub mod command;
@@ -26,6 +27,7 @@ pub mod save;
 pub mod state;
 pub mod water;
 
+pub use advisor::validate_advisor_highlight;
 pub use alerts::{ConditionAlert, ConditionAlertKind};
 pub use command::ROAD_BASIC_DEF_ID;
 // 保持 0.0.0.1 冻结接口：骨架期坐标换算从 crate 根导出，拆分模块后在此重导出

@@ -3,6 +3,10 @@ use std::path::PathBuf;
 
 use sim_protocol::save::{ENGINE_RULES_VERSION, SAVE_SCHEMA_VERSION};
 use sim_protocol::types::{
+    AdvisorActionCard, AdvisorActionPatch, AdvisorBudgetPatch, AdvisorDiagnosis, AdvisorHighlight,
+    AdvisorHighlightKind, AdvisorMode, AdvisorQueryKind, AdvisorRuleHit, AdvisorTaxPatch,
+};
+use sim_protocol::types::{
     AiMode, BendDirection, BuildingInspection, BuildingPowerInspection, BuildingWaterInspection,
     CommandErrorCode, CommandResult, DeleteSlotResponse, FallbackCandidate, FullSnapshot,
     HudSnapshot, IpcError, IpcErrorCode, LoadGameResponse, MapPresetInfo, MonthRecord,
@@ -24,6 +28,16 @@ fn build_generated_ts() -> String {
     let decls: Vec<String> = vec![
         SimSpeed::decl(),
         AiMode::decl(),
+        AdvisorQueryKind::decl(),
+        AdvisorMode::decl(),
+        AdvisorTaxPatch::decl(),
+        AdvisorBudgetPatch::decl(),
+        AdvisorHighlightKind::decl(),
+        AdvisorHighlight::decl(),
+        AdvisorActionPatch::decl(),
+        AdvisorActionCard::decl(),
+        AdvisorRuleHit::decl(),
+        AdvisorDiagnosis::decl(),
         TerrainKind::decl(),
         ZoneKind::decl(),
         TileOccupancy::decl(),
