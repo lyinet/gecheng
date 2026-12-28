@@ -47,12 +47,14 @@ import {
   commandErrorToast,
   createBuildInput,
   describeRejectedReason,
+  facilityRequirements,
   flipBend,
   formatBuildPreviewBanner,
   isFacilityTool,
   previewBulldoze,
   previewFacility,
   previewPath,
+  toolLockHint,
   utilityCommand,
   utilityFeedback,
   type ActiveDragSession,
@@ -67,6 +69,8 @@ import { BankruptBuildNotice, EmergencyAidDialog, FinanceDrawer, FinanceHudAlert
 import { TileInspectorPanel, UtilityHud } from "./utility-panels";
 import { HappinessHud, OverlayControls } from "./environment-panels";
 import { AlertStrip } from "./alerts-panel";
+import { EMPTY_MILESTONES, updateMilestones, type MilestoneState } from "./milestones-ui";
+import { MilestoneBanner } from "./milestone-banner";
 import {
   STARTER_STEP_IDS,
   createStarterChecklistState,
@@ -151,6 +155,7 @@ const TOOL_BUTTONS: ReadonlyArray<{
   modeLabel: string;
   testId: string;
   buttonClass?: string;
+  details?: string;
 }> = [
   {
     tool: "road",
@@ -186,6 +191,17 @@ const TOOL_BUTTONS: ReadonlyArray<{
     testId: "tool-park-small",
     buttonClass: "tool-button-park",
   },
+  ...(["ai_compute_center", "ai_auto_factory"] as const).map((tool) => {
+    const { name, cost_cents, footprint } = FACILITIES[tool];
+    return {
+      tool,
+      label: `${name}（${formatYuan(cost_cents)}）`,
+      modeLabel: name,
+      testId: `tool-${tool.replaceAll("_", "-")}`,
+      buttonClass: "tool-button-ai",
+      details: `${footprint.join("×")} · ${facilityRequirements(tool)}`,
+    };
+  }),
   ...ZONE_TOOL_METAS.map((meta) => ({
     ...meta,
     label: `${meta.label}（${formatYuan(ZONE_COST_CENTS)}）`,
@@ -199,6 +215,47 @@ const TOOL_BUTTONS: ReadonlyArray<{
   },
   { tool: "none", label: "检查", modeLabel: "检查模式", testId: "tool-inspect" },
 ];
+
+export function BuildToolbar({ activeTool, milestoneMask, onSelect }: {
+  activeTool: ActiveTool;
+  milestoneMask: number;
+  onSelect: (tool: ActiveTool) => void;
+}) {
+  return (
+    <nav className="build-island" data-testid="build-island" aria-label="建造工具栏">
+      {TOOL_BUTTONS.map((meta) => {
+        const hint = toolLockHint(meta.tool, milestoneMask);
+        const title = meta.details ? [meta.label, hint, meta.details].filter(Boolean).join(" · ") : undefined;
+        return (
+          <button
+            key={meta.tool}
+            type="button"
+            className={meta.buttonClass ? `tool-button ${meta.buttonClass}` : "tool-button"}
+            data-testid={meta.testId}
+            data-active={!hint && activeTool === meta.tool ? "true" : "false"}
+            disabled={!!hint}
+            title={title}
+            aria-label={title}
+            onClick={(event) => {
+              event.currentTarget.blur();
+              onSelect(meta.tool);
+            }}
+          >
+            {meta.label}
+            {hint && <small>{hint}</small>}
+          </button>
+        );
+      })}
+      <span className="island-hint">
+        {isFacilityTool(activeTool) ? "单击放置 · R 旋转 · Esc 取消"
+          : activeTool === "none" ? "单击查看建筑或水电网络 · Esc 关闭"
+          : activeTool === "road" || activeTool === "power_line"
+            ? "拖拽建造 · Tab 翻折弯 · Esc 取消"
+            : "拖拽框选 · Space 暂停 · Esc 取消"}
+      </span>
+    </nav>
+  );
+}
 
 const ZONE_TOOL_META_MAP: Readonly<Record<ZoneTool, ZoneToolMeta>> = {
   zone_residential: ZONE_TOOL_METAS[0]!,
@@ -427,6 +484,8 @@ export function App() {
 
   const [activeTool, setActiveTool] = useState<ActiveTool>("road");
   const [hud, setHud] = useState<HudSnapshot | null>(null);
+  const [milestones, setMilestones] = useState(EMPTY_MILESTONES);
+  const milestonesRef = useRef(milestones);
   const [starterChecklist, setStarterChecklist] = useState<StarterChecklistState>(createStarterChecklistState);
   const starterChecklistRef = useRef(starterChecklist);
   const [starterSkipped, setStarterSkipped] = useState(() => readStarterSkipped());
@@ -613,11 +672,22 @@ export function App() {
 
   const selectTool = useCallback(
     (target: ActiveTool) => {
+      if (toolLockHint(target, milestonesRef.current.mask)) return;
       resetBuildInput();
-      setActiveTool((prev) => (prev === target ? "none" : target));
+      const next = activeToolRef.current === target ? "none" : target;
+      activeToolRef.current = next;
+      setActiveTool(next);
     },
     [resetBuildInput],
   );
+
+  const publishMilestones = useCallback((next: MilestoneState) => {
+    if (next === milestonesRef.current) return;
+    milestonesRef.current = next;
+    setMilestones(next);
+    // 在下一次指针事件前同步取消旧城工具和未提交的放置手势。
+    if (toolLockHint(activeToolRef.current, next.mask)) selectTool("none");
+  }, [selectTool]);
 
   /** 通过 SimBridge 切换模拟倍速，高亮严格由内核回推帧驱动 */
   const handleSelectSpeed = useCallback(async (target: SimSpeed) => {
@@ -851,6 +921,9 @@ export function App() {
       closeGuard.updateCurrent({ cityEpoch: snapshot.city_epoch, stateSeq: snapshot.state_seq });
       setCityName(displayCityName(snapshot.city_name));
       setDisplayVersion(snapshot.display_version);
+      publishMilestones(updateMilestones(
+        milestonesRef.current, snapshot.city_epoch, snapshot.hud.milestone_mask, force ? "load" : "snapshot",
+      ));
       updateHudFromKernel(snapshot);
       applySnapshotTiles(snapshot.tiles, true);
       syncStarterChecklist(snapshot);
@@ -878,6 +951,7 @@ export function App() {
       // 城市纪元切换或状态帧跳号时触发全量快照兜底（tech-architecture §5.2）
       if (frame.city_epoch !== sync.cityEpoch) {
         resetTransientUi();
+        publishMilestones(EMPTY_MILESTONES);
         // 旧城缺电、缺水图标独立于图层开关，在等待新快照时一并清空。
         viewportRef.current?.applyTiles([], true);
         void requestFullResync();
@@ -897,7 +971,10 @@ export function App() {
         applySnapshotTiles(frame.dirty_tiles, false);
       }
       // 重同步期间仍可能收到序号连续的旧城帧，清单和图层都等全量快照确认城市与版本。
-      if (!sync.resyncing) syncStarterChecklist(frame);
+      if (!sync.resyncing) {
+        publishMilestones(updateMilestones(milestonesRef.current, frame.city_epoch, frame.hud.milestone_mask, "frame"));
+        syncStarterChecklist(frame);
+      }
       const revisionChanged = frame.overlay_rev !== overlay.revision;
       if (revisionChanged && !sync.resyncing) void overlay.sync(frame);
       void inspector.syncFrame(frame, previous, revisionChanged);
@@ -963,6 +1040,7 @@ export function App() {
           session.bend,
           buildInput.rotation,
           session.moved,
+          milestonesRef.current.mask,
         );
         if (isFacilityTool(session.tool)) {
           refreshHoverPreview(command ? endCoord : null, session.tool);
@@ -1168,7 +1246,7 @@ export function App() {
       viewportRef.current = null;
       delete window.__SIMCITY_DEBUG__;
     };
-  }, [buildInput, dispatchBulldozeRect, isE2e, launchLobby, refreshHoverPreview, resetBuildInput, selectOverlay, selectTool, showToast, syncDragPreview]);
+  }, [buildInput, dispatchBulldozeRect, isE2e, launchLobby, publishMilestones, refreshHoverPreview, resetBuildInput, selectOverlay, selectTool, showToast, syncDragPreview]);
 
   const handleResetCamera = () => {
     viewportRef.current?.resetCamera();
@@ -1472,6 +1550,8 @@ export function App() {
         }) && (
           <StarterChecklistPanel
             progress={starterChecklist.progress}
+            population={hud?.population ?? 0}
+            milestoneMask={milestones.mask}
             collapsed={starterCollapsed}
             onToggleCollapsed={toggleStarterCollapsed}
             onSkip={skipStarterChecklist}
@@ -1479,13 +1559,17 @@ export function App() {
         )}
 
         <div className="viewport-panels">
+          <MilestoneBanner
+            mask={milestones.bannerMask}
+            onClose={() => publishMilestones({ ...milestonesRef.current, bannerMask: 0 })}
+          />
           <AlertStrip
             alerts={hud?.alerts ?? []}
             onFocusTile={focusAlertTile}
             onOpenFinance={() => showFinanceDrawer(true)}
           />
           {activeTool === "none" && inspection && (
-            <TileInspectorPanel view={inspection} onClose={() => inspectorRef.current?.clear()} />
+            <TileInspectorPanel view={inspection} hud={hud} onClose={() => inspectorRef.current?.clear()} />
           )}
         </div>
 
@@ -1567,30 +1651,7 @@ export function App() {
           </div>
         )}
 
-        <nav className="build-island" data-testid="build-island" aria-label="建造工具栏">
-          {TOOL_BUTTONS.map((meta) => (
-            <button
-              key={meta.tool}
-              type="button"
-              className={meta.buttonClass ? `tool-button ${meta.buttonClass}` : "tool-button"}
-              data-testid={meta.testId}
-              data-active={activeTool === meta.tool ? "true" : "false"}
-              onClick={(event) => {
-                event.currentTarget.blur();
-                selectTool(meta.tool);
-              }}
-            >
-              {meta.label}
-            </button>
-          ))}
-          <span className="island-hint">
-            {isFacilityTool(activeTool) ? "单击放置 · R 旋转 · Esc 取消"
-              : activeTool === "none" ? "单击查看建筑或水电网络 · Esc 关闭"
-              : activeTool === "road" || activeTool === "power_line"
-                ? "拖拽建造 · Tab 翻折弯 · Esc 取消"
-                : "拖拽框选 · Space 暂停 · Esc 取消"}
-          </span>
-        </nav>
+        <BuildToolbar activeTool={activeTool} milestoneMask={milestones.mask} onSelect={selectTool} />
         </main>
 
         {saveSlotsPanelOpen && (

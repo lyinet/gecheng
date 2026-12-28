@@ -1,4 +1,6 @@
+import { formatPopulation } from "@gecheng/renderer";
 import type { HudSnapshot, TileSnapshot } from "@gecheng/shared-protocol";
+import { POPULATION_MILESTONES } from "./milestones-ui";
 
 export const STARTER_STEP_IDS = ["road", "utilities", "zones", "population", "profit"] as const;
 export type StarterStepId = (typeof STARTER_STEP_IDS)[number];
@@ -79,6 +81,18 @@ export function updateStarterChecklist(
 
 export function isStarterChecklistComplete(progress: StarterChecklistProgress): boolean {
   return STARTER_STEP_IDS.every((id) => progress[id]);
+}
+
+export function formatStarterMilestone(milestoneMask: number, population: number): string {
+  const next = POPULATION_MILESTONES.find(({ bit }) => (milestoneMask & bit) === 0);
+  if (!next) return "全部人口里程碑已达成 · 算力都市";
+  const remaining = next.population - population;
+  const progress = remaining > 0 ? `还差 ${formatPopulation(remaining)}` : "等待月结";
+  return [
+    `下一里程碑 ${next.id} · 人口 ${formatPopulation(next.population)}`,
+    `当前人口 ${formatPopulation(population)} · ${progress}`,
+    next.reward,
+  ].join("\n");
 }
 
 export function countCompletedStarterSteps(progress: StarterChecklistProgress): number {

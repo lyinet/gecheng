@@ -1,4 +1,6 @@
-import { ENVIRONMENT_COLORS, buildingModelId, powerOverlayStyle, waterOverlayStyle } from "@gecheng/renderer";
+import {
+  ENVIRONMENT_COLORS, buildingModelId, formatUnemploymentBp, powerOverlayStyle, waterOverlayStyle,
+} from "@gecheng/renderer";
 import {
   MAP_WIDTH, POWER_OVERLAY_NONE, POWER_OVERLAY_POWERED, POWER_OVERLAY_SOURCE, POWER_OVERLAY_UNPOWERED,
   WATER_OVERLAY_NONE, WATER_OVERLAY_SOURCE, WATER_OVERLAY_UNWATERED, WATER_OVERLAY_WATERED,
@@ -105,16 +107,44 @@ function supply(value: boolean | null, resource: "电" | "水") {
   return value ? `已供${resource}` : `缺${resource}`;
 }
 
-export function BuildingDetails({ building }: { building: BuildingInspection }) {
+export function EmploymentDetails({ hud }: { hud: HudSnapshot }) {
+  const { jobs_industrial_raw, displaced_jobs, effective_jobs, jobs_ai, unemployment_bp } = hud;
+  const pressure = displaced_jobs > 0
+    ? ` · ${unemployment_bp === 0 ? "仅" : ""}替代压力 ${displaced_jobs}`
+    : "";
+  return (
+    <section className="inspector-employment" data-testid="inspector-employment" aria-label="全市就业">
+      <h4>全市就业 · AI 岗位 {jobs_ai}</h4>
+      <p title="原始为普通工业岗位，有效为全市有效岗位">
+        原始 {jobs_industrial_raw} / 被替代 {displaced_jobs} / 有效 {effective_jobs}
+      </p>
+      <p>失业率 {formatUnemploymentBp(unemployment_bp)}{pressure}</p>
+    </section>
+  );
+}
+
+function buildingStatus(building: BuildingInspection, ai: boolean) {
+  if (building.abandoned) return "已荒废";
+  if (!ai) return "未荒废";
+  if (building.powered === false || building.watered === false) return "已停运";
+  if (building.powered === null || building.watered === null) return "等待水电分配";
+  // 两种 AI 设施均有固定岗位，停滞时即使水电齐全，检查结果也会返回零岗位。
+  return building.jobs > 0 ? "运行中" : "已停运";
+}
+
+export function BuildingDetails({ building, hud }: { building: BuildingInspection; hud?: HudSnapshot | null }) {
   const { anchor_index: anchor, def_id: defId, satisfaction } = building;
   const category = BUILDINGS_DATA.buildings.find((entry) => entry.def_id === defId)?.category;
   const residential = category === "residential";
   const business = category === "commercial" || category === "industrial";
+  const ai = category === "ai";
   return (
     <section className="building-details" data-testid="building-inspector" aria-label="建筑详情">
       <div className="building-title">
         <strong>{buildingName(buildingModelId(defId, building.level))}</strong>
-        <span data-abandoned={building.abandoned}>{building.abandoned ? "已荒废" : "未荒废"}</span>
+        <span data-idle={ai && !building.abandoned && building.jobs === 0} data-abandoned={building.abandoned}>
+          {buildingStatus(building, ai)}
+        </span>
       </div>
       <dl>
         <div><dt>建筑 ID</dt><dd>{building.building_id}</dd></div>
@@ -123,7 +153,7 @@ export function BuildingDetails({ building }: { building: BuildingInspection }) 
         {(residential || building.resident_capacity > 0) && (
           <div><dt>居民</dt><dd>{building.residents} / {building.resident_capacity}</dd></div>
         )}
-        {(business || building.job_capacity > 0) && (
+        {(business || ai || building.job_capacity > 0) && (
           <div><dt>岗位</dt><dd>{building.jobs} / {building.job_capacity}</dd></div>
         )}
         <div><dt>供电</dt><dd>{supply(building.powered, "电")}</dd></div>
@@ -147,9 +177,10 @@ export function BuildingDetails({ building }: { building: BuildingInspection }) 
           </dl>
           <p>连续达标 {building.good_days} 天 · 不良 {building.bad_days} 天 · 恢复 {building.recover_days} 天</p>
         </>
-      ) : (
+      ) : !ai && (
         <p>{residential || business ? "暂无满意度数据" : "市政建筑不计算满意度"}</p>
       )}
+      {hud && <EmploymentDetails hud={hud} />}
     </section>
   );
 }

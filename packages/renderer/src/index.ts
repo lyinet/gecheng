@@ -60,6 +60,7 @@ import {
   createRoadAtlasTexture,
   createRoadSliceGeometry,
   createZoneTileGeometry,
+  mergeGeometries,
 } from "./geometry-builder";
 import { resolvePaletteColor, SCENE_COLORS } from "./palette";
 import { UtilityVisuals } from "./power-visuals";
@@ -961,12 +962,12 @@ export class CityViewport {
 
     for (const { id, spec } of entries) {
       const merged = buildMergedVisualSpecGeometry(spec, id);
-      const geometry = merged.body ?? merged.accent;
+      // 装饰色与主体共用顶点色材质，合到同一实例桶以保留灯带和白模开关。
+      const geometry = merged.body && merged.accent
+        ? mergeGeometries([merged.body, merged.accent])
+        : merged.body ?? merged.accent;
       if (!geometry) {
         continue;
-      }
-      if (merged.body && merged.accent) {
-        merged.accent.dispose();
       }
       geometry.computeBoundingBox();
       const material = createBuildingMaterial(this.heatmapUniform);

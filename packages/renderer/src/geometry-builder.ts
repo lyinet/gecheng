@@ -128,8 +128,11 @@ export const FALLBACK_IND_LV1_VISUAL_SPEC: ProceduralVisualSpec = {
   ],
 };
 
+/** 机械臂的局部旋转只用于渲染器补充的部件，在平移到安装位置之前应用。 */
+type ModelPart = VisualPartSpec & { rotateX?: number; rotateZ?: number };
+
 /** 按单个 VisualPartSpec 生成已应用偏移与顶点色的非索引 BufferGeometry */
-function createPartGeometry(part: VisualPartSpec): BufferGeometry {
+function createPartGeometry(part: ModelPart): BufferGeometry {
   const [sx, sy, sz] = part.size;
   const [ox, oy, oz] = part.offset;
 
@@ -149,6 +152,8 @@ function createPartGeometry(part: VisualPartSpec): BufferGeometry {
     raw.dispose();
   }
 
+  if (part.rotateX) nonIndexed.rotateX(part.rotateX);
+  if (part.rotateZ) nonIndexed.rotateZ(part.rotateZ);
   if (ox !== 0 || oy !== 0 || oz !== 0) {
     const translation = new Matrix4().makeTranslation(ox, oy, oz);
     nonIndexed.applyMatrix4(translation);
@@ -167,6 +172,50 @@ function createPartGeometry(part: VisualPartSpec): BufferGeometry {
   nonIndexed.setAttribute("color", new BufferAttribute(colors, 3));
 
   return nonIndexed;
+}
+
+/** 2×2 建筑的局部原点在锚点格心，占地中心为 (0.5, 0.5)。保留数据中的主体与灯带。 */
+function aiBuildingDetails(defId: string): ModelPart[] {
+  const parts: ModelPart[] = [];
+  function box(color: string, size: ModelPart["size"], offset: ModelPart["offset"], rotateZ = 0) {
+    parts.push({ shape: "box", material: "body", color, size, offset, rotateZ });
+  }
+  function drum(color: string, diameter: number, height: number, offset: ModelPart["offset"], rotateX = 0) {
+    parts.push({ shape: "cylinder", material: "body", color, size: [diameter, height, diameter], offset, rotateX });
+  }
+
+  if (defId === "ai_compute_center") {
+    // 机房蓝玻璃横窗、入口门廊和屋面双冷却塔。
+    for (const y of [0.42, 0.96]) box("ai_blue_glass", [1.83, 0.18, 1.83], [0.5, y, 0.5]);
+    box("ai_cooling_steel", [0.54, 0.72, 0.08], [0.5, 0.36, 1.41]);
+    box("ai_cyan_glow", [0.28, 0.58, 0.04], [0.5, 0.29, 1.46]);
+    box("utility_steel", [1.54, 0.16, 0.27], [0.5, 1.53, 1.12]);
+    for (const x of [0.09, 0.91]) {
+      drum("ai_cooling_steel", 0.62, 0.4, [x, 1.65, 0.35]);
+      drum("ai_cyan_glow", 0.7, 0.1, [x, 1.88, 0.35]);
+      drum("ai_slate", 0.51, 0.04, [x, 1.94, 0.35]);
+      drum("utility_steel", 0.16, 0.06, [x, 1.98, 0.35]);
+    }
+  } else if (defId === "ai_auto_factory") {
+    // 后排高跨厂房，前排传送台上方为两节橙色机械臂和夹爪。
+    box("utility_steel", [1.7, 0.9, 0.72], [0.5, 1.6, 0.06]);
+    box("ai_cyan_glow", [1.74, 0.14, 0.76], [0.5, 1.84, 0.06]);
+    box("ai_graphite", [1.78, 0.1, 0.8], [0.5, 2.08, 0.06]);
+    for (const x of [-0.21, 0.5, 1.21]) {
+      box("ai_safety_orange", [0.11, 0.98, 0.06], [x, 0.49, 1.42]);
+    }
+    box("utility_steel", [0.9, 0.14, 0.52], [0.85, 1.22, 0.94]);
+    box("ai_cyan_glow", [0.3, 0.22, 0.32], [0.97, 1.4, 0.94]);
+    drum("utility_steel", 0.45, 0.22, [0.02, 1.26, 0.94]);
+    box("ai_safety_orange", [0.21, 1, 0.23], [0.16, 1.8, 0.94], -0.3);
+    box("ai_safety_orange", [0.8, 0.18, 0.21], [0.64, 2.09, 0.94], -0.5);
+    for (const [x, y] of [[0.3, 2.28], [0.98, 1.9]] as const) {
+      drum("ai_graphite", 0.29, 0.3, [x, y, 0.94], Math.PI / 2);
+      drum("ai_cyan_glow", 0.14, 0.32, [x, y, 0.94], Math.PI / 2);
+    }
+    for (const x of [0.85, 1.11]) box("utility_steel", [0.07, 0.24, 0.1], [x, 1.72, 0.94]);
+  }
+  return parts;
 }
 
 /** 将多份非索引几何体预合并为单份 BufferGeometry（不引入额外依赖） */
@@ -257,6 +306,10 @@ export function buildMergedVisualSpecGeometry(
     } else {
       bodyGeos.push(geo);
     }
+  }
+
+  if (defId === "ai_compute_center" || defId === "ai_auto_factory") {
+    for (const part of aiBuildingDetails(defId)) bodyGeos.push(createPartGeometry(part));
   }
 
   // 为道路预合并细腻的路缘与中心标线，保持单 InstancedMesh 1 DrawCall

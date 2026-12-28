@@ -28,7 +28,7 @@ const complete = { road: true, utilities: true, zones: true, population: true, p
 
 function render(progress: StarterChecklistProgress, collapsed = false): string {
   return renderToStaticMarkup(createElement(StarterChecklistPanel, {
-    progress, collapsed, onToggleCollapsed: vi.fn(), onSkip: vi.fn(),
+    progress, collapsed, population: 125, milestoneMask: 1, onToggleCollapsed: vi.fn(), onSkip: vi.fn(),
   }));
 }
 
@@ -50,6 +50,7 @@ describe("起步清单面板", () => {
     expect(html).toContain('data-testid="starter-skip"');
     expect(html).toMatch(/data-testid="starter-progress"[^>]*>2\/5</);
     expect(html).not.toContain('data-testid="starter-done"');
+    expect(html).not.toContain('data-testid="starter-milestone"');
 
     const steps = html.match(/<li\b[^>]*>.*?<\/li>/g) ?? [];
     expect(steps).toHaveLength(5);
@@ -63,13 +64,16 @@ describe("起步清单面板", () => {
     });
   });
 
-  it("完成后保留五个勾，收起后仍能看见起步完成", () => {
+  it("完成后保留五个勾，收起后仍能看见起步完成和下一里程碑", () => {
     const html = render(complete);
     expect(html.match(/data-done="true"/g)).toHaveLength(5);
     expect(html.match(/aria-hidden="true">✓/g)).toHaveLength(5);
     for (const markup of [html, render(complete, true)]) {
       expect(markup).toMatch(/data-testid="starter-progress"[^>]*>5\/5</);
       expect(markup).toMatch(/data-testid="starter-done"[^>]*>起步完成</);
+      expect(markup).toContain("下一里程碑 MS2 · 人口 300");
+      expect(markup).toContain("当前人口 125 · 还差 175");
+      expect(markup).toContain("解锁「算力中心」");
     }
   });
 

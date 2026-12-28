@@ -30,8 +30,11 @@ export const VISUAL_COLOR_PALETTE: Readonly<Record<string, number>> = {
   // AI 特色建筑主体与指示条
   ai_slate: 0x334155,
   ai_cyan_glow: 0x22d3ee,
+  ai_cooling_steel: 0xb7d5e7,
+  ai_blue_glass: 0x3185ce,
   ai_graphite: 0x27272a,
   ai_violet_glow: 0xa78bfa,
+  ai_safety_orange: 0xff881c,
 };
 
 /** 场景环境、地形与交互反馈色值 */

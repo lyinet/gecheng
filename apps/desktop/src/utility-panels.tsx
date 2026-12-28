@@ -1,6 +1,6 @@
 import { MAP_WIDTH, type HudSnapshot } from "@gecheng/shared-protocol";
 import { powerHud, waterHud, type InspectionView } from "./power-ui";
-import { BuildingDetails } from "./environment-panels";
+import { BuildingDetails, EmploymentDetails } from "./environment-panels";
 
 export function UtilityHud({ hud }: { hud: HudSnapshot | null }) {
   const power = powerHud(hud);
@@ -46,7 +46,11 @@ function NetworkDetails({ title, rows }: { title: string; rows: InspectionView["
   );
 }
 
-export function TileInspectorPanel({ view, onClose }: { view: InspectionView; onClose: () => void }) {
+export function TileInspectorPanel({ view, hud, onClose }: {
+  view: InspectionView;
+  hud?: HudSnapshot | null;
+  onClose: () => void;
+}) {
   const building = view.building;
   const networks = (
     <div className="inspector-networks">
@@ -64,11 +68,12 @@ export function TileInspectorPanel({ view, onClose }: { view: InspectionView; on
         <strong>{building ? "建筑检查" : "地块检查"} · ({view.index % MAP_WIDTH}, {Math.floor(view.index / MAP_WIDTH)})</strong>
         <button type="button" data-testid="close-inspector" aria-label="关闭检查器" onClick={onClose}>×</button>
       </div>
-      {building && <BuildingDetails building={building} />}
+      {building && <BuildingDetails building={building} hud={hud} />}
       {view.buildingError && <p role="status">{view.buildingError}</p>}
       {view.rows.length || view.waterRows.length ? (
         building ? <details><summary>供电与供水网络</summary>{networks}</details> : networks
       ) : !building && !view.buildingError && <p role="status">{view.message}</p>}
+      {!building && hud && <EmploymentDetails hud={hud} />}
     </aside>
   );
 }

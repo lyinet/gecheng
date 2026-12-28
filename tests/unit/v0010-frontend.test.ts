@@ -121,17 +121,19 @@ describe("v0.0.1.0 前端纯函数与三类渲染规则", () => {
     expect(computeDemandBarMetrics(-100).barHeightPercent).toBe(50);
   });
 
-  it("财政抽屉月度表 6 列有序且原样保留商业税、工业税与净收支", () => {
+  it("财政抽屉月度表 7 列有序且原样保留商业税、工业税与净收支", () => {
     expect(FINANCE_TABLE_COLUMNS.map((c) => c.label)).toEqual([
       "月份",
       "住宅税",
       "商业税",
       "工业税",
+      "AI 附加税",
       "道路维护",
       "净收支",
     ]);
     expect(FINANCE_TABLE_COLUMNS[2]?.testId).toBe("finance-col-commercial-tax");
     expect(FINANCE_TABLE_COLUMNS[3]?.testId).toBe("finance-col-industrial-tax");
+    expect(FINANCE_TABLE_COLUMNS[4]?.testId).toBe("finance-col-ai-tax");
 
     // 刻意构造 net_cents != 税之和 - 道路维护，验证前端原样透传绝不重算
     const records = [
@@ -325,13 +327,14 @@ describe("computeDemandBarMetrics：刻度 −100..100、0 在中线", () => {
   });
 });
 
-describe("FINANCE_TABLE_COLUMNS：财政表六列顺序（验收 3、6）", () => {
-  it("月份、住宅税、商业税、工业税、道路维护、净收支", () => {
+describe("FINANCE_TABLE_COLUMNS：财政表七列顺序（验收 3、6）", () => {
+  it("月份、住宅税、商业税、工业税、AI 附加税、道路维护、净收支", () => {
     expect(FINANCE_TABLE_COLUMNS.map((column) => column.label)).toEqual([
       "月份",
       "住宅税",
       "商业税",
       "工业税",
+      "AI 附加税",
       "道路维护",
       "净收支",
     ]);

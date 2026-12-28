@@ -85,10 +85,11 @@ describe("财政抽屉和 HUD", () => {
     expect(html).not.toContain("finance-empty");
   });
 
-  it("首月保留六列表头并显示空状态", () => {
+  it("首月保留七列表头并显示空状态", () => {
     const html = setup().drawer();
     expect(html).toContain('data-testid="finance-empty">还没有月结记录');
-    expect(html.match(/<th /g)).toHaveLength(6);
+    expect(html.match(/<th /g)).toHaveLength(7);
+    expect(html).toContain('data-testid="finance-col-ai-tax">AI 附加税');
     expect(html).not.toContain("finance-row");
   });
 

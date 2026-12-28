@@ -65,6 +65,7 @@ export type FinanceTableColumnKey =
   | "residential_tax"
   | "commercial_tax"
   | "industrial_tax"
+  | "ai_tax"
   | "road_upkeep"
   | "net";
 
@@ -74,12 +75,13 @@ export interface FinanceTableColumnDef {
   readonly testId?: string;
 }
 
-/** 财政抽屉月度表 6 列有序定义（验收单 §2.3 & ipc-v0.0.1.0 §7） */
+/** 财政抽屉月度表列序，与 MonthRecord 的税费项一一对应。 */
 export const FINANCE_TABLE_COLUMNS: ReadonlyArray<FinanceTableColumnDef> = [
   { key: "month", label: "月份" },
   { key: "residential_tax", label: "住宅税" },
   { key: "commercial_tax", label: "商业税", testId: "finance-col-commercial-tax" },
   { key: "industrial_tax", label: "工业税", testId: "finance-col-industrial-tax" },
+  { key: "ai_tax", label: "AI 附加税", testId: "finance-col-ai-tax" },
   { key: "road_upkeep", label: "道路维护" },
   { key: "net", label: "净收支" },
 ] as const;
@@ -131,6 +133,8 @@ export interface BulldozeConfirmOptions {
   /** 高压线每格、市政设施每座的配置造价（分），未传的项目不计返款。 */
   unitLineCostCents?: number;
   plantCostCents?: number;
+  computeCenterCostCents?: number;
+  autoFactoryCostCents?: number;
   waterTowerCostCents?: number;
   parkCostCents?: number;
   /** 触发轻确认的可拆格数阈值（默认 5） */
@@ -160,7 +164,7 @@ export interface SpaceToggleSpeedResult {
 export interface BulldozeConfirmResult {
   /** 是否需要弹出轻确认框 */
   needsConfirm: boolean;
-  /** 可拆除格数（含命中电站的框外格，空地不计） */
+  /** 可拆除格数（含命中核心设施的框外格，空地不计） */
   removableCount: number;
   /** 框内是否包含 2×2 核心设施 */
   hasCore2x2: boolean;
@@ -464,6 +468,11 @@ export function needsBulldozeConfirm(
   const resolveTile = createTileResolver(tiles, mapWidth);
   const rectCoords = expandRectTiles(start, end);
   const refund = (cost = 0) => Math.floor((cost * ROAD_REFUND_RATE_PERCENT) / 100);
+  const coreCosts: Record<Core2x2BuildingId, number | undefined> = {
+    power_coal_s: options.plantCostCents,
+    ai_compute_center: options.computeCenterCostCents,
+    ai_auto_factory: options.autoFactoryCostCents,
+  };
   const facilityIds = new Set<number>();
 
   const removableTiles: TileCoord[] = [];
@@ -487,21 +496,19 @@ export function needsBulldozeConfirm(
       if (tile.def_id === "park_small") refundCents += refund(options.parkCostCents);
       const tower = tile.def_id === "water_tower_s";
       if (tower) hasWaterTower = true;
-      if (
-        (tower || tile.def_id === "power_coal_s") &&
-        tile.building_id !== null && !facilityIds.has(tile.building_id)
-      ) {
+      if (tile.building_id !== null && !facilityIds.has(tile.building_id) &&
+        (tile.def_id === "water_tower_s" || isCore2x2BuildingId(tile.def_id))) {
         facilityIds.add(tile.building_id);
-        refundCents += refund(tower ? options.waterTowerCostCents : options.plantCostCents);
+        refundCents += refund(tile.def_id === "water_tower_s" ? options.waterTowerCostCents : coreCosts[tile.def_id]);
       }
     }
   }
 
-  // 内核命中电站任一格时拆整座。按建筑 ID 补齐框外格，不再计返款。
+  // 内核命中核心设施任一格时拆整座。按建筑 ID 补齐框外格，不再计返款。
   if (hasCore2x2 && facilityIds.size > 0) {
     const selected = new Set(removableTiles.map((coord) => coordToTileIndex(coord, mapWidth)));
     for (const tile of tiles.values()) {
-      if (!tile || tile.def_id !== "power_coal_s" || tile.building_id === null) continue;
+      if (!tile || !isCore2x2BuildingId(tile.def_id) || tile.building_id === null) continue;
       if (facilityIds.has(tile.building_id) && !selected.has(tile.index)) {
         selected.add(tile.index);
         removableTiles.push({ x: tile.index % mapWidth, y: Math.floor(tile.index / mapWidth) });

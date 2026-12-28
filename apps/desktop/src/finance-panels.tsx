@@ -178,6 +178,7 @@ function MonthlyReport({ hud }: { hud: HudSnapshot }) {
                 <td className="finance-num-col">{formatYuan(record.residential_tax_cents)}</td>
                 <td className="finance-num-col">{formatYuan(record.commercial_tax_cents)}</td>
                 <td className="finance-num-col">{formatYuan(record.industrial_tax_cents)}</td>
+                <td className="finance-num-col" data-testid="finance-ai-tax">{formatYuan(record.ai_tax_cents)}</td>
                 <td className="finance-num-col">{formatYuan(record.road_upkeep_cents)}</td>
                 <td className="finance-num-col finance-net-cell" data-sign={netSign(record.net_cents)}>
                   {formatSignedCurrencyYuan(record.net_cents)}

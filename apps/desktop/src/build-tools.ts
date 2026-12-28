@@ -25,6 +25,7 @@ import type {
   TileCoord,
   TileSnapshot,
 } from "@gecheng/shared-protocol";
+import { POPULATION_MILESTONES } from "./milestones-ui";
 
 export interface ToastMessage {
   text: string;
@@ -47,6 +48,8 @@ export const FACILITIES = {
   power_coal_s: { ...buildingDef("power_coal_s"), name: "燃煤电站" },
   water_tower_s: buildingDef("water_tower_s"),
   park_small: { ...buildingDef("park_small"), name: "街心公园" },
+  ai_compute_center: buildingDef("ai_compute_center"),
+  ai_auto_factory: buildingDef("ai_auto_factory"),
 };
 export const COAL_COST_CENTS = FACILITIES.power_coal_s.cost_cents;
 export const WATER_TOWER_COST_CENTS = FACILITIES.water_tower_s.cost_cents;
@@ -67,6 +70,19 @@ export interface ActiveDragSession {
 
 export function isFacilityTool(tool: string | null | undefined): tool is FacilityTool {
   return tool != null && Object.hasOwn(FACILITIES, tool);
+}
+
+export function toolLockHint(tool: string, milestoneMask: number): string | null {
+  if (!isFacilityTool(tool)) return null;
+  const { unlock } = FACILITIES[tool];
+  const milestone = POPULATION_MILESTONES.find(({ id }) => unlock === `milestone_${id.toLowerCase()}`);
+  if (!milestone || (milestoneMask & milestone.bit) !== 0) return null;
+  return `人口达到 ${milestone.population} 解锁`;
+}
+
+export function facilityRequirements(tool: FacilityTool): string {
+  const def = FACILITIES[tool];
+  return `维护 ${formatYuan(def.monthly_upkeep_cents)}/月 · 耗电 ${-def.power_delta} · 耗水 ${-def.water_delta}`;
 }
 
 export function buildingName(defId: string) {
@@ -132,6 +148,7 @@ export function previewFacility(
   const text = [
     `${name} ${width}×${height} · 朝向 ${rotation * 90}°（R 旋转）`,
     formatYuan(cost),
+    FACILITIES[tool].category === "ai" ? facilityRequirements(tool) : "",
     reason,
     insufficient ? formatShortfall(cost, treasuryCents) : "",
   ].filter(Boolean).join(" · ");
@@ -179,6 +196,8 @@ export function previewBulldoze(
     unitRoadCostCents: ROAD_COST_CENTS,
     unitLineCostCents: LINE_COST_CENTS,
     plantCostCents: COAL_COST_CENTS,
+    computeCenterCostCents: FACILITIES.ai_compute_center.cost_cents,
+    autoFactoryCostCents: FACILITIES.ai_auto_factory.cost_cents,
     waterTowerCostCents: WATER_TOWER_COST_CENTS,
     parkCostCents: FACILITIES.park_small.cost_cents,
   });
@@ -187,7 +206,7 @@ export function previewBulldoze(
   for (const coord of expandRectTiles(start, end)) {
     if (!removable.has(coordToTileIndex(coord))) items.push({ coord, status: "invalid" });
   }
-  // 预览可能补齐框外的电站格，命令仍只发送原始选区。
+  // 预览可能补齐框外的设施格，命令仍只发送原始选区。
   const command = { type: "BulldozeRect", start, end } as const;
   const facilities = [
     summary.hasCore2x2 && "整座核心设施",
@@ -271,8 +290,9 @@ export function utilityCommand(
   bend: BendDirection,
   rotation: number,
   moved = false,
+  milestoneMask = 0,
 ): SimCommand | null {
-  if (!end) return null;
+  if (!end || toolLockHint(tool, milestoneMask)) return null;
   if (tool === "power_line") return { type: "PlacePowerLinePath", start, end, bend };
   // 设施只响应同格单击，拖至其他格松手不建造。
   if (moved || start.x !== end.x || start.y !== end.y) return null;
@@ -311,8 +331,11 @@ export function describeRejectedReason(reason: RejectedTile["reason"], tool?: Ut
       return tool ? "超出地图边界，无法建造" : "超出地图边界，无法铺设道路";
     case "unknown_def":
       return "未知建筑定义";
-    case "locked":
+    case "locked": {
+      const hint = tool && toolLockHint(tool, 0);
+      if (hint && isFacilityTool(tool)) return `${FACILITIES[tool].name}尚未解锁，${hint}`;
       return "该功能或建筑尚未解锁";
+    }
     case "nothing_to_bulldoze":
       return "选区内没有可拆除的地块";
     case "not_supported_in_version":

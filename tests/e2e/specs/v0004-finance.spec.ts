@@ -3,8 +3,7 @@ import { emitFrame, getIpcStats, openApp, type MonthRecordLike } from "../suppor
 
 /**
  * v0.0.0.4 验收 6 的浏览器层（财政抽屉）与验收 2 的顶栏；
- * v0.0.1.0 起月度表为六列（月份、住宅税、商业税、工业税、道路维护、净收支），
- * 新增 `finance-col-commercial-tax` / `finance-col-industrial-tax` 两个表头，
+ * v0.0.10.0 起月度表在工业税后增加 AI 附加税，
  * 数据单元格照 `MonthRecord` 原样显示、前端不重算净收支。
  */
 
@@ -72,23 +71,25 @@ test.describe("财政抽屉：月度表（验收 6）", () => {
     await expect(page.getByTestId("finance-table")).toBeVisible();
   });
 
-  test("六列表头齐全且列序固定（含商业税、工业税）", async ({ page }) => {
+  test("七列表头齐全且列序固定（含商业税、工业税、AI 附加税）", async ({ page }) => {
     await openApp(page);
     await emitFrame(page, { monthlyRecords: [] });
     await openFinanceDrawer(page);
     await expect(page.getByTestId("finance-col-commercial-tax")).toHaveText("商业税");
     await expect(page.getByTestId("finance-col-industrial-tax")).toHaveText("工业税");
+    await expect(page.getByTestId("finance-col-ai-tax")).toHaveText("AI 附加税");
     await expect(page.locator("thead th")).toHaveText([
       "月份",
       "住宅税",
       "商业税",
       "工业税",
+      "AI 附加税",
       "道路维护",
       "净收支",
     ]);
   });
 
-  test("六列照记录原样显示、不倒序：¥123/¥45/¥67/¥8/+¥999（净收支不重算）", async ({ page }) => {
+  test("七列照记录原样显示，含 AI 附加税且净收支不重算", async ({ page }) => {
     await openApp(page);
     // v0.0.1.0 验收 3 的浏览器层：几个数故意对不上，表格照这几个数显示、不自己加减。
     await emitFrame(page, {
@@ -99,6 +100,7 @@ test.describe("财政抽屉：月度表（验收 6）", () => {
           residential_tax_cents: 12_300,
           commercial_tax_cents: 4_500,
           industrial_tax_cents: 6_700,
+          ai_tax_cents: 150_000,
           road_upkeep_cents: 800,
           net_cents: 99_900,
         },
@@ -115,8 +117,9 @@ test.describe("财政抽屉：月度表（验收 6）", () => {
     await expect(cells.nth(1)).toHaveText("¥123");
     await expect(cells.nth(2)).toHaveText("¥45");
     await expect(cells.nth(3)).toHaveText("¥67");
-    await expect(cells.nth(4)).toHaveText("¥8");
-    await expect(cells.nth(5)).toHaveText("+¥999");
+    await expect(cells.nth(4)).toHaveText("¥1,500");
+    await expect(cells.nth(5)).toHaveText("¥8");
+    await expect(cells.nth(6)).toHaveText("+¥999");
     await expect(page.getByTestId("finance-empty")).toHaveCount(0);
   });
 
@@ -169,8 +172,9 @@ test.describe("财政抽屉：月度表（验收 6）", () => {
     await expect(firstRow.locator("td").nth(1)).toHaveText("¥151");
     await expect(firstRow.locator("td").nth(2)).toHaveText("¥82");
     await expect(firstRow.locator("td").nth(3)).toHaveText("¥118");
-    await expect(firstRow.locator("td").nth(4)).toHaveText("¥120");
-    await expect(firstRow.locator("td").nth(5)).toHaveText("+¥232");
+    await expect(firstRow.locator("td").nth(4)).toHaveText("¥0");
+    await expect(firstRow.locator("td").nth(5)).toHaveText("¥120");
+    await expect(firstRow.locator("td").nth(6)).toHaveText("+¥232");
 
     await emitFrame(page, {
       monthlyRecords: [
@@ -189,6 +193,7 @@ test.describe("财政抽屉：月度表（验收 6）", () => {
           residential_tax_cents: 133_140,
           commercial_tax_cents: 34_632,
           industrial_tax_cents: 51_192,
+          ai_tax_cents: 105_000,
           road_upkeep_cents: 12_000,
           net_cents: 206_964,
         },
@@ -200,7 +205,8 @@ test.describe("财政抽屉：月度表（验收 6）", () => {
     await expect(newest.locator("td").nth(1)).toHaveText("¥1,331");
     await expect(newest.locator("td").nth(2)).toHaveText("¥346");
     await expect(newest.locator("td").nth(3)).toHaveText("¥511");
-    await expect(newest.locator("td").nth(5)).toHaveText("+¥2,069");
+    await expect(newest.locator("td").nth(4)).toHaveText("¥1,050");
+    await expect(newest.locator("td").nth(6)).toHaveText("+¥2,069");
   });
 });
 

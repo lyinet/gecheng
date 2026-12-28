@@ -4,6 +4,7 @@ import {
   STARTER_STEP_IDS,
   STARTER_STEP_LABELS,
   countCompletedStarterSteps,
+  formatStarterMilestone,
   isStarterChecklistComplete,
   type StarterChecklistProgress,
 } from "./starter-checklist";
@@ -19,13 +20,15 @@ export function shouldShowStarterChecklist({ lobbyMode, skipped, cityEpoch, hasH
 
 interface StarterChecklistPanelProps {
   progress: StarterChecklistProgress;
+  population: number;
+  milestoneMask: number;
   collapsed: boolean;
   onToggleCollapsed: () => void;
   onSkip: () => void;
 }
 
 export const StarterChecklistPanel = memo(function StarterChecklistPanel({
-  progress, collapsed, onToggleCollapsed, onSkip,
+  progress, population, milestoneMask, collapsed, onToggleCollapsed, onSkip,
 }: StarterChecklistPanelProps) {
   const complete = isStarterChecklistComplete(progress);
   return (
@@ -73,6 +76,11 @@ export const StarterChecklistPanel = memo(function StarterChecklistPanel({
           {complete && <strong role="status" data-testid="starter-done">起步完成</strong>}
           {!collapsed && <button type="button" data-testid="starter-skip" onClick={onSkip}>跳过</button>}
         </footer>
+      )}
+      {complete && (
+        <p className="starter-milestone" data-testid="starter-milestone">
+          {formatStarterMilestone(milestoneMask, population)}
+        </p>
       )}
     </section>
   );
