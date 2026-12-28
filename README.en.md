@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://github.com/lyinet/gecheng/blob/main/LICENSE"><img alt="License MIT" src="https://img.shields.io/badge/license-MIT-green.svg"></a>
   <a href="VERSION"><img alt="Package version 0.0.1.0" src="https://img.shields.io/badge/package-0.0.1.0-blue.svg"></a>
-  <a href="docs/roadmap.md"><img alt="main complete through 0.0.5.0" src="https://img.shields.io/badge/main%20through-0.0.5.0-teal.svg"></a>
+  <a href="docs/roadmap.md"><img alt="main complete through 0.0.6.0" src="https://img.shields.io/badge/main%20through-0.0.6.0-teal.svg"></a>
   <img alt="Platform macOS arm64" src="https://img.shields.io/badge/platform-macOS%20arm64-lightgrey.svg">
   <img alt="Tauri 2" src="https://img.shields.io/badge/Tauri-2-24C8DB.svg">
   <img alt="Rust" src="https://img.shields.io/badge/Rust-1.100.1-dea584.svg">
@@ -19,7 +19,7 @@
 
 Gecheng is a lightweight city builder for macOS. Lay roads, zone districts and connect utilities on a 64×64 map to give residents homes and jobs. At the end of each month, review the budget and use the pollution and land value layers to find neighborhoods that need attention.
 
-> **In development. No installer has been released yet.** The package version in [`VERSION`](VERSION) remains `0.0.1.0`. The `main` branch has completed milestones through **`0.0.5.0` (Environment & Happiness)** and is playable from source.
+> **In development. No installer has been released yet.** The package version in [`VERSION`](VERSION) remains `0.0.1.0`. The `main` branch has completed milestones through **`0.0.6.0` (Single-slot manual save & load)** and is playable from source.
 
 ## Features
 
@@ -34,18 +34,18 @@ Status reflects what you can play on `main`. To see why a home hasn't upgraded, 
 | Heatmaps & alerts | Refine the four map layers, group related alerts and jump to the affected tile from an alert. | Planned |
 | AI computing city | Population milestones unlock a power-hungry compute center and an automated factory that displaces industrial jobs. Citizen reactions and council proposals follow. | Planned |
 | AI advisor | Review budget advice and approve actions before they run. Local rules determine the numbers, with optional language models for wording later. | Planned |
-| Saves | In-game saves and loads, multiple slots, autosave and recovery from corrupt saves. | Planned |
+| Saves | [`0.0.6.0`](docs/ipc-v0.0.6.0.md) adds single-slot manual save and load through `slot-1.simsave`, with top-bar Save / Load controls, atomic commits and clear handling for corrupt or incompatible saves without crashing. Multiple slots, autosave and corrupt-save recovery remain planned for `0.0.7.0`. | ✅ Implemented |
 
 Design goals include offline play, zero telemetry and an installer under 25 MB. The city uses a fixed isometric view and procedurally generated buildings.
 
 ## Roadmap at a glance
 
-The [full roadmap](docs/roadmap.md) includes acceptance criteria for each milestone. Next up is manual saving and loading in a single slot for `0.0.6.0`.
+The [full roadmap](docs/roadmap.md) includes acceptance criteria for each milestone. Next up is multiple slots, autosave and corrupt-save recovery for `0.0.7.0`.
 
 | Phase | Milestones | Status | Scope |
 | :--- | :--- | :--- | :--- |
 | Core loop | 0.0.0.1–0.0.0.4 | ✅ Done | Roads, housing, residents and monthly taxes |
-| Subsystems | 0.0.1.0–0.0.10.0 | 🚧 In progress (landed through 0.0.5.0) | Commerce, industry, jobs, utilities, finance, environment and happiness are playable. Saves, preset maps, heatmap improvements, alerts, onboarding and AI buildings follow. |
+| Subsystems | 0.0.1.0–0.0.10.0 | 🚧 In progress (landed through 0.0.6.0) | Commerce, industry, jobs, utilities, finance, environment, happiness and single-slot manual save/load are playable. Multiple slots, autosave, corrupt-save recovery, preset maps, heatmap improvements, alerts, onboarding and AI buildings follow. |
 | Local AI rules | 0.0.11.0–0.0.12.0 | Planned | Advisor, citizen reactions and council proposals |
 | Language models | 0.0.13.0–0.0.13.1 | Planned | Optional OpenAI-compatible endpoints with a local template fallback |
 | Polish & playtest prep | 0.0.14.0–0.0.14.2 | Planned | Local playtest stats, diagnostic exports, balance, visuals and controls |
@@ -71,7 +71,7 @@ flowchart LR
     HTTP --> CORE
 ```
 
-See the [architecture](docs/tech-architecture.md), [simulation rules](docs/sim-rules.md) and [project overview](docs/final-plan.md). The [Environment & Happiness IPC notes](docs/ipc-v0.0.5.0.md) cover map layers, the building inspector and reset behavior.
+See the [architecture](docs/tech-architecture.md), [simulation rules](docs/sim-rules.md) and [project overview](docs/final-plan.md). The [save/load IPC notes](docs/ipc-v0.0.6.0.md) cover the single-slot format, and the [Environment & Happiness IPC notes](docs/ipc-v0.0.5.0.md) cover map layers, the building inspector and reset behavior.
 
 ## Versioning (four segments, A.B.C.D)
 
@@ -100,25 +100,26 @@ pnpm check:full                        # Full local gate, including browser and 
 pnpm package:build                     # Build an arm64 installer locally on macOS
 ```
 
-### Verification results for 0.0.5.0
+### Verification results for 0.0.6.0
 
 | Check | Verified result |
 | :--- | :--- |
-| Rust workspace (`cargo test --workspace`) | 397 passed, 0 ignored |
-| Vitest (`pnpm vitest run`) | All 254 tests passed across 24 files |
-| Playwright default (`pnpm exec playwright test`) | 80 discovered, 76 passed, 4 HTTP-only tests skipped |
-| Playwright with the Rust core (`SIMCITY_BROWSER_HTTP=1`) | All 8 passed, including 4 HTTP-only tests and 4 environment tests |
+| Rust workspace (`cargo test --workspace`) | 442 passed, 0 ignored |
+| Vitest (`pnpm test:unit`) | All 267 tests passed across 26 files |
+| Playwright default (`pnpm exec playwright test`) | 84 discovered, 80 passed, 4 HTTP-only tests skipped |
+| Playwright with the Rust core (`SIMCITY_BROWSER_HTTP=1`) | 12 tests across the three files below: 11 passed, 1 skipped (the Mock-only save-failure injection test) |
 
-`pnpm check:full` passed. With `SIMCITY_SIMCLI_CMD` unset, the gate marked F1 as pending integration and did not run its S1–S6 scenarios. The Rust browser tests ran separately. The four environment tests passed in both modes and count toward both rows.
+The release build measured p95 save latency at 12.162 ms and p95 load latency at 5.032 ms for a mid-sized city on Linux x86_64. The roadmap-required M4 machine has not been remeasured. The corruption fuzz smoke test covers 250 cases with fixed seed `0x00600019c0def00d`. `pnpm check:full` passed. With `SIMCITY_SIMCLI_CMD` unset, the gate marked F1 as pending integration and did not run its S1–S6 scenarios. A full run with the Rust core (`SIMCITY_BROWSER_HTTP=1 pnpm exec playwright test`) discovered 84 tests: 83 passed and 1 skipped.
 
 ### Browser verification with the Rust core
 
-Playwright uses `MockSimBridge` by default and skips tests that require the Rust core. To test against the real simulation, run `pnpm dev:browser` in one terminal. Wait for the local simulation service (port 8787) and Vite (port 1420), then run the following in a second terminal.
+Playwright uses `MockSimBridge` by default and skips tests that require the Rust core. To test against the real simulation, start `sim_http` in one terminal with `SIMCITY_SAVE_DIR=<a writable directory>`. Wait for the local simulation service on port 8787 and Vite on port 1420, then run the following in a second terminal. Without `SIMCITY_SAVE_DIR`, the real-kernel branches of `v0060-save-load` that depend on an empty or damaged file slot are skipped.
 
 ```bash
 SIMCITY_BROWSER_HTTP=1 pnpm exec playwright test \
   tests/e2e/specs/browser-http.spec.ts \
-  tests/e2e/specs/v0050-environment.spec.ts
+  tests/e2e/specs/v0050-environment.spec.ts \
+  tests/e2e/specs/v0060-save-load.spec.ts
 ```
 
 Use a dedicated test instance. The environment suite resets the local service's city before and after each test. The [browser acceptance guide](docs/browser-acceptance.md) covers port settings and manual playtesting.

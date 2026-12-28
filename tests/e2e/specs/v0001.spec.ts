@@ -351,7 +351,8 @@ test.describe("模式与状态同步（tech §5.2、§8.4）", () => {
     await expect
       .poll(async () => (await getIpcStats(page)).resyncCount, { timeout: 3_000 })
       .toBe(before.resyncCount + 1);
-    // 兜底后回到 Mock 的全量快照（国库 ¥50,000），而不是跳号帧里的注入值。
-    await expect(page.getByTestId(TREASURY_HUD)).toHaveText("¥50,000");
+    // 0.0.6.0 起 Mock 会记录已发出的帧，全量快照即当前 Mock 状态（国库 ¥12,345）。
+    // 跳号帧本身不会被直接应用，兜底重同步后界面显示这份快照。
+    await expect(page.getByTestId(TREASURY_HUD)).toHaveText("¥12,345");
   });
 });

@@ -719,11 +719,13 @@ export function App() {
       if (buildInput.drag) syncDragPreview(buildInput.drag);
     };
 
-    const resetTransientUi = () => {
+    const resetTransientUi = (clearOverlaySelection = false) => {
       showToast(null);
       inspector.clear();
       overlay.reset();
-      setActiveOverlay(null);
+      // 读档强制替换时清掉图层选择；纪元切换的重同步保留用户已开启的图层，
+      // 由新快照重新拉取（与 0.0.5.0 行为一致）。
+      if (clearOverlaySelection) setActiveOverlay(null);
       setHoverReadout(null);
       hoveredCoordRef.current = null;
       setPendingConfirm(null);
@@ -737,7 +739,7 @@ export function App() {
       const sync = syncStateRef.current;
       if (disposed || (!force && sync.resyncing)) return;
       if (!shouldApplyFullSnapshot(sync.cityEpoch, snapshot.city_epoch, force)) return;
-      if (force || sync.cityEpoch !== snapshot.city_epoch) resetTransientUi();
+      if (force || sync.cityEpoch !== snapshot.city_epoch) resetTransientUi(force);
       sync.cityEpoch = snapshot.city_epoch;
       sync.stateSeq = snapshot.state_seq;
       setDisplayVersion(snapshot.display_version);
