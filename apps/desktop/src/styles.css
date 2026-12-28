@@ -746,6 +746,112 @@ html[data-e2e="1"] *::after {
   border-color: #334155;
 }
 
+.starter-checklist {
+  --starter-top: 16px;
+  position: absolute;
+  top: var(--starter-top);
+  left: 72px;
+  width: 208px;
+  max-height: calc(100% - var(--starter-top) - 96px);
+  overflow-y: auto;
+  z-index: 2;
+  padding: 9px 12px;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.12);
+  color: #475569;
+  font-size: 13px;
+}
+
+/* 画布被抽屉收窄时，给居中的建造预览留出一行，避免悬停时清单跳动。 */
+@container (max-width: 1152px) {
+  .starter-checklist {
+    --starter-top: 56px;
+  }
+}
+
+.starter-checklist:has(~ .bankrupt-build-notice) {
+  --starter-top: 108px;
+}
+
+/* 图例与窄条底边齐平（16px 顶距 + 约 180px 条高），清单移至其下方。 */
+.overlay-controls:has(.overlay-legend) + .starter-checklist {
+  --starter-top: 208px;
+}
+
+/* 清单右界 280px，另留 8px 间距和右侧面板的 16px 外边距。 */
+.starter-checklist + .viewport-panels {
+  max-width: calc(100% - 304px);
+}
+
+.starter-checklist header,
+.starter-checklist footer,
+.starter-checklist li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.starter-checklist h2 {
+  font-size: 14px;
+  color: #0f172a;
+}
+
+.starter-progress {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.starter-checklist button {
+  margin-left: auto;
+  padding: 4px 8px;
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  background: #f8fafc;
+  color: #475569;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.starter-checklist button:hover,
+.starter-checklist button:focus-visible {
+  border-color: #93c5fd;
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+.starter-checklist ol {
+  margin-top: 6px;
+  list-style: none;
+}
+
+.starter-checklist li {
+  line-height: 24px;
+}
+
+.starter-checklist li span {
+  width: 16px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.starter-checklist li[data-done="true"],
+.starter-checklist footer {
+  color: #047857;
+}
+
+.starter-checklist footer {
+  margin-top: 6px;
+  padding-top: 7px;
+  border-top: 1px solid #e2e8f0;
+}
+
 .tool-button-zone:hover {
   border-color: #86efac;
   background: #f0fdf4;

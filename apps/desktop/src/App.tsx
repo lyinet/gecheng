@@ -68,6 +68,17 @@ import { TileInspectorPanel, UtilityHud } from "./utility-panels";
 import { HappinessHud, OverlayControls } from "./environment-panels";
 import { AlertStrip } from "./alerts-panel";
 import {
+  STARTER_STEP_IDS,
+  createStarterChecklistState,
+  readStarterCollapsed,
+  readStarterSkipped,
+  updateStarterChecklist,
+  writeStarterCollapsed,
+  writeStarterSkipped,
+  type StarterChecklistState,
+} from "./starter-checklist";
+import { StarterChecklistPanel, shouldShowStarterChecklist } from "./starter-checklist-panel";
+import {
   createSaveUiController,
   EMPTY_SAVE_UI_STATE,
   formatSaveSlotSummary,
@@ -416,6 +427,10 @@ export function App() {
 
   const [activeTool, setActiveTool] = useState<ActiveTool>("road");
   const [hud, setHud] = useState<HudSnapshot | null>(null);
+  const [starterChecklist, setStarterChecklist] = useState<StarterChecklistState>(createStarterChecklistState);
+  const starterChecklistRef = useRef(starterChecklist);
+  const [starterSkipped, setStarterSkipped] = useState(() => readStarterSkipped());
+  const [starterCollapsed, setStarterCollapsed] = useState(() => readStarterCollapsed());
   const [displayVersion, setDisplayVersion] = useState<string>(__SIMCITY_DISPLAY_VERSION__);
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const [hoverReadout, setHoverReadout] = useState<HoverReadout | null>(null);
@@ -423,6 +438,17 @@ export function App() {
   const [pendingConfirm, setPendingConfirm] = useState<PendingBulldozeConfirm | null>(null);
   const [financeDrawerOpen, setFinanceDrawerOpen] = useState<boolean>(false);
   const [saveSlotsPanelOpen, setSaveSlotsPanelOpen] = useState<boolean>(false);
+
+  const toggleStarterCollapsed = useCallback(() => {
+    const next = !starterCollapsed;
+    setStarterCollapsed(next);
+    writeStarterCollapsed(next);
+  }, [starterCollapsed]);
+
+  const skipStarterChecklist = useCallback(() => {
+    setStarterSkipped(true);
+    writeStarterSkipped(true);
+  }, []);
 
   const selectOverlay = useCallback((layer: OverlayLayer | null) => {
     const controller = overlayRef.current;
@@ -773,6 +799,17 @@ export function App() {
       if (buildInput.drag) syncDragPreview(buildInput.drag);
     };
 
+    const syncStarterChecklist = (source: StateFrame | FullSnapshot) => {
+      const previous = starterChecklistRef.current;
+      const next = updateStarterChecklist(previous, source.city_epoch, source.hud, tileCacheRef.current.values());
+      if (
+        previous.cityEpoch === next.cityEpoch &&
+        STARTER_STEP_IDS.every((id) => previous.progress[id] === next.progress[id])
+      ) return;
+      starterChecklistRef.current = next;
+      setStarterChecklist(next);
+    };
+
     const updateHudFromKernel = (source: StateFrame | FullSnapshot) => {
       const nextHud = source.hud;
       if (hudRef.current?.is_bankrupt && !nextHud.is_bankrupt) {
@@ -816,6 +853,7 @@ export function App() {
       setDisplayVersion(snapshot.display_version);
       updateHudFromKernel(snapshot);
       applySnapshotTiles(snapshot.tiles, true);
+      syncStarterChecklist(snapshot);
       void overlay.sync(snapshot);
       void inspector.refresh(snapshot.tiles);
     };
@@ -858,8 +896,9 @@ export function App() {
       if (frame.dirty_tiles.length > 0) {
         applySnapshotTiles(frame.dirty_tiles, false);
       }
+      // 重同步期间仍可能收到序号连续的旧城帧，清单和图层都等全量快照确认城市与版本。
+      if (!sync.resyncing) syncStarterChecklist(frame);
       const revisionChanged = frame.overlay_rev !== overlay.revision;
-      // 跨城重同步期间可能还有旧城市的帧，图层等全量快照确认城市与版本。
       if (revisionChanged && !sync.resyncing) void overlay.sync(frame);
       void inspector.syncFrame(frame, previous, revisionChanged);
     };
@@ -1424,6 +1463,20 @@ export function App() {
         <div className="canvas-host" ref={canvasHostRef} />
 
         <OverlayControls active={activeOverlay} onSelect={selectOverlay} />
+
+        {shouldShowStarterChecklist({
+          lobbyMode,
+          skipped: starterSkipped,
+          cityEpoch: starterChecklist.cityEpoch,
+          hasHud: hud !== null,
+        }) && (
+          <StarterChecklistPanel
+            progress={starterChecklist.progress}
+            collapsed={starterCollapsed}
+            onToggleCollapsed={toggleStarterCollapsed}
+            onSkip={skipStarterChecklist}
+          />
+        )}
 
         <div className="viewport-panels">
           <AlertStrip
