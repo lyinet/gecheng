@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://github.com/lyinet/gecheng/blob/main/LICENSE"><img alt="许可证 MIT" src="https://img.shields.io/badge/license-MIT-green.svg"></a>
   <a href="VERSION"><img alt="打包版本 0.0.1.0" src="https://img.shields.io/badge/package-0.0.1.0-blue.svg"></a>
-  <a href="docs/roadmap.md"><img alt="main 已完成至 0.0.7.0" src="https://img.shields.io/badge/main%20through-0.0.7.0-teal.svg"></a>
+  <a href="docs/roadmap.md"><img alt="main 已完成至 0.0.8.0" src="https://img.shields.io/badge/main%20through-0.0.8.0-teal.svg"></a>
   <img alt="平台 macOS arm64" src="https://img.shields.io/badge/platform-macOS%20arm64-lightgrey.svg">
   <img alt="Tauri 2" src="https://img.shields.io/badge/Tauri-2-24C8DB.svg">
   <img alt="Rust" src="https://img.shields.io/badge/Rust-1.100.1-dea584.svg">
@@ -19,7 +19,7 @@
 
 格城是一款面向 macOS 的轻量城市建造策略游戏。在 64×64 的地图上铺路、划区、接通水电，让居民有房住、有工作。月底核对收支，再用污染和地价图层找出需要改善的街区。
 
-> **开发中，尚未发布安装包。** 根目录 [`VERSION`](VERSION) 记录的打包版本仍为 `0.0.1.0`。`main` 已完成至 **`0.0.7.0`（多槽位、自动存档与坏档回退）**，可以从源码试玩。
+> **开发中，尚未发布安装包。** 根目录 [`VERSION`](VERSION) 记录的打包版本仍为 `0.0.1.0`。`main` 已完成至 **`0.0.8.0`（启动大厅与预设地图）**，可以从源码试玩。
 
 ## 特色玩法
 
@@ -27,6 +27,8 @@
 
 | 特色 | 说明 | 状态 |
 | :--- | :--- | :--- |
+| 启动大厅 | [`0.0.8.0`](docs/ipc-v0.0.8.0.md) 为新城取名、继续最近城市或选择槽位读档。顶栏显示城市名，有未保存进度时返回大厅需确认 | ✅ 已实现 |
+| 预设地图 | 「滨海平原」和「河谷盆地」采用确定性生成规则。地图分别渲染水域和山地，悬停时提示不可建造，尝试在这些地块上施工会被拒绝 | ✅ 已实现 |
 | 核心循环 | 铺路、划住宅／商业／工业区，观察入住、就业和分区需求，按模拟步计税，月底查看收支 | ✅ 已实现 |
 | 水电网络 | `0.0.2.0–0.0.3.0` 道路和高压线输电，水塔沿道路供水。通过图层查看供给，短缺时优先保障住宅 | ✅ 已实现 |
 | 财政经营 | [`0.0.4.0`](docs/ipc-v0.0.4.0.md) 调整分类税率和水电拨款，追踪赤字预警，破产时可领取一次紧急援助。重开城市仍待统一 HTTP、Tauri 和 `SimBridge` 的重置接口 | ✅ 已实现 |
@@ -40,12 +42,12 @@
 
 ## 路线图摘要
 
-[完整路线图](docs/roadmap.md) 列出各里程碑的验收标准。`main` 当前已完成 `0.0.7.0` 的多槽位、自动存档与坏档回退。
+[完整路线图](docs/roadmap.md) 列出各里程碑的验收标准。`main` 已完成 `0.0.8.0` 的启动大厅与预设地图。
 
 | 阶段 | 里程碑 | 进度 | 主要内容 |
 | :--- | :--- | :--- | :--- |
 | 核心循环 | 0.0.0.1–0.0.0.4 | ✅ 已完成 | 铺路、住宅入住、月底收税 |
-| 各子系统 | 0.0.1.0–0.0.10.0 | 🚧 进行中（已落地至 0.0.7.0） | 商业与工业、就业、水电、财政、环境、满意度、多槽位手动存读档、自动存档和坏档回退已落地。后续包括预设地图、热力图与预警、新手引导和 AI 建筑 |
+| 各子系统 | 0.0.1.0–0.0.10.0 | 🚧 进行中（已落地至 0.0.8.0） | 商业与工业、就业、水电、财政、环境、满意度、多槽位手动存读档、自动存档、坏档回退、启动大厅和预设地图已落地。后续包括热力图与预警、新手引导和 AI 建筑 |
 | AI 本地规则版 | 0.0.11.0–0.0.12.0 | 规划中 | 市政顾问、市民热搜与议会提案 |
 | 接入大模型 | 0.0.13.0–0.0.13.1 | 规划中 | 可选的 OpenAI 兼容接口，失败时回退到本地模板 |
 | 打磨与试玩准备 | 0.0.14.0–0.0.14.2 | 规划中 | 本地试玩统计、诊断包、数值校准、画面和操作打磨 |
@@ -71,7 +73,7 @@ flowchart LR
     HTTP --> CORE
 ```
 
-参阅[技术架构](docs/tech-architecture.md)、[模拟规则](docs/sim-rules.md)和[项目总览](docs/final-plan.md)。单槽位兼容接口见[0.0.6.0 存读档 IPC](docs/ipc-v0.0.6.0.md)，多槽位、自动存档、坏档回退和未保存进度见[0.0.7.0 存档 IPC](docs/ipc-v0.0.7.0.md)，图层、建筑检查器及重置接口说明见[环境与满意度 IPC](docs/ipc-v0.0.5.0.md)。
+参阅[技术架构](docs/tech-architecture.md)、[模拟规则](docs/sim-rules.md)和[项目总览](docs/final-plan.md)。接口说明见[启动大厅与预设地图](docs/ipc-v0.0.8.0.md)、[多槽位、自动存档与坏档回退](docs/ipc-v0.0.7.0.md)、[单槽位存读档](docs/ipc-v0.0.6.0.md)和[环境与满意度](docs/ipc-v0.0.5.0.md)。
 
 ## 版本号说明（四段式 A.B.C.D）
 
@@ -127,16 +129,33 @@ SIMCITY_BROWSER_HTTP=1 pnpm exec playwright test \
   tests/e2e/specs/v0070-multi-slot.spec.ts
 ```
 
+### 0.0.8.0 验证结果
+
+| 检查 | 本次结果 |
+| :--- | :--- |
+| `pnpm check:full` | 通过（档位 full） |
+| Rust 工作区（`cargo test --workspace`） | 489 项通过，0 失败，0 忽略 |
+| Vitest（`pnpm test:unit`） | 31 个文件，326 项全部通过 |
+| Playwright 默认模式（`pnpm exec playwright test`） | 共 94 项，90 项通过，4 项仅在 HTTP 模式运行，默认跳过 |
+| 大厅与预设地图 Mock（`tests/e2e/specs/v0080-lobby-maps.spec.ts`） | 6 项通过 |
+| 大厅与预设地图真内核 HTTP（`SIMCITY_BROWSER_HTTP=1`，并设置 `SIMCITY_SAVE_DIR`） | 6 项通过 |
+| Playwright 真内核全量（`SIMCITY_BROWSER_HTTP=1 pnpm exec playwright test`） | 共 94 项，93 项通过，1 项跳过 |
+
+`VERSION` 仍为 `0.0.1.0`。`SAVE_SCHEMA_VERSION` 为 2，`ENGINE_RULES_VERSION` 为 5。由于未设置 `SIMCITY_SIMCLI_CMD`，门禁将 F1 记为待接线。
+
 ### 浏览器真内核验证
 
-默认的 Playwright 测试使用 `MockSimBridge`，仅支持真内核的用例会跳过。要验证真实的 Rust 模拟，请在第一个终端以 `SIMCITY_SAVE_DIR=<某个可写目录>` 启动 `sim_http`，再等本地内核服务（8787）和 Vite（1420）就绪，在第二个终端运行以下命令。未设置 `SIMCITY_SAVE_DIR` 时，依赖空槽或损坏文件的 `v0060-save-load` 与 `v0070-multi-slot` 真内核分支会跳过。
+Playwright 默认使用 `MockSimBridge`，跳过仅支持真内核的用例。验证 Rust 内核时，请在两个终端将 `SIMCITY_SAVE_DIR` 设为**同一个专用测试目录**。大厅用例会在每次测试前后清理存档并重置城市。未设置该变量时，`v0080-lobby-maps` 和依赖空槽或损坏文件的 `v0060-save-load`、`v0070-multi-slot` 真内核用例会跳过。
+
+在第一个终端启动 `sim_http`，等本地内核服务（8787）和 Vite（1420）就绪，在第二个终端运行以下命令。
 
 ```bash
 SIMCITY_BROWSER_HTTP=1 pnpm exec playwright test \
   tests/e2e/specs/browser-http.spec.ts \
   tests/e2e/specs/v0050-environment.spec.ts \
   tests/e2e/specs/v0060-save-load.spec.ts \
-  tests/e2e/specs/v0070-multi-slot.spec.ts
+  tests/e2e/specs/v0070-multi-slot.spec.ts \
+  tests/e2e/specs/v0080-lobby-maps.spec.ts
 ```
 
 环境用例会在每条测试前后重置本地服务中的城市。请使用专门的测试实例，端口设置和手动试玩步骤见[浏览器验收指南](docs/browser-acceptance.md)。

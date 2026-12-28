@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://github.com/lyinet/gecheng/blob/main/LICENSE"><img alt="License MIT" src="https://img.shields.io/badge/license-MIT-green.svg"></a>
   <a href="VERSION"><img alt="Package version 0.0.1.0" src="https://img.shields.io/badge/package-0.0.1.0-blue.svg"></a>
-  <a href="docs/roadmap.md"><img alt="main complete through 0.0.7.0" src="https://img.shields.io/badge/main%20through-0.0.7.0-teal.svg"></a>
+  <a href="docs/roadmap.md"><img alt="main complete through 0.0.8.0" src="https://img.shields.io/badge/main%20through-0.0.8.0-teal.svg"></a>
   <img alt="Platform macOS arm64" src="https://img.shields.io/badge/platform-macOS%20arm64-lightgrey.svg">
   <img alt="Tauri 2" src="https://img.shields.io/badge/Tauri-2-24C8DB.svg">
   <img alt="Rust" src="https://img.shields.io/badge/Rust-1.100.1-dea584.svg">
@@ -19,7 +19,7 @@
 
 Gecheng is a lightweight city builder for macOS. Lay roads, zone districts and connect utilities on a 64×64 map to give residents homes and jobs. At the end of each month, review the budget and use the pollution and land value layers to find neighborhoods that need attention.
 
-> **In development. No installer has been released yet.** The package version in [`VERSION`](VERSION) remains `0.0.1.0`. The `main` branch has completed milestones through **`0.0.7.0` (Multiple slots, autosave and corrupt-save recovery)** and is playable from source.
+> **In development. No installer has been released yet.** The package version in [`VERSION`](VERSION) remains `0.0.1.0`. The `main` branch is playable from source and includes all milestones through **`0.0.8.0` (Launch lobby and preset maps)**.
 
 ## Features
 
@@ -27,6 +27,8 @@ Status reflects what you can play on `main`. To see why a home hasn't upgraded, 
 
 | Feature | Description | Status |
 | :--- | :--- | :--- |
+| Launch lobby | [`0.0.8.0`](docs/ipc-v0.0.8.0.md) Name a new city, continue your most recent city or load a save slot. The HUD shows the city name. Returning to the lobby with unsaved progress requires confirmation. | ✅ Implemented |
+| Preset maps | Coastal Plain (滨海平原) and River Valley (河谷盆地) use deterministic terrain generation. The map renders water and mountains separately. Hover hints flag these tiles as unbuildable, and the game rejects attempts to build on them. | ✅ Implemented |
 | Core loop | Lay roads, zone residential, commercial and industrial districts, and track occupancy, jobs and demand. Taxes accrue each tick and appear in the monthly budget. | ✅ Implemented |
 | Power & water | `0.0.2.0–0.0.3.0` Roads and power lines carry electricity. Water towers supply buildings along roads. Check coverage on the map. Homes get priority during shortages. | ✅ Implemented |
 | Fiscal management | [`0.0.4.0`](docs/ipc-v0.0.4.0.md) Set tax rates by zone and fund utilities. Deficit warnings flag trouble, and emergency aid is available once per city at bankruptcy. City restart awaits a unified reset across HTTP, Tauri and `SimBridge`. | ✅ Implemented |
@@ -40,12 +42,12 @@ Design goals include offline play, zero telemetry and an installer under 25 MB. 
 
 ## Roadmap at a glance
 
-The [full roadmap](docs/roadmap.md) includes acceptance criteria for each milestone. The `main` branch now includes the `0.0.7.0` multiple-slot, autosave and corrupt-save recovery milestone.
+The [full roadmap](docs/roadmap.md) includes acceptance criteria for each milestone. The `main` branch now includes the `0.0.8.0` launch lobby and preset maps.
 
 | Phase | Milestones | Status | Scope |
 | :--- | :--- | :--- | :--- |
 | Core loop | 0.0.0.1–0.0.0.4 | ✅ Done | Roads, housing, residents and monthly taxes |
-| Subsystems | 0.0.1.0–0.0.10.0 | 🚧 In progress (landed through 0.0.7.0) | Commerce, industry, jobs, utilities, finance, environment, happiness, multiple-slot manual save/load, autosave and corrupt-save recovery are playable. Preset maps, heatmap improvements, alerts, onboarding and AI buildings follow. |
+| Subsystems | 0.0.1.0–0.0.10.0 | 🚧 In progress (landed through 0.0.8.0) | Commerce, industry, jobs, utilities, finance, environment, happiness, multiple-slot manual save/load, autosave, corrupt-save recovery, the launch lobby and preset maps are playable. Heatmap improvements, alerts, onboarding and AI buildings follow. |
 | Local AI rules | 0.0.11.0–0.0.12.0 | Planned | Advisor, citizen reactions and council proposals |
 | Language models | 0.0.13.0–0.0.13.1 | Planned | Optional OpenAI-compatible endpoints with a local template fallback |
 | Polish & playtest prep | 0.0.14.0–0.0.14.2 | Planned | Local playtest stats, diagnostic exports, balance, visuals and controls |
@@ -71,7 +73,7 @@ flowchart LR
     HTTP --> CORE
 ```
 
-See the [architecture](docs/tech-architecture.md), [simulation rules](docs/sim-rules.md) and [project overview](docs/final-plan.md). The [0.0.6.0 save/load IPC notes](docs/ipc-v0.0.6.0.md) cover the compatible single-slot interface, the [0.0.7.0 save IPC notes](docs/ipc-v0.0.7.0.md) cover multiple slots, autosave, corrupt-save recovery and unsaved progress, and the [Environment & Happiness IPC notes](docs/ipc-v0.0.5.0.md) cover map layers, the building inspector and reset behavior.
+See the [architecture](docs/tech-architecture.md), [simulation rules](docs/sim-rules.md) and [project overview](docs/final-plan.md). IPC notes cover the [launch lobby and preset maps](docs/ipc-v0.0.8.0.md), [multiple slots, autosave and corrupt-save recovery](docs/ipc-v0.0.7.0.md), [single-slot save/load](docs/ipc-v0.0.6.0.md) and [environment and happiness](docs/ipc-v0.0.5.0.md).
 
 ## Versioning (four segments, A.B.C.D)
 
@@ -128,16 +130,33 @@ SIMCITY_BROWSER_HTTP=1 pnpm exec playwright test \
   tests/e2e/specs/v0070-multi-slot.spec.ts
 ```
 
+### Verification results for 0.0.8.0
+
+| Check | Verified result |
+| :--- | :--- |
+| `pnpm check:full` | Passed (full tier) |
+| Rust workspace (`cargo test --workspace`) | 489 passed, 0 failed, 0 ignored |
+| Vitest (`pnpm test:unit`) | All 326 tests passed across 31 files |
+| Playwright default (`pnpm exec playwright test`) | 94 discovered, 90 passed, 4 HTTP-only tests skipped |
+| Lobby and preset maps, Mock (`tests/e2e/specs/v0080-lobby-maps.spec.ts`) | 6 passed |
+| Lobby and preset maps, Rust core HTTP (`SIMCITY_BROWSER_HTTP=1` with `SIMCITY_SAVE_DIR`) | 6 passed |
+| Full Playwright run with the Rust core (`SIMCITY_BROWSER_HTTP=1 pnpm exec playwright test`) | 94 discovered, 93 passed, 1 skipped |
+
+`VERSION` remains `0.0.1.0`. `SAVE_SCHEMA_VERSION` is 2 and `ENGINE_RULES_VERSION` is 5. With `SIMCITY_SIMCLI_CMD` unset, the gate marked F1 as pending integration.
+
 ### Browser verification with the Rust core
 
-Playwright uses `MockSimBridge` by default and skips tests that require the Rust core. To test against the real simulation, start `sim_http` in one terminal with `SIMCITY_SAVE_DIR=<a writable directory>`. Wait for the local simulation service on port 8787 and Vite on port 1420, then run the following in a second terminal. Without `SIMCITY_SAVE_DIR`, the real-kernel branches of `v0060-save-load` and `v0070-multi-slot` that depend on an empty or damaged file slot are skipped.
+Playwright uses `MockSimBridge` by default and skips tests that require the Rust core. To test against the Rust core, set `SIMCITY_SAVE_DIR` to **the same dedicated test directory** in both terminals. The lobby suite clears saves and resets the city before and after each test. Without this variable, the Rust core run skips `v0080-lobby-maps` and the tests in `v0060-save-load` and `v0070-multi-slot` that require empty slots or damaged files.
+
+Start `sim_http` in the first terminal. Wait for the simulation service on port 8787 and Vite on port 1420, then run the following in the second terminal.
 
 ```bash
 SIMCITY_BROWSER_HTTP=1 pnpm exec playwright test \
   tests/e2e/specs/browser-http.spec.ts \
   tests/e2e/specs/v0050-environment.spec.ts \
   tests/e2e/specs/v0060-save-load.spec.ts \
-  tests/e2e/specs/v0070-multi-slot.spec.ts
+  tests/e2e/specs/v0070-multi-slot.spec.ts \
+  tests/e2e/specs/v0080-lobby-maps.spec.ts
 ```
 
 Use a dedicated test instance. The environment suite resets the local service's city before and after each test. The [browser acceptance guide](docs/browser-acceptance.md) covers port settings and manual playtesting.
