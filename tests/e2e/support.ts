@@ -1,5 +1,5 @@
 import { expect, type Page } from "@playwright/test";
-import type { HudSnapshot, OverlayLayer, PowerInspection, WaterInspection } from "../../packages/shared-protocol/src";
+import type { HudSnapshot, MonthRecord, OverlayLayer, PowerInspection, WaterInspection } from "../../packages/shared-protocol/src";
 
 /**
  * v0.0.0.2 浏览器用例共用工具。
@@ -25,18 +25,8 @@ export interface IpcStats {
   lastCityEpoch: number;
 }
 
-/** 月度收支记录（v0.0.1.0 起六列：住宅/商业/工业税 + 维护 + 净收支）。 */
-export interface MonthRecordLike {
-  year: number;
-  month: number;
-  residential_tax_cents: number;
-  /** 商业税（v0.0.1.0 新增；薄桩注入的月度记录必须带全五个金额字段） */
-  commercial_tax_cents: number;
-  /** 工业税（v0.0.1.0 新增） */
-  industrial_tax_cents: number;
-  road_upkeep_cents: number;
-  net_cents: number;
-}
+/** 旧用例未提供 AI 附加税时，注入 HUD 前补零。 */
+export type MonthRecordLike = Omit<MonthRecord, "ai_tax_cents"> & { ai_tax_cents?: number };
 
 export interface TileLike {
   index: number;
@@ -296,7 +286,7 @@ function mockHud(opts: FrameOptions): HudSnapshot {
     speed: opts.speed ?? "paused",
     treasury_cents: opts.treasuryCents ?? 5_000_000,
     last_month_net_cents: opts.lastMonthNetCents ?? 0,
-    monthly_records: opts.monthlyRecords ?? [],
+    monthly_records: (opts.monthlyRecords ?? []).map((record) => ({ ai_tax_cents: 0, ...record })),
     population: opts.population ?? 0,
     unemployment_bp: opts.unemploymentBp ?? 0,
     happiness_avg: null,

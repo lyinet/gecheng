@@ -201,6 +201,7 @@ function validateHudSafeIntegers(hud: HudSnapshot): HudSnapshot {
     assertSafeInteger(record.residential_tax_cents, "MonthRecord.residential_tax_cents");
     assertSafeInteger(record.commercial_tax_cents, "MonthRecord.commercial_tax_cents");
     assertSafeInteger(record.industrial_tax_cents, "MonthRecord.industrial_tax_cents");
+    assertSafeInteger(record.ai_tax_cents, "MonthRecord.ai_tax_cents");
     assertSafeInteger(record.road_upkeep_cents, "MonthRecord.road_upkeep_cents");
     assertSafeInteger(record.net_cents, "MonthRecord.net_cents");
   }

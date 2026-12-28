@@ -34,7 +34,7 @@ function tile(index: number, patch: Partial<TileSnapshot>): TileSnapshot {
 function monthRecord(month: number, net_cents: number): MonthRecord {
   return {
     year: 1, month, net_cents, residential_tax_cents: Math.max(0, net_cents),
-    commercial_tax_cents: 0, industrial_tax_cents: 0, road_upkeep_cents: Math.max(0, -net_cents),
+    commercial_tax_cents: 0, industrial_tax_cents: 0, ai_tax_cents: 0, road_upkeep_cents: Math.max(0, -net_cents),
   };
 }
 

@@ -71,7 +71,7 @@ describe("财政抽屉和 HUD", () => {
     const records = Array.from({ length: 13 }, (_, index) => ({
       year: index === 12 ? 2 : 1, month: index % 12 + 1,
       residential_tax_cents: 12300, commercial_tax_cents: 4500, industrial_tax_cents: 6700,
-      road_upkeep_cents: 800, net_cents: 99900,
+      ai_tax_cents: 0, road_upkeep_cents: 800, net_cents: 99900,
     }));
     Object.freeze(records);
     const html = setup({ monthly_records: records, treasury_cents: -123400, last_month_net_cents: -78900 }).drawer();

@@ -29,11 +29,13 @@ pub(crate) const POWER_LINE_DEF_ID: &str = "power_line";
 const COAL_PLANT_DEF_ID: &str = "power_coal_s";
 const WATER_TOWER_DEF_ID: &str = "water_tower_s";
 const SMALL_PARK_DEF_ID: &str = "park_small";
+pub(crate) const COMPUTE_CENTER_DEF_ID: &str = "ai_compute_center";
+const MS2_MASK: u8 = 1 << 1;
 
 pub(crate) fn is_placeable_building(def_id: &str) -> bool {
     matches!(
         def_id,
-        COAL_PLANT_DEF_ID | WATER_TOWER_DEF_ID | SMALL_PARK_DEF_ID
+        COAL_PLANT_DEF_ID | WATER_TOWER_DEF_ID | SMALL_PARK_DEF_ID | COMPUTE_CENTER_DEF_ID
     )
 }
 
@@ -205,11 +207,20 @@ impl SimEngine {
                 Vec::new(),
             );
         }
+        if def_id == COMPUTE_CENTER_DEF_ID && self.state().milestone_mask & MS2_MASK == 0 {
+            let mut result = invalid("算力中心尚未解锁，需达成里程碑 MS2");
+            result.rejected_tiles.push(rejected_tile(
+                coord_to_index(anchor),
+                anchor,
+                TileRejectReason::Locked,
+            ));
+            return (result, Vec::new());
+        }
         if rotation > 3 {
             return (invalid("rotation 必须在 0..=3 范围内"), Vec::new());
         }
 
-        // 电站、水塔和公园均为正方形，四种朝向都从左上角向右下展开。
+        // 当前单体建筑均为正方形，四种朝向都从左上角向右下展开。
         let [width, height] = def.footprint;
         let end = TileCoord {
             x: anchor.x.saturating_add(i32::from(width) - 1),

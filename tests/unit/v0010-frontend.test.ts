@@ -62,6 +62,7 @@ function makeRecord(
     residential_tax_cents: residentialTaxCents,
     commercial_tax_cents: commercialTaxCents,
     industrial_tax_cents: industrialTaxCents,
+    ai_tax_cents: 0,
     road_upkeep_cents: roadUpkeepCents,
     net_cents: netCents,
   };

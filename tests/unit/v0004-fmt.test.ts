@@ -28,6 +28,7 @@ function record(
     residential_tax_cents: taxCents,
     commercial_tax_cents: 0,
     industrial_tax_cents: 0,
+    ai_tax_cents: 0,
     road_upkeep_cents: upkeepCents,
     net_cents: taxCents - upkeepCents,
   };

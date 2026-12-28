@@ -147,13 +147,13 @@ fn invalid_rotations_unknown_and_unopened_definitions_preserve_error_codes() {
             Some(CommandErrorCode::InvalidArgument { .. })
         ));
     }
-    let center = SimCommand::PlaceBuilding {
-        def_id: "ai_compute_center".into(),
+    let factory = SimCommand::PlaceBuilding {
+        def_id: "ai_auto_factory".into(),
         anchor: at(0, 0),
         rotation: 0,
     };
     assert_eq!(
-        unchanged(&mut engine, center).error,
+        unchanged(&mut engine, factory).error,
         Some(CommandErrorCode::UnsupportedInVersion {
             feature: "place_building".into(),
         })

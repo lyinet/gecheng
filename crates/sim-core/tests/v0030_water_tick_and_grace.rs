@@ -120,9 +120,11 @@ fn legacy_e3_preserves_water_override_and_v5_state_hash() {
         engine.compute_state_hash(),
         "fed910a3d31f64cb035ced7c6f45109d9335fc5caf17ec702842ab1a550bbd24"
     );
+    // 内存载荷直接序列化 SimState，acc_tax_ai 和月报 ai_tax_cents 即使为零也会写入。
+    // .simsave 信封仍省略这两个字段的零值，沿用旧档字节布局。
     assert_eq!(
         format!("{:x}", Sha256::digest(payload)),
-        "58f7ca67093f6dd5ab4f0079205cbc9090ceea79bb07259b28a054cdf91cd5fc"
+        "520c1d8f8add9f238f7332f5335a5a632a40e0271b2cbe6c8ccd67c489520a53"
     );
 }
 

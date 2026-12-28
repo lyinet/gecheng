@@ -17,7 +17,7 @@ use crate::clock;
 use crate::command;
 use crate::demand::{self, CityCounts};
 use crate::finance;
-use crate::game_data::{GameData, RuleOverrides};
+use crate::game_data::{BuildingDef, GameData, RuleOverrides};
 use crate::hash;
 use crate::land_value::LandValueField;
 use crate::map;
@@ -132,6 +132,9 @@ pub struct SimState {
     pub acc_tax_c: i64,
     /// 工业税累加器分子（v0.0.1.0 新增，D-T-49；每 Tick 按运转工业原始岗位累加，月结除 3,000,000，余数留存；逻辑由后端实现）
     pub acc_tax_i: i64,
+    /// AI 附加税累加器分子，和三类区划税共用月结分母。
+    #[serde(default)]
+    pub acc_tax_ai: i64,
     /// 维护费累加器（v0.0.0.4；每 Tick 累加，月结除 30,000，余数留存）
     pub acc_upkeep: i64,
     /// 最近 12 个月月度收支记录（时间升序；v0.0.0.4，月结逻辑由后端实现）
@@ -348,6 +351,7 @@ impl SimEngine {
             acc_tax_r: 0,
             acc_tax_c: 0,
             acc_tax_i: 0,
+            acc_tax_ai: 0,
             acc_upkeep: 0,
             monthly_records: Vec::new(),
             tax_r: DEFAULT_TAX_RATE,
@@ -584,6 +588,26 @@ impl SimEngine {
             .find(|tile| tile.is_anchor && tile.building_id == Some(id))
     }
 
+    /// 检查器岗位与 AI 附加税共用已发布的 K3 供给和运转判定。
+    fn building_operation(
+        &self,
+        anchor: &TileSnapshot,
+        id: u64,
+        def: &BuildingDef,
+    ) -> (Option<bool>, Option<bool>, bool) {
+        let powered = self.power_grid_cache.buildings.get(&id).map(|b| b.powered);
+        // 脱离道路的需水建筑没有水网分量，但仍有明确的断供结果。
+        let watered = match &self.water_grid_cache {
+            _ if def.water_delta == 0 => None,
+            None => Some(true), // E3
+            Some(grid) => grid.buildings.get(&id).map(|b| b.watered),
+        };
+        let operating = anchor.flags & (TILE_FLAG_ABANDONED | TILE_FLAG_STALLED) == 0
+            && powered == Some(true)
+            && watered == Some(true);
+        (powered, watered, operating)
+    }
+
     /// 按当前占格查实体，暂停建拆后也立即生效。供给取已发布的 K3，环境取上次 K1。
     pub fn inspect_building(&self, index: u16) -> Option<BuildingInspection> {
         let tile = self.state.tiles.get(usize::from(index))?;
@@ -595,17 +619,7 @@ impl SimEngine {
         };
         let def = crate::network::tile_definition(anchor, &self.game_data)?;
         let abandoned = anchor.flags & TILE_FLAG_ABANDONED != 0;
-        let powered = self.power_grid_cache.buildings.get(&id).map(|b| b.powered);
-        // 脱离道路的需水建筑没有水网分量，但仍有明确的断供结果。
-        let watered = match &self.water_grid_cache {
-            _ if def.water_delta == 0 => None,
-            None => Some(true), // E3
-            Some(grid) => grid.buildings.get(&id).map(|b| b.watered),
-        };
-        let operating = !abandoned
-            && anchor.flags & TILE_FLAG_STALLED == 0
-            && powered == Some(true)
-            && watered == Some(true);
+        let (powered, watered, operating) = self.building_operation(anchor, id, def);
         let satisfaction = anchor.zone.and_then(|zone| {
             let employment = if zone == ZoneKind::Residential {
                 self.residential_employment_score()
@@ -829,29 +843,35 @@ impl SimEngine {
     /// ② 每 Tick 计税累加（sim-rules §7.2，`docs/ipc-v0.0.1.0.md` §2.3）：
     /// `acc_tax_r += population × 2000 × tax_r × m_tax`、`acc_tax_c += 运转商业岗位 × 3000 × tax_c × m_tax`、
     /// `acc_tax_i += 运转工业原始岗位 × 3000 × tax_i × m_tax`（m_tax 本版恒 100），
-    /// 道路按格计维护费，电站按栋、高压线按格乘电力拨款。
+    /// AI 附加税按现存算力中心排位，维护费按全部现存设施计。
     /// 人口与岗位都取本 Tick 开始时（指令后、日结前）的现场计数。
     fn accrue_taxes(&mut self) {
+        let m_tax = 100i128;
         let counts = self.city_counts();
         let population = i128::from(counts.population.max(0));
         let tax_r = i128::from(self.state.tax_r);
-        let tax_delta = population * 2_000 * tax_r * 100;
+        let tax_delta = population * 2_000 * tax_r * m_tax;
         self.state.acc_tax_r = saturating_i64(i128::from(self.state.acc_tax_r) + tax_delta);
 
         let tax_c = i128::from(self.state.tax_c);
-        let commercial_delta = i128::from(counts.jobs_commercial.max(0)) * 3_000 * tax_c * 100;
+        let commercial_delta = i128::from(counts.jobs_commercial.max(0)) * 3_000 * tax_c * m_tax;
         self.state.acc_tax_c = saturating_i64(i128::from(self.state.acc_tax_c) + commercial_delta);
 
         let tax_i = i128::from(self.state.tax_i);
-        let industrial_delta = i128::from(counts.jobs_industrial_raw.max(0)) * 3_000 * tax_i * 100;
+        let industrial_delta =
+            i128::from(counts.jobs_industrial_raw.max(0)) * 3_000 * tax_i * m_tax;
         self.state.acc_tax_i = saturating_i64(i128::from(self.state.acc_tax_i) + industrial_delta);
 
-        let upkeep_delta = self.facility_upkeep_delta();
+        let (upkeep_delta, ai_tax_base) = self.facility_deltas();
+        let ai_delta = ai_tax_base * m_tax;
+        self.state.acc_tax_ai = saturating_i64(i128::from(self.state.acc_tax_ai) + ai_delta);
         self.state.acc_upkeep = saturating_i64(i128::from(self.state.acc_upkeep) + upkeep_delta);
     }
 
-    fn facility_upkeep_delta(&self) -> i128 {
+    /// 同一次遍历按栋计维护费并收集算力中心。停产时税基为零，仍占排位。
+    fn facility_deltas(&self) -> (i128, i128) {
         let mut upkeep = 0i128;
+        let mut centers = Vec::new();
         let mut seen_buildings = std::collections::BTreeSet::new();
         for tile in &self.state.tiles {
             if tile.occupancy == TileOccupancy::Road {
@@ -895,8 +915,34 @@ impl SimEngine {
                 100
             };
             upkeep += i128::from(def.monthly_upkeep_cents) * i128::from(budget);
+            if def.def_id == command::COMPUTE_CENTER_DEF_ID {
+                let seq = self
+                    .state
+                    .building_order
+                    .by_id
+                    .get(&id)
+                    .copied()
+                    .unwrap_or(0);
+                let (_, _, operating) = self.building_operation(tile, id, def);
+                let cents = if operating {
+                    def.extra_monthly_tax_cents
+                } else {
+                    0
+                };
+                centers.push((seq, id, cents));
+            }
         }
-        upkeep
+        centers.sort_unstable();
+        let mut ai_tax_base = 0i128;
+        for (rank, (_, _, cents)) in centers.into_iter().enumerate() {
+            let percent = match rank {
+                0 => 100,
+                1 => 70,
+                _ => 50,
+            };
+            ai_tax_base += i128::from(cents) * percent;
+        }
+        (upkeep, ai_tax_base)
     }
 
     /// E3 视为已供水。入住与计税只用 K3 实际分配结果。
@@ -908,7 +954,7 @@ impl SimEngine {
         })
     }
 
-    /// 只统计运转住宅的实际入住人口和运转商业、工业的岗位。
+    /// 只统计运转住宅的实际入住人口和运转商业、工业、算力中心的岗位。
     pub(crate) fn city_counts(&self) -> CityCounts {
         self.city_counts_with_supply(|_, id, building| {
             !building.is_unpowered_load() && self.has_water(id)
@@ -977,6 +1023,11 @@ impl SimEngine {
                 }
                 "commercial" => target.jobs_commercial += jobs,
                 "industrial" => target.jobs_industrial_raw += jobs,
+                "ai" if def_id == command::COMPUTE_CENTER_DEF_ID
+                    && tile.flags & TILE_FLAG_STALLED == 0 =>
+                {
+                    target.jobs_ai += jobs;
+                }
                 _ => {}
             }
         }
@@ -1102,8 +1153,8 @@ impl SimEngine {
     }
 
     /// ④ 月结 K2（sim-rules §7.3 第 1、2、4、5 步）：
-    /// `tax_X = acc_tax_x div_euclid 3_000_000`（X = R / C / I）、`upkeep = acc_upkeep div_euclid 30_000`，
-    /// 余数各自留存；`net = tax_R + tax_C + tax_I − upkeep`，国库 += net（**不夹 0**）；
+    /// `tax_X = acc_tax_x div_euclid 3_000_000`（X = R / C / I / AI）、`upkeep = acc_upkeep div_euclid 30_000`，
+    /// 余数各自留存；`net = tax_R + tax_C + tax_I + tax_AI − upkeep`，国库 += net（**不夹 0**）；
     /// 写月度记录（滚动 12 条），设 `last_month_net_cents = net`。第 3 步清理到期政策尚未实现。
     pub(crate) fn run_month_step(&mut self) {
         let tax_r = self.state.acc_tax_r.div_euclid(3_000_000);
@@ -1112,16 +1163,20 @@ impl SimEngine {
         let tax_c_rem = self.state.acc_tax_c.rem_euclid(3_000_000);
         let tax_i = self.state.acc_tax_i.div_euclid(3_000_000);
         let tax_i_rem = self.state.acc_tax_i.rem_euclid(3_000_000);
+        let tax_ai = self.state.acc_tax_ai.div_euclid(3_000_000);
+        let tax_ai_rem = self.state.acc_tax_ai.rem_euclid(3_000_000);
         let upkeep = self.state.acc_upkeep.div_euclid(30_000);
         let upkeep_rem = self.state.acc_upkeep.rem_euclid(30_000);
         self.state.acc_tax_r = tax_r_rem;
         self.state.acc_tax_c = tax_c_rem;
         self.state.acc_tax_i = tax_i_rem;
+        self.state.acc_tax_ai = tax_ai_rem;
         self.state.acc_upkeep = upkeep_rem;
 
         let net = tax_r
             .saturating_add(tax_c)
             .saturating_add(tax_i)
+            .saturating_add(tax_ai)
             .saturating_sub(upkeep);
         let was_warning = self.deficit_warning();
         self.state.treasury_cents = self.state.treasury_cents.saturating_add(net);
@@ -1136,6 +1191,7 @@ impl SimEngine {
             residential_tax_cents: tax_r,
             commercial_tax_cents: tax_c,
             industrial_tax_cents: tax_i,
+            ai_tax_cents: tax_ai,
             road_upkeep_cents: upkeep,
             net_cents: net,
         });

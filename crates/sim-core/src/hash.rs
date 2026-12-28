@@ -38,7 +38,7 @@ pub fn compute_state_hash(state: &SimState, game_data_hash: &str) -> String {
     hasher.update(state.treasury_cents.to_le_bytes());
     hasher.update(state.last_month_net_cents.to_le_bytes());
     // 税务累加器余数与月度表（D-T-13「税收累加器余数」；顺序定死见 `docs/ipc-v0.0.1.0.md` §5）：
-    // acc_tax_r → acc_tax_c → acc_tax_i → acc_upkeep，月度记录按 MonthRecord 字段序写五个金额。
+    // acc_tax_r → acc_tax_c → acc_tax_i → acc_upkeep，月度记录写原五个金额，AI 部分在末尾追加。
     hasher.update(state.acc_tax_r.to_le_bytes());
     hasher.update(state.acc_tax_c.to_le_bytes());
     hasher.update(state.acc_tax_i.to_le_bytes());
@@ -162,6 +162,15 @@ pub fn compute_state_hash(state: &SimState, game_data_hash: &str) -> String {
         hasher.update(b"CITY_MAP_V1");
         update_str(&mut hasher, &state.city_name);
         update_str(&mut hasher, &state.map_id);
+    }
+
+    // AI 税全为零时保持规则 5 旧编码。否则按上文的月报顺序写全列，包括零税月份。
+    if state.acc_tax_ai != 0 || state.monthly_records.iter().any(|r| r.ai_tax_cents != 0) {
+        hasher.update(b"AI_TAX_V1");
+        hasher.update(state.acc_tax_ai.to_le_bytes());
+        for record in &state.monthly_records {
+            hasher.update(record.ai_tax_cents.to_le_bytes());
+        }
     }
 
     hex_encode(&hasher.finalize())

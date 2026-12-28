@@ -159,11 +159,15 @@ commercial_tax_cents: number,
  */
 industrial_tax_cents: number,
 /**
+ * AI 附加税（分，旧档默认为 0）
+ */
+ai_tax_cents: number,
+/**
  * 设施维护合计（分，含道路、电力和供水，沿用原字段名）
  */
 road_upkeep_cents: number,
 /**
- * 净收支 = 住宅税 + 商业税 + 工业税 − 设施维护合计（分，可为负）
+ * 净收支 = 住宅税 + 商业税 + 工业税 + AI 附加税 − 设施维护合计（分，可为负）
  */
 net_cents: number, };
 

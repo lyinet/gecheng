@@ -30,6 +30,7 @@ function rec(
     residential_tax_cents,
     commercial_tax_cents: 0,
     industrial_tax_cents: 0,
+    ai_tax_cents: 0,
     road_upkeep_cents,
     net_cents,
   };
@@ -119,6 +120,7 @@ describe("selectRecentMonthlyRecords / sortMonthlyRecordsDesc", () => {
       residential_tax_cents: 12_300,
       commercial_tax_cents: 6_700,
       industrial_tax_cents: 8_900,
+      ai_tax_cents: 0,
       road_upkeep_cents: 4_500,
       net_cents: 99_900,
     };

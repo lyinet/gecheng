@@ -113,7 +113,7 @@ describe("起步清单面板", () => {
       population: 0,
       monthly_records: [{
         year: 1, month: 1, residential_tax_cents: 100, commercial_tax_cents: 0,
-        industrial_tax_cents: 0, road_upkeep_cents: 80, net_cents: 20,
+        industrial_tax_cents: 0, ai_tax_cents: 0, road_upkeep_cents: 80, net_cents: 20,
       }],
     }, tiles.values());
     const html = render(next.progress);

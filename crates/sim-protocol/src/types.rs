@@ -312,10 +312,14 @@ pub struct MonthRecord {
     /// 工业税（单位：分；v0.0.1.0 新增）
     #[ts(type = "number")]
     pub industrial_tax_cents: i64,
+    /// AI 附加税（分，旧档默认为 0）
+    #[serde(default)]
+    #[ts(type = "number")]
+    pub ai_tax_cents: i64,
     /// 设施维护合计（分，含道路、电力和供水，沿用原字段名）
     #[ts(type = "number")]
     pub road_upkeep_cents: i64,
-    /// 净收支 = 住宅税 + 商业税 + 工业税 − 设施维护合计（分，可为负）
+    /// 净收支 = 住宅税 + 商业税 + 工业税 + AI 附加税 − 设施维护合计（分，可为负）
     #[ts(type = "number")]
     pub net_cents: i64,
 }
@@ -413,6 +417,7 @@ impl HudSnapshot {
             check_safe_i64(record.residential_tax_cents)?;
             check_safe_i64(record.commercial_tax_cents)?;
             check_safe_i64(record.industrial_tax_cents)?;
+            check_safe_i64(record.ai_tax_cents)?;
             check_safe_i64(record.road_upkeep_cents)?;
             check_safe_i64(record.net_cents)?;
         }
@@ -689,7 +694,7 @@ pub enum SimCommand {
     },
     /// 框选拆除（0.0.0.2 起生效）
     BulldozeRect { start: TileCoord, end: TileCoord },
-    /// 放置单体建筑（燃煤电站、水塔，0.0.5.0 起支持街心公园 park_small）
+    /// 放置单体建筑（燃煤电站、水塔、街心公园、MS2 解锁的算力中心）
     PlaceBuilding {
         def_id: String,
         anchor: TileCoord,

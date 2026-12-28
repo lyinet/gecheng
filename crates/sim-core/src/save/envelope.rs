@@ -57,7 +57,10 @@ struct SavedState {
     acc_tax_r: i64,
     acc_tax_c: i64,
     acc_tax_i: i64,
+    #[serde(default, skip_serializing_if = "is_zero_cents")]
+    acc_tax_ai: i64,
     acc_upkeep: i64,
+    #[serde(serialize_with = "serialize_monthly_records")]
     monthly_records: Vec<MonthRecord>,
     tax_r: u8,
     tax_c: u8,
@@ -88,6 +91,34 @@ struct SavedState {
     pollution_sources: Option<Vec<pollution::Source>>,
     #[serde(skip)]
     replay_log: Vec<ReplayEntry>,
+}
+
+fn is_zero_cents(value: &i64) -> bool {
+    *value == 0
+}
+
+// 手动存档按字节核对规范 JSON。仅存档省略两个新增字段的零值，IPC 月报始终带齐金额。
+#[derive(Serialize)]
+#[serde(remote = "MonthRecord")]
+struct SavedMonthRecord {
+    year: u32,
+    month: u8,
+    residential_tax_cents: i64,
+    commercial_tax_cents: i64,
+    industrial_tax_cents: i64,
+    #[serde(skip_serializing_if = "is_zero_cents")]
+    ai_tax_cents: i64,
+    road_upkeep_cents: i64,
+    net_cents: i64,
+}
+
+fn serialize_monthly_records<S: serde::Serializer>(
+    records: &[MonthRecord],
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    #[derive(Serialize)]
+    struct Row<'a>(#[serde(with = "SavedMonthRecord")] &'a MonthRecord);
+    serializer.collect_seq(records.iter().map(Row))
 }
 
 #[derive(Serialize)]

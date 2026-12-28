@@ -137,12 +137,19 @@ pub(crate) fn validate_network(state: &SimState, data: &GameData) -> Result<(), 
             {
                 return Err(invalid());
             }
-        } else if id <= map::COUNT as u64
-            || !command::is_placeable_building(&def.def_id)
-            || tile.level != 1
-            || tile.flags != 0
-        {
-            return Err(invalid());
+        } else {
+            let allowed_flags = if def.def_id == command::COMPUTE_CENTER_DEF_ID {
+                TILE_FLAG_NO_POWER | TILE_FLAG_NO_WATER
+            } else {
+                0
+            };
+            if id <= map::COUNT as u64
+                || !command::is_placeable_building(&def.def_id)
+                || tile.level != 1
+                || tile.flags & !allowed_flags != 0
+            {
+                return Err(invalid());
+            }
         }
         let anchor = map::index_to_coord(tile.index);
         for dy in 0..def.footprint[1] {
@@ -242,6 +249,7 @@ fn validate_finance(state: &SimState) -> Result<(), String> {
             state.acc_tax_r,
             state.acc_tax_c,
             state.acc_tax_i,
+            state.acc_tax_ai,
             state.acc_upkeep,
         ]
         .into_iter()
@@ -252,18 +260,19 @@ fn validate_finance(state: &SimState) -> Result<(), String> {
     }
     for (i, record) in records.iter().rev().enumerate() {
         let date = clock::tick_to_date((months - i as u64 - 1) * clock::TICKS_PER_MONTH);
-        let [r, c, i, upkeep] = [
+        let [r, c, i, ai, upkeep] = [
             record.residential_tax_cents,
             record.commercial_tax_cents,
             record.industrial_tax_cents,
+            record.ai_tax_cents,
             record.road_upkeep_cents,
         ];
         if (record.year, record.month) != (date.year, date.month)
-            || [r, c, i, upkeep]
+            || [r, c, i, ai, upkeep]
                 .into_iter()
                 .any(|v| v < 0 || check_safe_i64(v).is_err())
             || check_safe_i64(record.net_cents).is_err()
-            || r + c + i - upkeep != record.net_cents
+            || r + c + i + ai - upkeep != record.net_cents
         {
             return Err("月报日期或收支不符".into());
         }

@@ -3,7 +3,7 @@
 //! 全部是纯函数：不存状态，由人口与地块表现场计数的岗位**实时导出**；
 //! 日结 K1 算开工名额时用**日初快照**套同一组函数（两处同源）。
 //!
-//! 本版没有 AI 工厂与政策：`J_eff = J_C + J_I_raw`，`J_I_eff = J_I_raw`。
+//! 本版没有 AI 工厂与政策：`J_eff = J_C + J_I_raw + J_AI`，`J_I_eff = J_I_raw`。
 //! 除法一律**整体 floor**（负数也向 −∞ 取整，Rust 用 `div_euclid`），不先除后乘、不走浮点。
 
 /// 参与需求与就业计算的现场计数（由地块表 + `buildings.json` 得出）。
@@ -15,6 +15,8 @@ pub struct CityCounts {
     pub jobs_commercial: i64,
     /// `J_I_raw`：运转中普通工业原始岗位合计
     pub jobs_industrial_raw: i64,
+    /// `J_AI`：运转中算力中心的岗位，不计入工业税基。
+    pub jobs_ai: i64,
 }
 
 /// RCI 三项需求（−100..=100）。
@@ -37,9 +39,9 @@ pub fn labor_force(population: i64) -> i64 {
     (population.max(0) * 6).div_euclid(10)
 }
 
-/// 有效岗位 `J_eff = J_C + J_I_raw`（本版无 AI 工厂与政策，sim-rules §6.2）。
+/// 有效岗位 `J_eff = J_C + J_I_raw + J_AI`（本版无 AI 工厂与政策，sim-rules §6.2）。
 pub fn effective_jobs(counts: &CityCounts) -> i64 {
-    counts.jobs_commercial.max(0) + counts.jobs_industrial_raw.max(0)
+    counts.jobs_commercial.max(0) + counts.jobs_industrial_raw.max(0) + counts.jobs_ai.max(0)
 }
 
 /// 失业率万分比：`L == 0` 时为 0，否则 `floor(10000 × (L − employed) / L)`，`employed = min(L, J_eff)`。
@@ -111,6 +113,7 @@ mod tests {
             population: 200,
             jobs_commercial: 0,
             jobs_industrial_raw: 0,
+            jobs_ai: 0,
         };
         assert_eq!(labor_force(counts.population), 120);
         assert_eq!(unemployment_bp(&counts), 10_000);
@@ -124,6 +127,7 @@ mod tests {
             population: 0,
             jobs_commercial: 8,
             jobs_industrial_raw: 12,
+            jobs_ai: 0,
         };
         let d = demands(&counts, 9, 9, 9);
         assert_eq!((d.r, d.c, d.i), (60, -12, -28));
@@ -137,6 +141,7 @@ mod tests {
             population: 20,
             jobs_commercial: 0,
             jobs_industrial_raw: 0,
+            jobs_ai: 0,
         };
         assert_eq!(demand_r(&counts, 9), 28);
         // P = 40、L = 24：40 + floor(−2400 / 100) = 16
@@ -166,6 +171,7 @@ mod tests {
             population: 200,
             jobs_commercial: 60,
             jobs_industrial_raw: 40,
+            jobs_ai: 0,
         };
         assert_eq!(unemployment_bp(&counts), 1_666);
         // 岗位富余：失业率 0
@@ -173,6 +179,7 @@ mod tests {
             population: 200,
             jobs_commercial: 200,
             jobs_industrial_raw: 0,
+            jobs_ai: 0,
         };
         assert_eq!(unemployment_bp(&counts), 0);
     }

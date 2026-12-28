@@ -143,7 +143,7 @@ describe("Bridge 安全整数边界（D-T-02）", () => {
     ).toThrow(RangeError);
   });
 
-  it("月度记录的商业税/工业税越界时被拒绝（v0.0.1.0 六列）", () => {
+  it("月度记录的商业税、工业税或 AI 附加税越界时被拒绝", () => {
     const frame: StateFrame = {
       city_epoch: 1,
       state_seq: 1,
@@ -157,6 +157,7 @@ describe("Bridge 安全整数边界（D-T-02）", () => {
       residential_tax_cents: 15_180,
       commercial_tax_cents: 8_208,
       industrial_tax_cents: 11_880,
+      ai_tax_cents: 0,
       road_upkeep_cents: 12_000,
       net_cents: 23_268,
     };
@@ -179,6 +180,14 @@ describe("Bridge 安全整数边界（D-T-02）", () => {
         }),
       }),
     ).toThrow(/industrial_tax_cents/);
+    expect(() =>
+      validateStateFrameSafeIntegers({
+        ...frame,
+        hud: makeHud({
+          monthly_records: [{ ...record, ai_tax_cents: MAX_SAFE_INT + 1 }],
+        }),
+      }),
+    ).toThrow(/ai_tax_cents/);
     expect(() =>
       validateFullSnapshotSafeIntegers(
         makeSnapshot({
