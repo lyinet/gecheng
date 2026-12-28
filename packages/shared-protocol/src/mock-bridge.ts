@@ -3,7 +3,11 @@ import type {
   CommandResult,
   FullSnapshot,
   HudSnapshot,
+  IpcError,
+  LoadGameResponse,
   OverlayLayer,
+  SaveGameResponse,
+  SaveSlotInfo,
   TileInspection,
   SimCommand,
   SimSpeed,
@@ -17,6 +21,9 @@ import {
   assertTileIndex,
   parseOverlay,
   validateBuildingInspection,
+  validateLoadGameResponseSafeIntegers,
+  validateSaveGameResponseSafeIntegers,
+  validateSaveSlotInfoSafeIntegers,
   validateTileInspection,
   type MockSimBridgeController,
   type OverlayBytes,
@@ -27,6 +34,20 @@ import {
 
 /** 默认开局国库：¥50,000（单位：分，仅用于场景初始快照注入） */
 const DEFAULT_TREASURY_CENTS = 5_000_000;
+const DEFAULT_SAVE_SLOT = "slot-1";
+
+interface SavedMockGame {
+  cityId: string;
+  displayVersion: string;
+  cityEpoch: number;
+  stateSeq: number;
+  commandSeq: number;
+  hud: HudSnapshot;
+  tiles: TileSnapshot[];
+  overlays: Array<[OverlayLayer, OverlayBytes]>;
+  revision: number;
+  savedAtUnixMs: number;
+}
 
 /** 兼容已有快照预置。写入小端头前防止 DataView 静默截断或回绕。 */
 function mockOverlayPacket(epoch: number, seq: number, cells?: Uint8Array): Uint8Array {
@@ -87,6 +108,48 @@ function resolveScenarioTreasury(options: MockSimBridgeOptions): number {
   return DEFAULT_TREASURY_CENTS;
 }
 
+function createInitialHud(treasuryCents: number, speed: SimSpeed = "paused"): HudSnapshot {
+  return {
+    tick: 0,
+    year: 1,
+    month: 1,
+    day: 1,
+    speed,
+    treasury_cents: treasuryCents,
+    last_month_net_cents: 0,
+    monthly_records: [],
+    tax_r: 9,
+    tax_c: 9,
+    tax_i: 9,
+    budget_power: 100,
+    budget_water: 100,
+    deficit_warning: false,
+    is_bankrupt: false,
+    emergency_aid_available: false,
+    emergency_aid_claimed: false,
+    population: 0,
+    unemployment_bp: 0,
+    happiness_avg: null,
+    demand_r: 0,
+    demand_c: 0,
+    demand_i: 0,
+    power_supply: 0,
+    power_demand: 0,
+    power_outage: false,
+    water_supply: 0,
+    water_demand: 0,
+    water_outage: false,
+    alerts_count: 0,
+    milestone_mask: 0,
+    pending_proposals: 0,
+    ai_mode: "local_rule",
+  };
+}
+
+function throwIpcError(error: IpcError): never {
+  throw structuredClone(error);
+}
+
 /**
  * 薄桩内存模拟桥接（D-T-16、tech-architecture §10.2）：
  * 仅负责注入初始场景、透传测试预置的 CommandResult 与手动推送的 StateFrame；
@@ -100,23 +163,27 @@ export class MockSimBridge implements SimBridge {
   private commandSeq = 0;
   private overlayRev = 0;
   private speed: SimSpeed = "paused";
-  private treasuryCents: number;
+  private hud: HudSnapshot;
   private tiles: TileSnapshot[];
   private listeners = new Set<(frame: StateFrame) => void>();
   private inspection: TileInspection | null = null;
   private buildingInspection: BuildingInspection | null = null;
-  private readonly overlays = new Map<OverlayLayer, OverlayBytes>();
+  private overlays = new Map<OverlayLayer, OverlayBytes>();
   private nextOverride:
     | CommandResult
     | ((command: SimCommand, current: FullSnapshot) => CommandResult)
     | null = null;
+  private saveSlot: SavedMockGame | null = null;
+  private saveError: IpcError | null = null;
+  private loadError: IpcError | null = null;
+  private saveSlotInfoOverride: SaveSlotInfo | undefined;
 
   public readonly controller: MockSimBridgeController;
 
   constructor(options: MockSimBridgeOptions = {}) {
     this.cityId = options.cityId ?? "e2e-city";
     this.displayVersion = options.displayVersion ?? "0.0.0.1";
-    this.treasuryCents = resolveScenarioTreasury(options);
+    this.hud = createInitialHud(resolveScenarioTreasury(options));
     this.tiles = createInitialTiles();
 
     this.controller = {
@@ -133,6 +200,19 @@ export class MockSimBridge implements SimBridge {
       setWaterOverlay: (value) => this.setOverlay("water", value),
       setPollutionOverlay: (value) => this.setOverlay("pollution", value),
       setLandValueOverlay: (value) => this.setOverlay("land_value", value),
+      setSaveError: (error) => {
+        this.saveError = structuredClone(error);
+      },
+      setLoadError: (error) => {
+        this.loadError = structuredClone(error);
+      },
+      setSaveSlotInfo: (info) => {
+        this.saveSlotInfoOverride = info === null ? undefined : structuredClone(info);
+      },
+      clearSaveSlot: () => {
+        this.saveSlot = null;
+        this.saveSlotInfoOverride = undefined;
+      },
       emitStateFrame: (frame) => {
         this.emitFrame(frame);
       },
@@ -142,54 +222,20 @@ export class MockSimBridge implements SimBridge {
         this.commandSeq = 0;
         this.overlayRev = 0;
         this.speed = "paused";
-        this.treasuryCents = resetOpts?.treasuryCents ?? DEFAULT_TREASURY_CENTS;
+        this.hud = createInitialHud(resetOpts?.treasuryCents ?? DEFAULT_TREASURY_CENTS);
         this.tiles = createInitialTiles();
         this.nextOverride = null;
         this.inspection = null;
         this.buildingInspection = null;
         this.overlays.clear();
+        this.saveError = null;
+        this.loadError = null;
       },
     };
   }
 
   private buildHud(): HudSnapshot {
-    return {
-      tick: 0,
-      year: 1,
-      month: 1,
-      day: 1,
-      speed: this.speed,
-      treasury_cents: this.treasuryCents,
-      last_month_net_cents: 0,
-      // 薄桩只注入不计算：默认空月度表，注入帧原样透传（含三数对不上的故意注入）
-      monthly_records: [],
-      tax_r: 9,
-      tax_c: 9,
-      tax_i: 9,
-      budget_power: 100,
-      budget_water: 100,
-      deficit_warning: false,
-      is_bankrupt: false,
-      emergency_aid_available: false,
-      emergency_aid_claimed: false,
-      population: 0,
-      // 失业率薄桩默认 0（v0.0.1.0，D-T-49）：注入帧原样透传，前端只显示不计算
-      unemployment_bp: 0,
-      happiness_avg: null,
-      demand_r: 0,
-      demand_c: 0,
-      demand_i: 0,
-      power_supply: 0,
-      power_demand: 0,
-      power_outage: false,
-      water_supply: 0,
-      water_demand: 0,
-      water_outage: false,
-      alerts_count: 0,
-      milestone_mask: 0,
-      pending_proposals: 0,
-      ai_mode: "local_rule",
-    };
+    return structuredClone(this.hud);
   }
 
   private buildFullSnapshotSync(): FullSnapshot {
@@ -207,6 +253,13 @@ export class MockSimBridge implements SimBridge {
   }
 
   private emitFrame(frame: StateFrame): void {
+    this.cityEpoch = frame.city_epoch;
+    this.stateSeq = frame.state_seq;
+    this.overlayRev = frame.overlay_rev;
+    this.hud = structuredClone(frame.hud);
+    for (const tile of frame.dirty_tiles) {
+      this.tiles[tile.index] = structuredClone(tile);
+    }
     for (const listener of this.listeners) {
       listener(frame);
     }
@@ -252,6 +305,7 @@ export class MockSimBridge implements SimBridge {
 
   async setSpeed(speed: SimSpeed): Promise<StateFrame> {
     this.speed = speed;
+    this.hud.speed = speed;
     this.stateSeq += 1;
     const frame: StateFrame = {
       city_epoch: this.cityEpoch,
@@ -262,6 +316,124 @@ export class MockSimBridge implements SimBridge {
     };
     this.emitFrame(frame);
     return frame;
+  }
+
+  async saveGame(): Promise<SaveGameResponse> {
+    if (this.saveError) throwIpcError(this.saveError);
+    const savedAtUnixMs = Date.now();
+    assertSafeInteger(savedAtUnixMs, "SaveGameResponse.saved_at_unix_ms");
+    const revision = (this.saveSlot?.revision ?? 0) + 1;
+    const saved: SavedMockGame = {
+      cityId: this.cityId,
+      displayVersion: this.displayVersion,
+      cityEpoch: this.cityEpoch,
+      stateSeq: this.stateSeq,
+      commandSeq: this.commandSeq,
+      hud: structuredClone(this.hud),
+      tiles: structuredClone(this.tiles),
+      overlays: [...this.overlays.entries()].map(([layer, value]) => [layer, structuredClone(value)]),
+      revision,
+      savedAtUnixMs,
+    };
+    this.saveSlot = saved;
+    const response: SaveGameResponse = {
+      slot: DEFAULT_SAVE_SLOT,
+      city_id: saved.cityId,
+      revision,
+      tick: saved.hud.tick,
+      saved_at_unix_ms: savedAtUnixMs,
+      city_epoch: saved.cityEpoch,
+      state_seq: saved.stateSeq,
+      hud: structuredClone(saved.hud),
+    };
+    return validateSaveGameResponseSafeIntegers(response);
+  }
+
+  async loadGame(): Promise<LoadGameResponse> {
+    if (this.loadError) throwIpcError(this.loadError);
+    if (!this.saveSlot) {
+      throwIpcError({ code: "save_not_found", message: "此槽位暂无存档" });
+    }
+    const saved = structuredClone(this.saveSlot);
+    this.cityId = saved.cityId;
+    this.displayVersion = saved.displayVersion;
+    this.cityEpoch = assertSafeInteger(this.cityEpoch + 1, "LoadGameResponse.snapshot.city_epoch");
+    this.stateSeq = 0;
+    this.commandSeq = saved.commandSeq;
+    this.overlayRev = 0;
+    this.hud = saved.hud;
+    this.speed = this.hud.speed;
+    this.tiles = saved.tiles;
+    this.overlays = new Map(
+      saved.overlays.map(([layer, value]) => {
+        try {
+          const parsed = parseOverlay(value);
+          return [layer, mockOverlayPacket(this.cityEpoch, 0, parsed.cells)] as [
+            OverlayLayer,
+            OverlayBytes,
+          ];
+        } catch {
+          return [layer, structuredClone(value)] as [OverlayLayer, OverlayBytes];
+        }
+      }),
+    );
+    this.inspection = null;
+    this.buildingInspection = null;
+    const snapshot = this.buildFullSnapshotSync();
+    const frame: StateFrame = {
+      city_epoch: this.cityEpoch,
+      state_seq: 0,
+      hud: structuredClone(snapshot.hud),
+      dirty_tiles: structuredClone(snapshot.tiles),
+      overlay_rev: 0,
+    };
+    this.emitFrame(frame);
+    const response: LoadGameResponse = {
+      slot: DEFAULT_SAVE_SLOT,
+      city_id: snapshot.city_id,
+      revision: saved.revision,
+      tick: snapshot.hud.tick,
+      saved_at_unix_ms: saved.savedAtUnixMs,
+      snapshot,
+    };
+    return validateLoadGameResponseSafeIntegers(response);
+  }
+
+  async getSaveSlotInfo(): Promise<SaveSlotInfo> {
+    if (this.saveSlotInfoOverride !== undefined) {
+      return validateSaveSlotInfoSafeIntegers(structuredClone(this.saveSlotInfoOverride));
+    }
+    if (!this.saveSlot) {
+      return {
+        slot: DEFAULT_SAVE_SLOT,
+        status: "empty",
+        exists: false,
+        city_id: null,
+        revision: null,
+        tick: null,
+        saved_at_unix_ms: null,
+        schema_version: null,
+        engine_rules_version: null,
+        game_data_hash: null,
+        error_code: null,
+        message: null,
+      };
+    }
+    const saved = this.saveSlot;
+    return {
+      slot: DEFAULT_SAVE_SLOT,
+      status: "ready",
+      exists: true,
+      city_id: saved.cityId,
+      revision: saved.revision,
+      tick: saved.hud.tick,
+      saved_at_unix_ms: saved.savedAtUnixMs,
+      schema_version: 2,
+      engine_rules_version: 5,
+      game_data_hash: null,
+      error_code: null,
+      message: null,
+    };
   }
 
   async subscribeState(onFrame: (frame: StateFrame) => void): Promise<Unsubscribe> {

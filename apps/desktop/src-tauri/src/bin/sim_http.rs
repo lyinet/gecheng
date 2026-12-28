@@ -8,16 +8,18 @@
 //! 存读档直接复用内核 payload 编解码落盘到本地文件（见 docs/browser-acceptance.md）。
 //!
 //! 启动：`cargo run -p gecheng-desktop --bin sim_http`（或 `pnpm dev:browser` 一键起）
-//! 端口：环境变量 `SIMCITY_HTTP_PORT`，缺省 8787；存档路径 `SIMCITY_SAVE_PATH`，
-//! 缺省 `target/gecheng-browser-save.json`（仓库根运行）。安全边界：只绑 127.0.0.1，
+//! 端口：环境变量 `SIMCITY_HTTP_PORT`，缺省 8787；存档目录 `SIMCITY_SAVE_DIR`，
+//! 未设置时使用本进程专属临时目录。安全边界：只绑 127.0.0.1，
 //! 不要改成 0.0.0.0 对外暴露——接口无鉴权，仅供本机验收。
 
 use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use gecheng_desktop_lib::save_repository::LocalSaveRepository;
 use gecheng_desktop_lib::service::{SimService, DEFAULT_CITY_SEED};
 use gecheng_desktop_lib::DISPLAY_VERSION;
 use serde_json::{json, Map, Value};
@@ -72,7 +74,9 @@ fn main() {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(8787);
-    let service = SimService::new(DEFAULT_CITY_SEED, "city-browser").expect("初始化模拟内核失败");
+    let service =
+        SimService::new_with_repository(DEFAULT_CITY_SEED, "city-browser", http_save_repository())
+            .expect("初始化模拟内核失败");
     let state = Arc::new(ServerState {
         service: Mutex::new(service),
         frames: Mutex::new(VecDeque::new()),
@@ -108,6 +112,23 @@ fn main() {
             Err(_) => continue,
         }
     }
+}
+
+fn http_save_repository() -> LocalSaveRepository {
+    let preferred = std::env::var_os("SIMCITY_SAVE_DIR").map(PathBuf::from);
+    let root = preferred
+        .filter(|path| std::fs::create_dir_all(path).is_ok())
+        .unwrap_or_else(|| {
+            let suffix = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|duration| duration.as_nanos())
+                .unwrap_or_default();
+            let fallback = std::env::temp_dir()
+                .join(format!("gecheng-sim-http-{}-{suffix}", std::process::id()));
+            let _ = std::fs::create_dir_all(&fallback);
+            fallback
+        });
+    LocalSaveRepository::new(root)
 }
 
 fn handle_connection(mut stream: TcpStream, state: Arc<ServerState>) {
@@ -272,8 +293,31 @@ fn route(state: &ServerState, method: &str, raw_path: &str, body: &[u8]) -> (u16
                 }),
             )
         }
-        ("POST", "/api/sim_save") => save_state(state),
-        ("POST", "/api/sim_load") => load_state(state),
+        ("POST", "/api/sim_save_game") | ("POST", "/api/sim_save") => {
+            match with_service(state, |service| service.save_default_game(DISPLAY_VERSION)) {
+                Ok(response) => (200, json!(response)),
+                Err(error) => error,
+            }
+        }
+        ("POST", "/api/sim_load_game") | ("POST", "/api/sim_load") => {
+            let outcome = match state.replace_city(|service| {
+                service.load_game(
+                    gecheng_desktop_lib::save_repository::DEFAULT_SAVE_SLOT,
+                    DISPLAY_VERSION,
+                )
+            }) {
+                Ok(outcome) => outcome,
+                Err(error) => return error,
+            };
+            state.broadcast(outcome.frame);
+            (200, json!(outcome.response))
+        }
+        ("GET", "/api/sim_save_slot_info") => match with_service(state, |service| {
+            Ok(service.save_slot_info(gecheng_desktop_lib::save_repository::DEFAULT_SAVE_SLOT))
+        }) {
+            Ok(info) => (200, json!(info)),
+            Err(error) => error,
+        },
         ("POST", "/api/sim_reset") => {
             let value = json_body(false).unwrap_or(Value::Null);
             let seed = reset_seed(&value);
@@ -286,55 +330,6 @@ fn route(state: &ServerState, method: &str, raw_path: &str, body: &[u8]) -> (u16
             404,
             json!({ "code": "NotFound", "message": format!("未知路由: {method} {path}") }),
         ),
-    }
-}
-
-fn save_path() -> std::path::PathBuf {
-    std::env::var_os("SIMCITY_SAVE_PATH")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::path::PathBuf::from("target/gecheng-browser-save.json"))
-}
-
-fn save_state(state: &ServerState) -> (u16, Value) {
-    let (payload, hash) = match state.service.lock() {
-        Ok(service) => match service.encode_payload() {
-            Ok(p) => (p, service.engine().compute_state_hash()),
-            Err(e) => return service_error(e),
-        },
-        Err(_) => return lock_error(),
-    };
-    let path = save_path();
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    // 原子提交：先写临时文件再改名，与桌面端存档口径一致（治半截写入）
-    let tmp = path.with_extension("json.tmp");
-    if let Err(e) = std::fs::write(&tmp, &payload).and_then(|()| std::fs::rename(&tmp, &path)) {
-        return (
-            500,
-            json!({ "code": "SaveFailed", "message": format!("写存档失败: {e}") }),
-        );
-    }
-    (
-        200,
-        json!({ "ok": true, "path": path.display().to_string(), "bytes": payload.len(), "state_hash": hash }),
-    )
-}
-
-fn load_state(state: &ServerState) -> (u16, Value) {
-    let path = save_path();
-    let payload = match std::fs::read(&path) {
-        Ok(p) => p,
-        Err(_) => {
-            return (
-                404,
-                json!({ "code": "SaveNotFound", "message": format!("没有可读存档: {}", path.display()) }),
-            )
-        }
-    };
-    match state.replace_city(|service| service.load_payload(&payload)) {
-        Ok(hash) => (200, json!({ "ok": true, "state_hash": hash })),
-        Err(e) => e,
     }
 }
 
@@ -358,7 +353,12 @@ fn with_service<T, F: FnOnce(&mut SimService) -> Result<T, sim_protocol::types::
 }
 
 fn service_error(e: sim_protocol::types::IpcError) -> (u16, Value) {
-    (500, serde_json::to_value(&e).unwrap_or(Value::Null))
+    let status = match e.code {
+        IpcErrorCode::SaveNotFound => 404,
+        IpcErrorCode::SaveCorrupted | IpcErrorCode::SaveIncompatible => 422,
+        _ => 500,
+    };
+    (status, serde_json::to_value(&e).unwrap_or(Value::Null))
 }
 
 fn lock_error() -> (u16, Value) {
@@ -826,6 +826,91 @@ mod tests {
         });
         assert_eq!(status, 500);
         assert_eq!(body["code"], "invalid_argument");
+    }
+
+    #[test]
+    fn save_game_routes_use_slot_envelope_and_protect_failed_loads() {
+        let root = std::env::temp_dir().join(format!(
+            "gecheng-http-save-test-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let state = ServerState {
+            service: Mutex::new(
+                SimService::new_with_repository(
+                    DEFAULT_CITY_SEED,
+                    "http-save",
+                    LocalSaveRepository::new(&root),
+                )
+                .unwrap(),
+            ),
+            frames: Mutex::new(VecDeque::new()),
+        };
+
+        let info = route(&state, "GET", "/api/sim_save_slot_info", b"");
+        assert_eq!(info.0, 200);
+        assert_eq!(info.1["status"], "empty");
+        assert_eq!(info.1["exists"], false);
+
+        build(
+            &state,
+            json!({
+                "type": "PlaceRoadPath",
+                "start": {"x": 4, "y": 4},
+                "end": {"x": 4, "y": 4},
+                "bend": "horizontal_first"
+            }),
+        );
+        let saved = route(&state, "POST", "/api/sim_save_game", b"{}");
+        assert_eq!(saved.0, 200);
+        assert_eq!(saved.1["slot"], "slot-1");
+        assert_eq!(saved.1["revision"], 1);
+        let committed = std::fs::read(root.join("slot-1.simsave")).unwrap();
+
+        let info = route(&state, "GET", "/api/sim_save_slot_info", b"");
+        assert_eq!(info.1["status"], "ready");
+        assert_eq!(info.1["exists"], true);
+        assert_eq!(info.1["revision"], 1);
+
+        build(
+            &state,
+            json!({
+                "type": "PlaceRoadPath",
+                "start": {"x": 5, "y": 4},
+                "end": {"x": 5, "y": 4},
+                "bend": "horizontal_first"
+            }),
+        );
+        let before_failed_load = route(&state, "GET", "/api/snapshot", b"").1;
+        std::fs::write(root.join("slot-1.simsave"), b"truncated").unwrap();
+        let failed = route(&state, "POST", "/api/sim_load_game", b"{}");
+        assert_eq!(failed.0, 422);
+        assert_eq!(failed.1["code"], "save_corrupted");
+        assert_eq!(
+            route(&state, "GET", "/api/snapshot", b"").1,
+            before_failed_load
+        );
+
+        std::fs::write(root.join("slot-1.simsave"), committed).unwrap();
+        let loaded = route(&state, "POST", "/api/sim_load_game", b"{}");
+        assert_eq!(loaded.0, 200);
+        assert_eq!(loaded.1["revision"], 1);
+        assert_eq!(loaded.1["snapshot"]["state_seq"], 0);
+        assert_eq!(
+            state
+                .frames
+                .lock()
+                .unwrap()
+                .back()
+                .unwrap()
+                .dirty_tiles
+                .len(),
+            4096
+        );
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

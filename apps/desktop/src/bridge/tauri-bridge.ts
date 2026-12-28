@@ -4,9 +4,12 @@ import {
   type CommandResult,
   type FullSnapshot,
   type IpcStats,
+  type LoadGameResponse,
   type OverlayBytes,
   type OverlayLayer,
   type OverlaySnapshot,
+  type SaveGameResponse,
+  type SaveSlotInfo,
   type TileInspection,
   assertOverlayLayer,
   assertTileIndex,
@@ -20,6 +23,9 @@ import {
   type Unsubscribe,
   validateCommandResultSafeIntegers,
   validateFullSnapshotSafeIntegers,
+  validateLoadGameResponseSafeIntegers,
+  validateSaveGameResponseSafeIntegers,
+  validateSaveSlotInfoSafeIntegers,
   validateStateFrameSafeIntegers,
 } from "@gecheng/shared-protocol";
 import { queryError } from "./query-error";
@@ -103,6 +109,45 @@ export class TauriSimBridge implements SimBridge {
     this.stats.lastCityEpoch = frame.city_epoch;
     this.stats.lastStateSeq = frame.state_seq;
     return frame;
+  }
+
+  public async saveGame(): Promise<SaveGameResponse> {
+    this.stats.invokeCount += 1;
+    try {
+      const response = validateSaveGameResponseSafeIntegers(
+        await invoke<SaveGameResponse>("sim_save_game"),
+      );
+      this.stats.lastCityEpoch = response.city_epoch;
+      this.stats.lastStateSeq = response.state_seq;
+      return response;
+    } catch (error) {
+      throw queryError(error);
+    }
+  }
+
+  public async loadGame(): Promise<LoadGameResponse> {
+    this.stats.invokeCount += 1;
+    try {
+      const response = validateLoadGameResponseSafeIntegers(
+        await invoke<LoadGameResponse>("sim_load_game"),
+      );
+      this.stats.lastCityEpoch = response.snapshot.city_epoch;
+      this.stats.lastStateSeq = response.snapshot.state_seq;
+      return response;
+    } catch (error) {
+      throw queryError(error);
+    }
+  }
+
+  public async getSaveSlotInfo(): Promise<SaveSlotInfo> {
+    this.stats.invokeCount += 1;
+    try {
+      return validateSaveSlotInfoSafeIntegers(
+        await invoke<SaveSlotInfo>("sim_get_save_slot_info"),
+      );
+    } catch (error) {
+      throw queryError(error);
+    }
   }
 
   public async subscribeState(onFrame: (frame: StateFrame) => void): Promise<Unsubscribe> {

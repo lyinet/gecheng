@@ -451,6 +451,105 @@ impl FullSnapshot {
     }
 }
 
+/// 单槽位手动存档的探测状态。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum SaveSlotStatus {
+    Empty,
+    Ready,
+    Incompatible,
+    Corrupted,
+    Error,
+}
+
+/// 单槽位手动存档的元数据探测结果。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct SaveSlotInfo {
+    pub slot: String,
+    pub status: SaveSlotStatus,
+    pub exists: bool,
+    pub city_id: Option<String>,
+    #[ts(type = "number | null")]
+    pub revision: Option<u64>,
+    #[ts(type = "number | null")]
+    pub tick: Option<u64>,
+    #[ts(type = "number | null")]
+    pub saved_at_unix_ms: Option<u64>,
+    pub schema_version: Option<u32>,
+    pub engine_rules_version: Option<u32>,
+    pub game_data_hash: Option<String>,
+    pub error_code: Option<IpcErrorCode>,
+    pub message: Option<String>,
+}
+
+impl SaveSlotInfo {
+    /// 校验探测结果中通过 IPC 下发的 64 位整数。
+    pub fn validate_safe_integers(&self) -> Result<(), IpcError> {
+        if let Some(revision) = self.revision {
+            check_safe_u64(revision)?;
+        }
+        if let Some(tick) = self.tick {
+            check_safe_u64(tick)?;
+        }
+        if let Some(saved_at_unix_ms) = self.saved_at_unix_ms {
+            check_safe_u64(saved_at_unix_ms)?;
+        }
+        Ok(())
+    }
+}
+
+/// 存档成功回执。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct SaveGameResponse {
+    pub slot: String,
+    pub city_id: String,
+    #[ts(type = "number")]
+    pub revision: u64,
+    #[ts(type = "number")]
+    pub tick: u64,
+    #[ts(type = "number")]
+    pub saved_at_unix_ms: u64,
+    pub city_epoch: u32,
+    #[ts(type = "number")]
+    pub state_seq: u64,
+    pub hud: HudSnapshot,
+}
+
+impl SaveGameResponse {
+    /// 校验存档回执中通过 IPC 下发的 64 位整数。
+    pub fn validate_safe_integers(&self) -> Result<(), IpcError> {
+        check_safe_u64(self.revision)?;
+        check_safe_u64(self.tick)?;
+        check_safe_u64(self.saved_at_unix_ms)?;
+        check_safe_u64(self.state_seq)?;
+        self.hud.validate_safe_integers()
+    }
+}
+
+/// 读档成功结果。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct LoadGameResponse {
+    pub slot: String,
+    pub city_id: String,
+    #[ts(type = "number")]
+    pub revision: u64,
+    #[ts(type = "number")]
+    pub tick: u64,
+    #[ts(type = "number")]
+    pub saved_at_unix_ms: u64,
+    pub snapshot: FullSnapshot,
+}
+
+impl LoadGameResponse {
+    /// 校验读档结果中通过 IPC 下发的 64 位整数。
+    pub fn validate_safe_integers(&self) -> Result<(), IpcError> {
+        check_safe_u64(self.revision)?;
+        check_safe_u64(self.tick)?;
+        check_safe_u64(self.saved_at_unix_ms)?;
+        self.snapshot.validate_safe_integers()
+    }
+}
+
 /// 玩家可提交的模拟指令（tech-architecture §5.3）
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "type")]
@@ -589,6 +688,11 @@ pub enum IpcErrorCode {
     SimThreadUnavailable,
     ChannelDisconnected,
     UnsupportedInVersion,
+    SaveNotFound,
+    SaveCorrupted,
+    SaveIncompatible,
+    SaveIoError,
+    SaveRevisionOverflow,
     InternalError,
 }
 

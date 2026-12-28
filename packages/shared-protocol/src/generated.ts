@@ -249,6 +249,14 @@ display_version: string, map_width: number, map_height: number, hud: HudSnapshot
  */
 tiles: Array<TileSnapshot>, };
 
+export type SaveSlotStatus = "empty" | "ready" | "incompatible" | "corrupted" | "error";
+
+export type SaveSlotInfo = { slot: string, status: SaveSlotStatus, exists: boolean, city_id: string | null, revision: number | null, tick: number | null, saved_at_unix_ms: number | null, schema_version: number | null, engine_rules_version: number | null, game_data_hash: string | null, error_code: IpcErrorCode | null, message: string | null, };
+
+export type SaveGameResponse = { slot: string, city_id: string, revision: number, tick: number, saved_at_unix_ms: number, city_epoch: number, state_seq: number, hud: HudSnapshot, };
+
+export type LoadGameResponse = { slot: string, city_id: string, revision: number, tick: number, saved_at_unix_ms: number, snapshot: FullSnapshot, };
+
 export type SimCommand = { "type": "PlaceRoadPath", start: TileCoord, end: TileCoord, bend: BendDirection, } | { "type": "PlacePowerLinePath", start: TileCoord, end: TileCoord, bend: BendDirection, } | { "type": "PlaceZoneRect", zone: ZoneKind, start: TileCoord, end: TileCoord, } | { "type": "BulldozeRect", start: TileCoord, end: TileCoord, } | { "type": "PlaceBuilding", def_id: string, anchor: TileCoord, rotation: number, } | { "type": "SetTaxRates", r: number | null, c: number | null, i: number | null, } | { "type": "SetBudget", power: number | null, water: number | null, } | { "type": "AcceptEmergencyAid" };
 
 export type TileRejectReason = "out_of_bounds" | "invalid_terrain" | "occupied" | "locked" | "unknown_def" | "nothing_to_bulldoze" | "not_supported_in_version";
@@ -263,7 +271,7 @@ export type CommandResult = { ok: boolean, command_id: number, city_epoch: numbe
  */
 total_cost_cents: number, error: CommandErrorCode | null, };
 
-export type IpcErrorCode = "invalid_argument" | "unsafe_integer_range" | "sim_thread_unavailable" | "channel_disconnected" | "unsupported_in_version" | "internal_error";
+export type IpcErrorCode = "invalid_argument" | "unsafe_integer_range" | "sim_thread_unavailable" | "channel_disconnected" | "unsupported_in_version" | "save_not_found" | "save_corrupted" | "save_incompatible" | "save_io_error" | "save_revision_overflow" | "internal_error";
 
 export type IpcError = { code: IpcErrorCode, message: string, };
 

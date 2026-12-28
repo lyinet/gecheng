@@ -3,14 +3,20 @@ import {
   assertOverlayLayer,
   assertTileIndex,
   type IpcStats,
+  type LoadGameResponse,
   type MockSimBridgeController,
   type MockSimBridgeOptions,
   type OverlayLayer,
   type SimBridge,
   type StateFrame,
+  type SaveGameResponse,
+  type SaveSlotInfo,
   type Unsubscribe,
   validateCommandResultSafeIntegers,
   validateFullSnapshotSafeIntegers,
+  validateLoadGameResponseSafeIntegers,
+  validateSaveGameResponseSafeIntegers,
+  validateSaveSlotInfoSafeIntegers,
   validateStateFrameSafeIntegers,
 } from "@gecheng/shared-protocol";
 import { HttpSimBridge } from "./http-bridge";
@@ -129,6 +135,24 @@ export function createSimBridge(): BridgeBundle {
       stats.lastCityEpoch = frame.city_epoch;
       stats.lastStateSeq = frame.state_seq;
       return frame;
+    },
+    async saveGame(): Promise<SaveGameResponse> {
+      stats.invokeCount += 1;
+      const response = validateSaveGameResponseSafeIntegers(await mock.saveGame());
+      stats.lastCityEpoch = response.city_epoch;
+      stats.lastStateSeq = response.state_seq;
+      return response;
+    },
+    async loadGame(): Promise<LoadGameResponse> {
+      stats.invokeCount += 1;
+      const response = validateLoadGameResponseSafeIntegers(await mock.loadGame());
+      stats.lastCityEpoch = response.snapshot.city_epoch;
+      stats.lastStateSeq = response.snapshot.state_seq;
+      return response;
+    },
+    async getSaveSlotInfo(): Promise<SaveSlotInfo> {
+      stats.invokeCount += 1;
+      return validateSaveSlotInfoSafeIntegers(await mock.getSaveSlotInfo());
     },
     async subscribeState(onFrame: (frame: StateFrame) => void): Promise<Unsubscribe> {
       stats.invokeCount += 1;

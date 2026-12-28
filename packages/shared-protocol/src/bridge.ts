@@ -2,7 +2,12 @@ import type {
   BuildingInspection,
   CommandResult,
   FullSnapshot,
+  HudSnapshot,
+  IpcError,
+  LoadGameResponse,
   OverlayLayer,
+  SaveGameResponse,
+  SaveSlotInfo,
   TileInspection,
   SimCommand,
   SimSpeed,
@@ -27,6 +32,9 @@ export interface SimBridge {
   getOverlay(layer: OverlayLayer): Promise<OverlaySnapshot>;
   dispatch(command: SimCommand): Promise<CommandResult>;
   setSpeed(speed: SimSpeed): Promise<StateFrame>;
+  saveGame(): Promise<SaveGameResponse>;
+  loadGame(): Promise<LoadGameResponse>;
+  getSaveSlotInfo(): Promise<SaveSlotInfo>;
   subscribeState(onFrame: (frame: StateFrame) => void): Promise<Unsubscribe>;
 }
 
@@ -108,6 +116,10 @@ export interface MockSimBridgeController {
   setWaterOverlay(value: OverlaySnapshot | OverlayBytes | null): void;
   setPollutionOverlay(value: OverlaySnapshot | OverlayBytes | null): void;
   setLandValueOverlay(value: OverlaySnapshot | OverlayBytes | null): void;
+  setSaveError(error: IpcError | null): void;
+  setLoadError(error: IpcError | null): void;
+  setSaveSlotInfo(info: SaveSlotInfo | null): void;
+  clearSaveSlot(): void;
   /** 手动推送一帧状态（用于验证 state_seq 跳号全量兜底或断流恢复） */
   emitStateFrame(frame: StateFrame): void;
   /** 重置 Mock 城市状态并可选指定初始国库（单位：分） */
@@ -122,6 +134,51 @@ export function assertSafeInteger(value: number, fieldName: string): number {
     throw new RangeError(`字段 ${fieldName} 的值 ${String(value)} 超出安全整数范围`);
   }
   return value;
+}
+
+export function validateSaveSlotInfoSafeIntegers(info: SaveSlotInfo): SaveSlotInfo {
+  if (info.revision !== null) assertSafeInteger(info.revision, "SaveSlotInfo.revision");
+  if (info.tick !== null) assertSafeInteger(info.tick, "SaveSlotInfo.tick");
+  if (info.saved_at_unix_ms !== null) {
+    assertSafeInteger(info.saved_at_unix_ms, "SaveSlotInfo.saved_at_unix_ms");
+  }
+  return info;
+}
+
+function validateHudSafeIntegers(hud: HudSnapshot): HudSnapshot {
+  assertSafeInteger(hud.tick, "HudSnapshot.tick");
+  assertSafeInteger(hud.treasury_cents, "HudSnapshot.treasury_cents");
+  assertSafeInteger(hud.last_month_net_cents, "HudSnapshot.last_month_net_cents");
+  for (const record of hud.monthly_records ?? []) {
+    assertSafeInteger(record.residential_tax_cents, "MonthRecord.residential_tax_cents");
+    assertSafeInteger(record.commercial_tax_cents, "MonthRecord.commercial_tax_cents");
+    assertSafeInteger(record.industrial_tax_cents, "MonthRecord.industrial_tax_cents");
+    assertSafeInteger(record.road_upkeep_cents, "MonthRecord.road_upkeep_cents");
+    assertSafeInteger(record.net_cents, "MonthRecord.net_cents");
+  }
+  return hud;
+}
+
+export function validateSaveGameResponseSafeIntegers(
+  response: SaveGameResponse,
+): SaveGameResponse {
+  assertSafeInteger(response.revision, "SaveGameResponse.revision");
+  assertSafeInteger(response.tick, "SaveGameResponse.tick");
+  assertSafeInteger(response.saved_at_unix_ms, "SaveGameResponse.saved_at_unix_ms");
+  assertSafeInteger(response.city_epoch, "SaveGameResponse.city_epoch");
+  assertSafeInteger(response.state_seq, "SaveGameResponse.state_seq");
+  validateHudSafeIntegers(response.hud);
+  return response;
+}
+
+export function validateLoadGameResponseSafeIntegers(
+  response: LoadGameResponse,
+): LoadGameResponse {
+  assertSafeInteger(response.revision, "LoadGameResponse.revision");
+  assertSafeInteger(response.tick, "LoadGameResponse.tick");
+  assertSafeInteger(response.saved_at_unix_ms, "LoadGameResponse.saved_at_unix_ms");
+  validateFullSnapshotSafeIntegers(response.snapshot);
+  return response;
 }
 
 export interface OverlaySnapshot {
@@ -199,18 +256,9 @@ export { parseOverlay as parsePowerOverlay };
  * 复核 FullSnapshot 内所有 64 位整数字段
  */
 export function validateFullSnapshotSafeIntegers(snapshot: FullSnapshot): FullSnapshot {
+  assertSafeInteger(snapshot.city_epoch, "FullSnapshot.city_epoch");
   assertSafeInteger(snapshot.state_seq, "FullSnapshot.state_seq");
-  assertSafeInteger(snapshot.hud.tick, "HudSnapshot.tick");
-  assertSafeInteger(snapshot.hud.treasury_cents, "HudSnapshot.treasury_cents");
-  assertSafeInteger(snapshot.hud.last_month_net_cents, "HudSnapshot.last_month_net_cents");
-  // 月度记录逐条校验（旧测试助手对象可能缺字段，防御式按空数组处理）
-  for (const record of snapshot.hud.monthly_records ?? []) {
-    assertSafeInteger(record.residential_tax_cents, "MonthRecord.residential_tax_cents");
-    assertSafeInteger(record.commercial_tax_cents, "MonthRecord.commercial_tax_cents");
-    assertSafeInteger(record.industrial_tax_cents, "MonthRecord.industrial_tax_cents");
-    assertSafeInteger(record.road_upkeep_cents, "MonthRecord.road_upkeep_cents");
-    assertSafeInteger(record.net_cents, "MonthRecord.net_cents");
-  }
+  validateHudSafeIntegers(snapshot.hud);
   for (const tile of snapshot.tiles) {
     if (tile.building_id !== null) {
       assertSafeInteger(tile.building_id, `TileSnapshot[${tile.index}].building_id`);
@@ -223,18 +271,9 @@ export function validateFullSnapshotSafeIntegers(snapshot: FullSnapshot): FullSn
  * 复核 StateFrame 内所有 64 位整数字段
  */
 export function validateStateFrameSafeIntegers(frame: StateFrame): StateFrame {
+  assertSafeInteger(frame.city_epoch, "StateFrame.city_epoch");
   assertSafeInteger(frame.state_seq, "StateFrame.state_seq");
-  assertSafeInteger(frame.hud.tick, "HudSnapshot.tick");
-  assertSafeInteger(frame.hud.treasury_cents, "HudSnapshot.treasury_cents");
-  assertSafeInteger(frame.hud.last_month_net_cents, "HudSnapshot.last_month_net_cents");
-  // 月度记录逐条校验（旧测试助手对象可能缺字段，防御式按空数组处理）
-  for (const record of frame.hud.monthly_records ?? []) {
-    assertSafeInteger(record.residential_tax_cents, "MonthRecord.residential_tax_cents");
-    assertSafeInteger(record.commercial_tax_cents, "MonthRecord.commercial_tax_cents");
-    assertSafeInteger(record.industrial_tax_cents, "MonthRecord.industrial_tax_cents");
-    assertSafeInteger(record.road_upkeep_cents, "MonthRecord.road_upkeep_cents");
-    assertSafeInteger(record.net_cents, "MonthRecord.net_cents");
-  }
+  validateHudSafeIntegers(frame.hud);
   for (const tile of frame.dirty_tiles) {
     if (tile.building_id !== null) {
       assertSafeInteger(tile.building_id, `TileSnapshot[${tile.index}].building_id`);

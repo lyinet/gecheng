@@ -3,8 +3,11 @@ import {
   type CommandResult,
   type FullSnapshot,
   type IpcStats,
+  type LoadGameResponse,
   type OverlayLayer,
   type OverlaySnapshot,
+  type SaveGameResponse,
+  type SaveSlotInfo,
   type TileInspection,
   assertOverlayLayer,
   assertTileIndex,
@@ -18,6 +21,9 @@ import {
   type Unsubscribe,
   validateCommandResultSafeIntegers,
   validateFullSnapshotSafeIntegers,
+  validateLoadGameResponseSafeIntegers,
+  validateSaveGameResponseSafeIntegers,
+  validateSaveSlotInfoSafeIntegers,
   validateStateFrameSafeIntegers,
 } from "@gecheng/shared-protocol";
 import { queryError } from "./query-error";
@@ -42,6 +48,7 @@ interface FramesResponse {
  * 仅当 URL 带 `?backend=http` 且非 Tauri 运行时由 create-bridge 选中。
  */
 export class HttpSimBridge implements SimBridge {
+  private pollGeneration = 0;
   private readonly stats: IpcStats = {
     mode: "http",
     invokeCount: 0,
@@ -111,22 +118,61 @@ export class HttpSimBridge implements SimBridge {
     return frame;
   }
 
+  public async saveGame(): Promise<SaveGameResponse> {
+    this.stats.invokeCount += 1;
+    const response = validateSaveGameResponseSafeIntegers(
+      await this.post<SaveGameResponse>("/api/sim_save_game", {}),
+    );
+    this.stats.lastCityEpoch = response.city_epoch;
+    this.stats.lastStateSeq = response.state_seq;
+    return response;
+  }
+
+  public async loadGame(): Promise<LoadGameResponse> {
+    this.stats.invokeCount += 1;
+    const response = validateLoadGameResponseSafeIntegers(
+      await this.post<LoadGameResponse>("/api/sim_load_game", {}),
+    );
+    this.pollGeneration += 1;
+    this.stats.lastCityEpoch = response.snapshot.city_epoch;
+    this.stats.lastStateSeq = response.snapshot.state_seq;
+    return response;
+  }
+
+  public async getSaveSlotInfo(): Promise<SaveSlotInfo> {
+    this.stats.invokeCount += 1;
+    return validateSaveSlotInfoSafeIntegers(
+      await this.get<SaveSlotInfo>("/api/sim_save_slot_info"),
+    );
+  }
+
   public async subscribeState(onFrame: (frame: StateFrame) => void): Promise<Unsubscribe> {
     this.stats.invokeCount += 1;
     let active = true;
     let lastSeq = 0;
+    let lastEpoch = 0;
+    let generation = this.pollGeneration;
     let polling = false;
 
     const poll = async (): Promise<void> => {
       if (!active || polling) return;
       polling = true;
       try {
+        if (generation !== this.pollGeneration) {
+          generation = this.pollGeneration;
+          lastSeq = 0;
+          lastEpoch = this.stats.lastCityEpoch;
+        }
         const response = await this.get<FramesResponse>(
           `/api/sim_frames?after_seq=${lastSeq}`,
         );
         for (const rawFrame of response.frames) {
           if (!active) break;
           const frame = validateStateFrameSafeIntegers(rawFrame);
+          if (frame.city_epoch !== lastEpoch) {
+            lastEpoch = frame.city_epoch;
+            lastSeq = 0;
+          }
           if (frame.state_seq <= lastSeq) continue;
           lastSeq = frame.state_seq;
           this.stats.stateFrameCount += 1;
@@ -189,7 +235,11 @@ export class HttpSimBridge implements SimBridge {
     if (!response.ok) {
       const detail =
         typeof payload?.message === "string" ? payload.message : `HTTP ${response.status}`;
-      throw new Error(`真内核服务返回错误：${detail}`);
+      const error = queryError(payload);
+      if (error.message === "查询失败") {
+        throw new Error(`真内核服务返回错误：${detail}`);
+      }
+      throw error;
     }
     return payload;
   }

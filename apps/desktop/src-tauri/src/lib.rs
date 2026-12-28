@@ -13,13 +13,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use sim_protocol::types::{
-    BuildingInspection, CommandResult, FullSnapshot, IpcError, IpcErrorCode, OverlayLayer,
-    SimCommand, SimSpeed, StateFrame, TileInspection,
+    BuildingInspection, CommandResult, FullSnapshot, IpcError, IpcErrorCode, LoadGameResponse,
+    OverlayLayer, SaveGameResponse, SaveSlotInfo, SimCommand, SimSpeed, StateFrame, TileInspection,
 };
 use tauri::ipc::{Channel, Response};
-use tauri::State;
+use tauri::{Manager, State};
 
-use service::{SimService, DEFAULT_CITY_SEED};
+use save_repository::{LocalSaveRepository, DEFAULT_SAVE_SLOT};
+use service::{unix_time_ms, SimService, DEFAULT_CITY_SEED};
 
 /// 构建期由 build.rs 从根 VERSION 注入的四段展示版本号（不入内核状态与哈希）。
 pub const DISPLAY_VERSION: &str = env!("SIMCITY_DISPLAY_VERSION");
@@ -89,6 +90,32 @@ fn sim_get_full_snapshot(state: State<'_, SharedSim>) -> Result<FullSnapshot, Ip
 #[tauri::command]
 fn sim_get_snapshot(state: State<'_, SharedSim>) -> Result<FullSnapshot, IpcError> {
     sim_get_full_snapshot(state)
+}
+
+/// 将当前城市原子保存到唯一手动槽位。
+#[tauri::command]
+fn sim_save_game(state: State<'_, SharedSim>) -> Result<SaveGameResponse, IpcError> {
+    let mut service = state.service.lock().map_err(|_| lock_err("模拟核心状态"))?;
+    service.save_game(DEFAULT_SAVE_SLOT, DISPLAY_VERSION, unix_time_ms()?)
+}
+
+/// 仅在完整解码、校验与新引擎恢复成功后切换当前城市。
+#[tauri::command]
+fn sim_load_game(state: State<'_, SharedSim>) -> Result<LoadGameResponse, IpcError> {
+    let (response, frame) = {
+        let mut service = state.service.lock().map_err(|_| lock_err("模拟核心状态"))?;
+        let outcome = service.load_game(DEFAULT_SAVE_SLOT, DISPLAY_VERSION)?;
+        (outcome.response, outcome.frame)
+    };
+    state.broadcast_frame(&frame);
+    Ok(response)
+}
+
+/// 探测唯一手动槽位。错误作为状态返回，活跃城市保持不变。
+#[tauri::command]
+fn sim_get_save_slot_info(state: State<'_, SharedSim>) -> Result<SaveSlotInfo, IpcError> {
+    let service = state.service.lock().map_err(|_| lock_err("模拟核心状态"))?;
+    Ok(service.save_slot_info(DEFAULT_SAVE_SLOT))
 }
 
 #[tauri::command]
@@ -202,13 +229,42 @@ pub fn build_app<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
 
     builder
         .manage(managed_sim)
-        .setup(move |_app| {
+        .setup(move |app| {
+            let preferred = app
+                .path()
+                .app_data_dir()
+                .ok()
+                .map(|path| path.join("saves"));
+            let root = preferred
+                .filter(|path| std::fs::create_dir_all(path).is_ok())
+                .unwrap_or_else(|| {
+                    let fallback = std::env::temp_dir().join(format!(
+                        "gecheng-desktop-saves-{}-{}",
+                        std::process::id(),
+                        std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|duration| duration.as_nanos())
+                            .unwrap_or_default()
+                    ));
+                    let _ = std::fs::create_dir_all(&fallback);
+                    fallback
+                });
+            let repository = LocalSaveRepository::new(root);
+            let managed = app.state::<SharedSim>();
+            if let Ok(mut service) = managed.service.lock() {
+                service.set_save_repository(Box::new(repository));
+            } else {
+                eprintln!("[gecheng] 模拟核心状态锁不可用，无法配置存档目录");
+            }
             spawn_tick_loop(loop_sim);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             sim_get_full_snapshot,
             sim_get_snapshot,
+            sim_save_game,
+            sim_load_game,
+            sim_get_save_slot_info,
             sim_inspect_tile,
             sim_inspect_building,
             sim_get_overlay,

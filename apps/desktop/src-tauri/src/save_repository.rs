@@ -21,7 +21,9 @@ use sim_core::{
 use thiserror::Error;
 
 /// 0.0.6.0 唯一的手动槽位，对应 slot-1.simsave。
-pub const DEFAULT_SLOT: &str = "slot-1";
+pub const DEFAULT_SAVE_SLOT: &str = "slot-1";
+/// 旧仓内测试与调用方的兼容别名。
+pub const DEFAULT_SLOT: &str = DEFAULT_SAVE_SLOT;
 
 /// 只从通过完整校验的读回结果构造。保留头和展示信息，调用方无需持有第二份引擎。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,6 +31,7 @@ pub struct SaveReceipt {
     pub slot: String,
     pub header: SaveEnvelopeHeader,
     pub metadata: SaveMetadata,
+    pub tick: u64,
     pub bytes: u64,
     pub state_hash: String,
 }
@@ -40,6 +43,7 @@ impl SaveReceipt {
             bytes: SAVE_HEADER_LEN as u64 + save.header.payload_len,
             header: save.header,
             metadata: save.metadata,
+            tick: save.engine.hud_snapshot().tick,
             state_hash: save.engine.compute_state_hash(),
         }
     }
@@ -109,7 +113,7 @@ fn io_error(stage: IoStage) -> impl FnOnce(io::Error) -> SaveRepoError {
 }
 
 /// 同一槽位串行提交。调用方提供快照与保存时间，读档只返回独立引擎。
-pub trait SaveRepository {
+pub trait SaveRepository: Send {
     fn save(
         &mut self,
         slot: &str,

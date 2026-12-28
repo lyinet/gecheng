@@ -2,22 +2,105 @@
 //!
 //! Tauri 命令只负责把参数转进来、把结果/帧转出去；业务与校验都在这里做，供单测直接覆盖。
 
+use super::save_repository::{
+    LocalSaveRepository, SaveRepoError, SaveRepository, DEFAULT_SAVE_SLOT,
+};
 use sim_core::save::{decode_state_payload_at_version, encode_state_payload, SAVE_SCHEMA_VERSION};
 use sim_core::SimEngine;
 use sim_protocol::types::{
     check_safe_u64, encode_overlay, BuildingInspection, CommandResult, FullSnapshot, IpcError,
-    IpcErrorCode, OverlayLayer, SimCommand, SimSpeed, StateFrame, TileInspection, TILE_COUNT,
+    IpcErrorCode, LoadGameResponse, OverlayLayer, SaveGameResponse, SaveSlotInfo, SaveSlotStatus,
+    SimCommand, SimSpeed, StateFrame, TileInspection, TILE_COUNT,
 };
-use std::time::Instant;
+use std::{
+    path::PathBuf,
+    sync::atomic::{AtomicU64, Ordering},
+    time::{Instant, SystemTime, UNIX_EPOCH},
+};
 
 /// 固定默认种子（0.0.0.1 最小垂直穿透用；后续版本支持新城市随机种子与读档）。
 pub const DEFAULT_CITY_SEED: [u8; 32] = [0x47; 32];
 const _: () = assert!(DEFAULT_CITY_SEED[0] == 0x47);
 
+static NEXT_DEFAULT_SAVE_ROOT: AtomicU64 = AtomicU64::new(0);
+
+fn default_save_root() -> PathBuf {
+    let suffix = NEXT_DEFAULT_SAVE_ROOT.fetch_add(1, Ordering::Relaxed);
+    std::env::temp_dir().join(format!(
+        "gecheng-sim-service-saves-{}-{suffix}",
+        std::process::id()
+    ))
+}
+
+fn cleanup_repository(repository: &mut dyn SaveRepository) {
+    if let Err(error) = repository.cleanup_temp_files() {
+        eprintln!("[gecheng] 存档临时文件清理失败：{}", error.user_message());
+    }
+}
+
+/// 当前 Unix 时间，供手动存档写入展示元数据。
+pub fn unix_time_ms() -> Result<u64, IpcError> {
+    let duration = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| IpcError {
+            code: IpcErrorCode::InternalError,
+            message: "获取当前时间失败".into(),
+        })?;
+    u64::try_from(duration.as_millis()).map_err(|_| IpcError {
+        code: IpcErrorCode::UnsafeIntegerRange,
+        message: "保存时间超出跨 IPC 安全范围".into(),
+    })
+}
+
+fn map_save_repo_error(error: &SaveRepoError) -> IpcError {
+    let code = match error {
+        SaveRepoError::NotFound => IpcErrorCode::SaveNotFound,
+        SaveRepoError::InvalidSlot => IpcErrorCode::InvalidArgument,
+        SaveRepoError::Codec(reason) => match reason {
+            sim_protocol::save::SaveError::LegacyBetaSave { .. }
+            | sim_protocol::save::SaveError::UnsupportedFutureVersion { .. }
+            | sim_protocol::save::SaveError::IncompatibleRulesOrData => {
+                IpcErrorCode::SaveIncompatible
+            }
+            _ => IpcErrorCode::SaveCorrupted,
+        },
+        SaveRepoError::Io { .. } => IpcErrorCode::SaveIoError,
+        SaveRepoError::RevisionOverflow => IpcErrorCode::SaveRevisionOverflow,
+    };
+    IpcError {
+        code,
+        message: error.user_message().into(),
+    }
+}
+
+fn save_error_status(error: &SaveRepoError) -> (SaveSlotStatus, IpcErrorCode, bool) {
+    match error {
+        SaveRepoError::NotFound => unreachable!("缺失槽位由 save_slot_info 单独处理"),
+        SaveRepoError::InvalidSlot => (SaveSlotStatus::Error, IpcErrorCode::InvalidArgument, false),
+        SaveRepoError::Codec(reason) => match reason {
+            sim_protocol::save::SaveError::LegacyBetaSave { .. }
+            | sim_protocol::save::SaveError::UnsupportedFutureVersion { .. }
+            | sim_protocol::save::SaveError::IncompatibleRulesOrData => (
+                SaveSlotStatus::Incompatible,
+                IpcErrorCode::SaveIncompatible,
+                true,
+            ),
+            _ => (SaveSlotStatus::Corrupted, IpcErrorCode::SaveCorrupted, true),
+        },
+        SaveRepoError::Io { .. } => (SaveSlotStatus::Error, IpcErrorCode::SaveIoError, true),
+        SaveRepoError::RevisionOverflow => (
+            SaveSlotStatus::Error,
+            IpcErrorCode::SaveRevisionOverflow,
+            true,
+        ),
+    }
+}
+
 /// 模拟服务：持有引擎，负责入参校验、执行、状态帧产出。
 pub struct SimService {
     engine: SimEngine,
     scheduler: TickScheduler,
+    save_repository: Box<dyn SaveRepository>,
 }
 
 /// 执行指令的结果 + 可能推送的状态帧。
@@ -26,9 +109,21 @@ pub struct DispatchOutcome {
     pub frame: Option<StateFrame>,
 }
 
+/// 读档响应和供订阅者重建城市的全量状态帧。
+#[derive(Debug)]
+pub struct LoadGameOutcome {
+    pub response: LoadGameResponse,
+    pub frame: StateFrame,
+}
+
 impl SimService {
     pub fn new(seed: [u8; 32], city_id: impl Into<String>) -> Result<Self, IpcError> {
-        Self::new_with_clock(seed, city_id, SystemSimClock::new())
+        Self::new_with_clock_and_repository(
+            seed,
+            city_id,
+            SystemSimClock::new(),
+            LocalSaveRepository::new(default_save_root()),
+        )
     }
 
     /// 同 `new`，但注入自定义单调时钟（倍速节拍测试用；见 `TickScheduler`）。
@@ -37,14 +132,50 @@ impl SimService {
         city_id: impl Into<String>,
         clock: C,
     ) -> Result<Self, IpcError> {
+        Self::new_with_clock_and_repository(
+            seed,
+            city_id,
+            clock,
+            LocalSaveRepository::new(default_save_root()),
+        )
+    }
+
+    /// 使用调用方提供的存档仓储创建服务，便于桌面端和 HTTP 端指定目录。
+    pub fn new_with_repository<R: SaveRepository + 'static>(
+        seed: [u8; 32],
+        city_id: impl Into<String>,
+        repository: R,
+    ) -> Result<Self, IpcError> {
+        Self::new_with_clock_and_repository(seed, city_id, SystemSimClock::new(), repository)
+    }
+
+    /// 使用自定义时钟和存档仓储创建服务。
+    pub fn new_with_clock_and_repository<C, R>(
+        seed: [u8; 32],
+        city_id: impl Into<String>,
+        clock: C,
+        mut repository: R,
+    ) -> Result<Self, IpcError>
+    where
+        C: SimClock + 'static,
+        R: SaveRepository + 'static,
+    {
         let engine = SimEngine::new_with_seed(seed, city_id).map_err(|e| IpcError {
             code: IpcErrorCode::InternalError,
             message: e,
         })?;
+        cleanup_repository(&mut repository);
         Ok(Self {
             engine,
             scheduler: TickScheduler::new(clock),
+            save_repository: Box::new(repository),
         })
+    }
+
+    /// 在 Tauri setup 阶段切换到应用数据目录下的仓储。
+    pub fn set_save_repository(&mut self, mut repository: Box<dyn SaveRepository>) {
+        cleanup_repository(repository.as_mut());
+        self.save_repository = repository;
     }
 
     /// 只读引擎（测试与壳层断言用）。
@@ -148,6 +279,163 @@ impl SimService {
             f.validate_safe_integers()?;
         }
         Ok(frame)
+    }
+
+    /// 把当前引擎原子提交到单槽位，并返回存档回执。
+    pub fn save_game(
+        &mut self,
+        slot: &str,
+        display_version: &str,
+        saved_at_unix_ms: u64,
+    ) -> Result<SaveGameResponse, IpcError> {
+        check_safe_u64(saved_at_unix_ms)?;
+        let metadata = sim_protocol::save::SaveMetadata {
+            city_name: "格城".into(),
+            updated_at: saved_at_unix_ms,
+            display_version: display_version.into(),
+            map_preset: "plain".into(),
+        };
+        let receipt = self
+            .save_repository
+            .save(slot, &self.engine, &metadata)
+            .map_err(|error| map_save_repo_error(&error))?;
+        let hud = self.engine.hud_snapshot();
+        let response = SaveGameResponse {
+            slot: receipt.slot,
+            city_id: receipt.header.city_id,
+            revision: receipt.header.revision,
+            tick: hud.tick,
+            saved_at_unix_ms: receipt.metadata.updated_at,
+            city_epoch: self.engine.city_epoch(),
+            state_seq: self.engine.state_seq(),
+            hud,
+        };
+        response.validate_safe_integers()?;
+        Ok(response)
+    }
+
+    /// 使用系统时间保存默认槽位。
+    pub fn save_default_game(
+        &mut self,
+        display_version: &str,
+    ) -> Result<SaveGameResponse, IpcError> {
+        self.save_game(DEFAULT_SAVE_SLOT, display_version, unix_time_ms()?)
+    }
+
+    /// 探测默认槽位。缺失、损坏和不兼容都作为状态返回，不影响当前城市。
+    pub fn save_slot_info(&self, slot: &str) -> SaveSlotInfo {
+        match self.save_repository.peek_metadata(slot) {
+            Ok(receipt) => {
+                let info = SaveSlotInfo {
+                    slot: receipt.slot,
+                    status: SaveSlotStatus::Ready,
+                    exists: true,
+                    city_id: Some(receipt.header.city_id),
+                    revision: Some(receipt.header.revision),
+                    tick: Some(receipt.tick),
+                    saved_at_unix_ms: Some(receipt.metadata.updated_at),
+                    schema_version: Some(receipt.header.schema_version),
+                    engine_rules_version: Some(receipt.header.engine_rules_version),
+                    game_data_hash: Some(receipt.header.game_data_hash),
+                    error_code: None,
+                    message: None,
+                };
+                if info.validate_safe_integers().is_ok() {
+                    info
+                } else {
+                    SaveSlotInfo {
+                        slot: info.slot,
+                        status: SaveSlotStatus::Error,
+                        exists: true,
+                        city_id: info.city_id,
+                        revision: None,
+                        tick: None,
+                        saved_at_unix_ms: None,
+                        schema_version: info.schema_version,
+                        engine_rules_version: info.engine_rules_version,
+                        game_data_hash: info.game_data_hash,
+                        error_code: Some(IpcErrorCode::UnsafeIntegerRange),
+                        message: Some("存档中的整数超出跨 IPC 安全范围".into()),
+                    }
+                }
+            }
+            Err(SaveRepoError::NotFound) => SaveSlotInfo {
+                slot: slot.into(),
+                status: SaveSlotStatus::Empty,
+                exists: false,
+                city_id: None,
+                revision: None,
+                tick: None,
+                saved_at_unix_ms: None,
+                schema_version: None,
+                engine_rules_version: None,
+                game_data_hash: None,
+                error_code: None,
+                message: None,
+            },
+            Err(error) => {
+                let (status, code, exists) = save_error_status(&error);
+                SaveSlotInfo {
+                    slot: slot.into(),
+                    status,
+                    exists,
+                    city_id: None,
+                    revision: None,
+                    tick: None,
+                    saved_at_unix_ms: None,
+                    schema_version: None,
+                    engine_rules_version: None,
+                    game_data_hash: None,
+                    error_code: Some(code),
+                    message: Some(error.user_message().into()),
+                }
+            }
+        }
+    }
+
+    /// 先完整恢复独立引擎，再切换当前城市。失败路径不会修改当前引擎。
+    pub fn load_game(
+        &mut self,
+        slot: &str,
+        display_version: &str,
+    ) -> Result<LoadGameOutcome, IpcError> {
+        let save = self
+            .save_repository
+            .load(slot)
+            .map_err(|error| map_save_repo_error(&error))?;
+        let revision = check_safe_u64(save.header.revision)?;
+        let saved_at_unix_ms = check_safe_u64(save.metadata.updated_at)?;
+        let hud = save.engine.hud_snapshot();
+        let tick = check_safe_u64(hud.tick)?;
+        let city_id = save.header.city_id.clone();
+        let speed = hud.speed;
+
+        // 这些校验发生在 replace_city 之前，保证 IPC 表示失败时旧城仍然完整可用。
+        let preview = save.engine.full_snapshot(display_version);
+        preview.validate_safe_integers()?;
+
+        self.engine.replace_city(save.engine);
+        self.scheduler.set_speed(speed);
+
+        let snapshot = self.full_snapshot(display_version)?;
+        let frame = StateFrame {
+            city_epoch: snapshot.city_epoch,
+            state_seq: snapshot.state_seq,
+            hud: snapshot.hud.clone(),
+            dirty_tiles: snapshot.tiles.clone(),
+            overlay_rev: snapshot.overlay_rev,
+        };
+        frame.validate_safe_integers()?;
+        let response = LoadGameResponse {
+            slot: slot.into(),
+            city_id,
+            revision,
+            tick,
+            saved_at_unix_ms,
+            snapshot,
+        };
+        response.validate_safe_integers()?;
+        Ok(LoadGameOutcome { response, frame })
     }
 
     /// 编码当前状态为存档 payload（浏览器模式落盘用；桌面端 0.0.6.0 存档复用同一编码）。
@@ -298,6 +586,7 @@ pub fn validate_subscription_id(subscription_id: u64) -> Result<u64, IpcError> {
 mod tests {
     use super::*;
     use sim_protocol::types::{BendDirection, CommandErrorCode, TileCoord};
+    use std::fs;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::Arc;
 
@@ -602,5 +891,61 @@ mod tests {
         assert_eq!(frame.hud.speed, SimSpeed::Paused);
         handle.advance_ms(10_000);
         assert_eq!(service.poll_ticks_due(), 0);
+    }
+
+    #[test]
+    fn save_load_round_trip_and_failed_load_preserve_city_state() {
+        let root = std::env::temp_dir().join(format!(
+            "gecheng-service-save-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mut service = SimService::new_with_repository(
+            DEFAULT_CITY_SEED,
+            "service-save",
+            LocalSaveRepository::new(&root),
+        )
+        .unwrap();
+
+        service.dispatch(road(4, 4)).unwrap();
+        let saved = service
+            .save_game(DEFAULT_SAVE_SLOT, "0.0.6.0", 1_800_000_000_000)
+            .unwrap();
+        assert_eq!(saved.slot, DEFAULT_SAVE_SLOT);
+        assert_eq!(saved.revision, 1);
+        assert_eq!(saved.saved_at_unix_ms, 1_800_000_000_000);
+        let committed = fs::read(root.join("slot-1.simsave")).unwrap();
+
+        let ready = service.save_slot_info(DEFAULT_SAVE_SLOT);
+        assert_eq!(ready.status, SaveSlotStatus::Ready);
+        assert!(ready.exists);
+        assert_eq!(ready.revision, Some(1));
+        assert_eq!(ready.tick, Some(saved.tick));
+
+        service.dispatch(road(5, 4)).unwrap();
+        let before_failed_load = service.full_snapshot("test").unwrap();
+        fs::write(root.join("slot-1.simsave"), b"truncated").unwrap();
+        let error = service
+            .load_game(DEFAULT_SAVE_SLOT, "0.0.6.0")
+            .expect_err("损坏存档应失败");
+        assert_eq!(error.code, IpcErrorCode::SaveCorrupted);
+        assert_eq!(error.message, "存档已损坏，无法读取");
+        assert_eq!(service.full_snapshot("test").unwrap(), before_failed_load);
+
+        fs::write(root.join("slot-1.simsave"), committed).unwrap();
+        let before_epoch = service.engine().city_epoch();
+        let loaded = service
+            .load_game(DEFAULT_SAVE_SLOT, "0.0.6.0")
+            .expect("有效存档应成功恢复");
+        assert_eq!(loaded.response.revision, 1);
+        assert_eq!(loaded.response.snapshot.city_epoch, before_epoch + 1);
+        assert_eq!(loaded.response.snapshot.state_seq, 0);
+        assert_eq!(loaded.frame.city_epoch, before_epoch + 1);
+        assert_eq!(loaded.frame.dirty_tiles.len(), TILE_COUNT);
+
+        let _ = fs::remove_dir_all(root);
     }
 }
