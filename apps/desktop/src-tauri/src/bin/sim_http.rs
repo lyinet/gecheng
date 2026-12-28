@@ -673,6 +673,28 @@ mod tests {
     }
 
     #[test]
+    fn all_overlay_layers_are_binary_http_responses_matching_the_service() {
+        let state = ServerState {
+            service: Mutex::new(SimService::new(DEFAULT_CITY_SEED, "http-overlay").unwrap()),
+            frames: Mutex::new(VecDeque::new()),
+        };
+        for (wire_layer, layer) in [
+            ("power", OverlayLayer::Power),
+            ("water", OverlayLayer::Water),
+            ("pollution", OverlayLayer::Pollution),
+            ("land_value", OverlayLayer::LandValue),
+        ] {
+            let expected = state.service.lock().unwrap().get_overlay(layer).unwrap();
+            let input = serde_json::to_vec(&json!({"layer": wire_layer})).unwrap();
+            let (headers, body) = request(&state, "/api/sim_get_overlay", &input);
+            assert!(headers.starts_with("HTTP/1.1 200"));
+            assert!(headers.contains("Content-Type: application/octet-stream"));
+            assert!(headers.contains("Content-Length: 4108\r\n"));
+            assert_eq!(body, expected);
+        }
+    }
+
+    #[test]
     fn park_charge_is_immediate_but_hud_inspection_and_overlays_change_at_day_end() {
         let state = district(&[(2, "residential")]);
         let snapshot = || post(&state, "/api/sim_get_full_snapshot", json!({}));

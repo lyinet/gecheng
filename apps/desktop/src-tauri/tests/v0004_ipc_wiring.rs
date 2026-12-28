@@ -62,14 +62,24 @@ fn packaged_command_wiring_reaches_sim_state() {
     assert_eq!(inspection.get("water"), Some(&Value::Null));
     let err = invoke_raw(&webview, "sim_inspect_tile", json!({ "index": -1 })).unwrap_err();
     assert_eq!(err["code"], "invalid_argument");
-    for layer in ["power", "water"] {
+    let city_epoch = snapshot["city_epoch"].as_u64().unwrap() as u32;
+    let state_seq = snapshot["state_seq"].as_u64().unwrap();
+    for layer in ["power", "water", "pollution", "land_value"] {
         let overlay = invoke_raw(&webview, "sim_get_overlay", json!({ "layer": layer })).unwrap();
         let InvokeResponseBody::Raw(bytes) = overlay else {
             panic!("图层应通过原始二进制响应返回");
         };
         assert_eq!(bytes.len(), 4108);
-        assert_eq!(&bytes[..4], &1u32.to_le_bytes());
-        assert!(bytes[4..].iter().all(|&byte| byte == 0));
+        assert_eq!(&bytes[..4], &city_epoch.to_le_bytes());
+        match layer {
+            "power" | "water" => {
+                assert!(bytes[4..].iter().all(|&byte| byte == 0));
+            }
+            "pollution" | "land_value" => {
+                assert_eq!(&bytes[4..12], &state_seq.to_le_bytes());
+            }
+            _ => unreachable!(),
+        }
     }
 
     // 顶栏倍速
