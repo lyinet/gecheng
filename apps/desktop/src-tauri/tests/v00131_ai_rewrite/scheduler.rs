@@ -36,7 +36,7 @@ fn published() -> (Arc<Mutex<SimService>>, BuzzTask) {
     (service, task)
 }
 
-fn response(task: &BuzzTask) -> Value {
+pub(super) fn response(task: &BuzzTask) -> Value {
     let headlines: Vec<_> = task
         .candidates
         .iter()

@@ -50,6 +50,24 @@ impl SimService {
         first_council().0
     }
 
+    pub(crate) fn proposal_effects_for_test(
+        &self,
+        id: u64,
+    ) -> (Vec<ProposalEffect>, Vec<ProposalEffect>) {
+        let entry = &self.proposals.pending[&id];
+        (entry.effects_a.clone(), entry.effects_b.clone())
+    }
+
+    pub(crate) fn council_with_expiry_for_test() -> (Self, impl Fn(&mut Self)) {
+        let (service, clock) = first_council();
+        (service, move |sim: &mut Self| {
+            sim.advance_ticks(MONTH_TICKS).unwrap();
+            assert!(sim.proposal_status().pending.is_some());
+            clock.elapse(SHELVE_RUNNING_MS);
+            sim.advance_ticks(0).unwrap();
+        })
+    }
+
     pub(crate) fn publish_first_buzz_month_for_test(&mut self) {
         // 仓库服务使用实际时钟，直接推进到首个月结，不等待节拍。
         self.proposals.profitable = true;

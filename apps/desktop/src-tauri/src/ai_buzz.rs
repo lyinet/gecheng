@@ -1,13 +1,14 @@
-//! 自动舆情的进程内滚动配额与热搜调度。节拍线程只领取任务，不读配置或等待网络。
+//! 热搜与提案改写共用进程内滚动配额。节拍线程只领取任务，不读配置或等待网络。
 
 use std::collections::VecDeque;
+use std::future::Future;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Instant;
 
-use crate::ai_rewrite::{rewrite_headlines, RewriteSource};
+use crate::ai_rewrite::{rewrite_headlines, rewrite_proposal, RewriteResult, RewriteSource};
 use crate::ai_secrets::AiSecretsStore;
-use crate::service::{BuzzTask, SimService};
+use crate::service::{BuzzTask, ProposalRewriteTask, SimService};
 
 const WINDOW_MS: u64 = 3_600_000;
 const MAX_CALLS: usize = 15;
@@ -67,7 +68,7 @@ impl BuzzScheduler {
         }
     }
 
-    /// 两端均在 pump 解锁后调用。服务正忙或上期未完成时，留到下次节拍再取最新一期。
+    /// 两端均在 pump 解锁后调用。服务或后台线程正忙时，留到下次节拍再领取。
     pub fn dispatch<S: Send + Sync + 'static>(
         &mut self,
         state: &Arc<S>,
@@ -80,13 +81,15 @@ impl BuzzScheduler {
         {
             return;
         }
-        let Some(task) = service(state)
-            .try_lock()
-            .ok()
-            .and_then(|mut sim| sim.take_buzz_task())
-        else {
-            return;
+        let (buzz, proposal) = {
+            let Ok(mut sim) = service(state).try_lock() else {
+                return;
+            };
+            (sim.take_buzz_task(), sim.take_proposal_task())
         };
+        if buzz.is_none() && proposal.is_none() {
+            return;
+        }
         let state = Arc::clone(state);
         let store = Arc::clone(&self.store);
         let window = Arc::clone(&self.window);
@@ -99,7 +102,15 @@ impl BuzzScheduler {
                 else {
                     return;
                 };
-                runtime.block_on(process_buzz(service(&state), task, store, &window));
+                runtime.block_on(async {
+                    let sim = service(&state);
+                    if let Some(task) = buzz {
+                        process_buzz(sim, task, Arc::clone(&store), &window).await;
+                    }
+                    if let Some(task) = proposal {
+                        process_proposal(sim, task, store, &window).await;
+                    }
+                });
             })
             .ok();
     }
@@ -111,26 +122,66 @@ pub(crate) async fn process_buzz(
     store: Arc<AiSecretsStore>,
     window: &BuzzWindow,
 ) {
-    let Ok((view, _)) = store.load_view() else {
+    if task.candidates.len() < 2 {
+        return;
+    }
+    let request = rewrite_headlines(store.clone(), &task.candidates, Some(&task.city_id));
+    let Some(result) = admitted_rewrite(&store, window, request).await else {
         return;
     };
+    if let Ok(mut sim) = service.lock() {
+        sim.apply_buzz_rewrite(&task, result);
+    }
+}
+
+pub(crate) async fn process_proposal(
+    service: &Mutex<SimService>,
+    task: ProposalRewriteTask,
+    store: Arc<AiSecretsStore>,
+    window: &BuzzWindow,
+) {
+    if !task
+        .candidates
+        .iter()
+        .any(|item| item.template_id == task.selected_template_id)
+    {
+        return;
+    }
+    let request = rewrite_proposal(
+        store.clone(),
+        &task.candidates,
+        &task.selected_template_id,
+        Some(&task.city_id),
+    );
+    let Some(result) = admitted_rewrite(&store, window, request).await else {
+        return;
+    };
+    if let Ok(mut sim) = service.lock() {
+        sim.apply_proposal_rewrite(&task, result);
+    }
+}
+
+// 每个请求独立检查配额，通过后才轮询请求。只有未发出的本地回退可撤销预留。
+async fn admitted_rewrite<T>(
+    store: &AiSecretsStore,
+    window: &BuzzWindow,
+    request: impl Future<Output = RewriteResult<T>>,
+) -> Option<RewriteResult<T>> {
+    let (view, _) = store.load_view().ok()?;
     let config = view.config;
     if !view.key_configured
         || !config.enabled
         || config.daily_limit == 0
         || config.base_url.trim().is_empty()
         || config.model.trim().is_empty()
-        || task.candidates.len() < 2
     {
-        return;
+        return None;
     }
-    let Ok(usage) = store.quota.usage_today(config.daily_limit) else {
-        return;
-    };
+    let usage = store.quota.usage_today(config.daily_limit).ok()?;
     if u64::from(usage.used_today) >= u64::from(config.daily_limit) || !window.admit() {
-        return;
+        return None;
     }
-    let result = rewrite_headlines(store.clone(), &task.candidates, Some(&task.city_id)).await;
+    let result = request.await;
     if result.source != RewriteSource::Remote {
         if store
             .quota
@@ -139,11 +190,9 @@ pub(crate) async fn process_buzz(
         {
             window.cancel_unsent();
         }
-        return;
+        return None;
     }
-    if let Ok(mut sim) = service.lock() {
-        sim.apply_buzz_rewrite(&task, result);
-    }
+    Some(result)
 }
 
 #[cfg(all(test, debug_assertions))]
@@ -151,6 +200,17 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::mpsc;
+
+    impl BuzzScheduler {
+        pub(crate) async fn finish_for_test(self) -> Arc<BuzzWindow> {
+            let worker = self.worker.unwrap();
+            // 本地响应服务也在测试运行时上，等待工作线程时需让它继续处理请求。
+            tokio::task::spawn_blocking(move || worker.join().unwrap())
+                .await
+                .unwrap();
+            self.window
+        }
+    }
 
     #[test]
     fn cancelling_an_unsent_call_preserves_earlier_expiry_times() {
@@ -193,5 +253,6 @@ mod tests {
         scheduler.dispatch(&service, |sim| sim);
         assert!(scheduler.worker.is_none());
         assert!(service.lock().unwrap().take_buzz_task().is_none());
+        assert!(service.lock().unwrap().take_proposal_task().is_none());
     }
 }

@@ -17,6 +17,8 @@ use crate::ai_rewrite::{
 
 const CITY: &str = "river";
 
+#[path = "proposal_scheduler.rs"]
+mod proposal_scheduler;
 #[path = "scheduler.rs"]
 mod scheduler;
 

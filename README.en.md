@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://github.com/lyinet/gecheng/blob/main/LICENSE"><img alt="License MIT" src="https://img.shields.io/badge/license-MIT-green.svg"></a>
   <a href="VERSION"><img alt="Package version 0.0.1.0" src="https://img.shields.io/badge/package-0.0.1.0-blue.svg"></a>
-  <a href="docs/roadmap.md"><img alt="0.0.13.1 in development, slice 2 complete" src="https://img.shields.io/badge/development-0.0.13.1%20slice%202%20done-teal.svg"></a>
+  <a href="docs/roadmap.md"><img alt="0.0.13.1 in development, slice 3 complete" src="https://img.shields.io/badge/development-0.0.13.1%20slice%203%20done-teal.svg"></a>
   <img alt="Platform macOS arm64" src="https://img.shields.io/badge/platform-macOS%20arm64-lightgrey.svg">
   <img alt="Tauri 2" src="https://img.shields.io/badge/Tauri-2-24C8DB.svg">
   <img alt="Rust" src="https://img.shields.io/badge/Rust-1.100.1-dea584.svg">
@@ -19,7 +19,7 @@
 
 Gecheng is a lightweight city builder for macOS. Lay roads, zone districts and connect utilities on a 64×64 map to give residents homes and jobs. At the end of each month, review the budget and use the pollution and land value layers to find neighborhoods that need attention.
 
-> **0.0.13.1 is in development. Slice 2 is complete.** B6 limits automatic buzz generation to 15 remote calls in any rolling hour. The desktop and sim_http shells rewrite trending headlines in the background without blocking simulation ticks. When you switch cities or load a save, both shells use `city_epoch` to discard late results. Proposal rewrites will be integrated in a later slice.
+> **0.0.13.1 is in development. Slice 3 is complete.** The desktop and `sim_http` shells now rewrite proposals and trending headlines in the background without blocking simulation ticks. In each shell, both kinds of rewrites share a single-flight scheduler and the B6 limit of 15 remote calls per rolling hour. Only one request can be in flight at a time. When headlines accompany a proposal, the two remote calls each count separately toward B6.
 >
 > **[0.0.13.0 Language model gateway and online city advisor](docs/ipc-v0.0.13.0.md) is complete and playable from source.** Open Settings → AI Model to choose a provider or enter a custom endpoint. Save your API key, test the connection to see its latency, check today’s usage or clear the key in one click.
 > Once your city reaches 100 residents at month-end (MS1), open the AI Advisor and ask a question in your own words. The advisor uses your configured model. If a request fails, it quietly falls back to local rules and shows the specific reason, such as an authentication failure or a timeout, in the mode badge.
@@ -60,7 +60,7 @@ The [full roadmap](docs/roadmap.md) includes acceptance criteria for each milest
 | Subsystems | 0.0.1.0–0.0.10.0 | ✅ Implemented | Commerce, industry, jobs, utilities, finance, environment, happiness, multiple-slot manual save/load, autosave, corrupt-save recovery, the launch lobby, preset maps, heatmaps, alerts, the starter checklist, population milestones and AI buildings. |
 | AI city advisor (local rules) | [0.0.11.0](docs/ipc-v0.0.11.0.md) | ✅ Complete | Local diagnostic rules A01–A20, financial draft previews and single-use confirmation, command replay, tile highlights and camera movement. |
 | Trending topics and council proposals (local templates) | [0.0.12.0](docs/ipc-v0.0.12.0.md) | ✅ Done | 12 proposal templates, 44 headline templates, current and past issues, two-option votes, automatic shelving, temporary policies, saves and replay. |
-| Language models | [0.0.13.0](docs/ipc-v0.0.13.0.md)–0.0.13.1 | ✅ 0.0.13.0 complete, 0.0.13.1 in development | OpenAI-compatible gateway, model settings, free-form advisor questions, fallback to local rules, daily request limits and per-city token budgets. Slice 2 adds background headline rewrites and uses `city_epoch` to discard late results. B6 caps automatic buzz generation at 15 remote calls per rolling hour. Proposal integration is pending. |
+| Language models | [0.0.13.0](docs/ipc-v0.0.13.0.md)–0.0.13.1 | ✅ 0.0.13.0 complete, 0.0.13.1 in development (slice 3 complete) | OpenAI-compatible gateway, model settings, free-form advisor questions, fallback to local rules, daily request limits and per-city token budgets. The shell updates proposal text only if the result comes from the remote model, `city_epoch` matches, the proposal is still pending and the template ID matches the local selection. It discards replies that arrive after a city switch, a save load, a vote or automatic shelving. |
 | Polish & playtest prep | 0.0.14.0–0.0.14.2 | Planned | Local playtest stats, diagnostic exports, balance, visuals and controls |
 | MVP test release | 0.1.0.0 | Planned | Distribute a macOS arm64 installer to early testers once all checks pass |
 

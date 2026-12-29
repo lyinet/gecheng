@@ -1,7 +1,7 @@
 //! 议会和热搜只存在于当前城市会话。只有表决和自动搁置经过内核提交。
 
 use super::{DispatchOutcome, SimService};
-use crate::ai_rewrite::{Headline, RewriteResult, RewriteSource};
+use crate::ai_rewrite::{Headline, Proposal, RewriteResult, RewriteSource};
 use sim_core::SimEngine;
 use sim_protocol::types::CommandErrorCode;
 use sim_protocol::{
@@ -28,6 +28,14 @@ pub(crate) struct BuzzTask {
     pub(crate) candidates: Vec<Headline>,
 }
 
+pub(crate) struct ProposalRewriteTask {
+    pub(crate) city_epoch: u32,
+    pub(crate) proposal_id: u64,
+    pub(crate) selected_template_id: String,
+    pub(crate) city_id: String,
+    pub(crate) candidates: Vec<Proposal>,
+}
+
 fn buzz_headlines(items: &[Headline]) -> Option<BuzzHeadlines> {
     match items {
         [a, b] => Some(BuzzHeadlines::Two([a.text.clone(), b.text.clone()])),
@@ -43,6 +51,7 @@ fn buzz_headlines(items: &[Headline]) -> Option<BuzzHeadlines> {
 struct Entry {
     city_epoch: u32,
     card: PendingProposal,
+    undispatched_proposal: Option<Vec<Proposal>>,
     template_version: u8,
     effects_a: Vec<ProposalEffect>,
     effects_b: Vec<ProposalEffect>,
@@ -165,8 +174,9 @@ impl ProposalScheduler {
         };
         let mut issued = false;
         if ready {
-            let candidate = [5, 1].into_iter().find_map(|limit| {
-                data.proposal_templates
+            let selection = [5, 1].into_iter().find_map(|limit| {
+                let candidates: Vec<_> = data
+                    .proposal_templates
                     .iter()
                     .filter(|template| triggers.contains(&template.trigger.as_str()))
                     .filter(|template| {
@@ -177,9 +187,14 @@ impl ProposalScheduler {
                             .take(limit)
                             .any(|past| past.template_id == template.template_id)
                     })
-                    .min_by_key(|template| rank(state.proposal_seq, &template.template_id))
+                    .collect();
+                let selected = candidates
+                    .iter()
+                    .copied()
+                    .min_by_key(|template| rank(state.proposal_seq, &template.template_id))?;
+                Some((selected, candidates))
             });
-            if let Some(template) = candidate {
+            if let Some((template, candidates)) = selection {
                 let proposal_id = check_safe_u64(state.proposal_seq.saturating_add(1))?;
                 let card = PendingProposal {
                     proposal_id,
@@ -191,11 +206,23 @@ impl ProposalScheduler {
                     effects_a: Vec::new(),
                     effects_b: Vec::new(),
                 };
+                // 保留本轮排重后的数据表顺序，所有文案都用登记时的城市数据填充。
+                let candidates = candidates
+                    .into_iter()
+                    .map(|item| Proposal {
+                        template_id: item.template_id.clone(),
+                        title: fill(&item.topic),
+                        background: String::new(),
+                        option_a: fill(&item.option_a.text),
+                        option_b: fill(&item.option_b.text),
+                    })
+                    .collect();
                 self.pending.insert(
                     proposal_id,
                     Entry {
                         city_epoch: engine.city_epoch(),
                         card,
+                        undispatched_proposal: Some(candidates),
                         template_version: 1,
                         effects_a: template.option_a.effects.clone(),
                         effects_b: template.option_b.effects.clone(),
@@ -331,6 +358,43 @@ impl SimService {
         if let Some(headlines) = buzz_headlines(&result.value) {
             issue.headlines = headlines;
         }
+    }
+
+    pub(crate) fn take_proposal_task(&mut self) -> Option<ProposalRewriteTask> {
+        // 同时最多一张待处理卡。表决或搁置会连同未领取的任务一起移除。
+        let entry = self.proposals.pending.values_mut().next()?;
+        let candidates = entry.undispatched_proposal.take()?;
+        Some(ProposalRewriteTask {
+            city_epoch: entry.city_epoch,
+            proposal_id: entry.card.proposal_id,
+            selected_template_id: entry.card.template_id.clone(),
+            candidates,
+            // 切城和读档都会重建调度器，领取时与热搜使用同一城市标识。
+            city_id: self.ai_city_id(),
+        })
+    }
+
+    pub(crate) fn apply_proposal_rewrite(
+        &mut self,
+        task: &ProposalRewriteTask,
+        result: RewriteResult<Option<Proposal>>,
+    ) {
+        if result.source != RewriteSource::Remote || self.ai_city_epoch() != task.city_epoch {
+            return;
+        }
+        let Some(proposal) = result.value else {
+            return;
+        };
+        let Some(entry) = self.proposals.pending.get_mut(&task.proposal_id) else {
+            return;
+        };
+        // 文案必须与本地效果所属的模板一致，不能跟随模型切换模板。
+        if entry.city_epoch != task.city_epoch || entry.card.template_id != proposal.template_id {
+            return;
+        }
+        entry.card.topic = proposal.title;
+        entry.card.option_a = proposal.option_a;
+        entry.card.option_b = proposal.option_b;
     }
 
     pub fn proposal_status(&self) -> ProposalStatus {
