@@ -69,7 +69,7 @@ fn config_view_exposes_only_key_presence() {
 
 #[test]
 fn update_request_redacts_the_key_in_debug_output() {
-    let key = "sk-protocol-redaction-test";
+    let key = "demo-token-value";
     let request = AiConfigUpdateRequest {
         config: AiProviderConfig::default(),
         api_key: Some(key.into()),

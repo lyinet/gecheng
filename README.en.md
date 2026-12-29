@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://github.com/lyinet/gecheng/blob/main/LICENSE"><img alt="License MIT" src="https://img.shields.io/badge/license-MIT-green.svg"></a>
   <a href="VERSION"><img alt="Package version 0.0.1.0" src="https://img.shields.io/badge/package-0.0.1.0-blue.svg"></a>
-  <a href="docs/roadmap.md"><img alt="Development progress 0.0.12.0 done" src="https://img.shields.io/badge/development-0.0.12.0%20done-teal.svg"></a>
+  <a href="docs/roadmap.md"><img alt="Development progress 0.0.13.0 done" src="https://img.shields.io/badge/development-0.0.13.0%20done-teal.svg"></a>
   <img alt="Platform macOS arm64" src="https://img.shields.io/badge/platform-macOS%20arm64-lightgrey.svg">
   <img alt="Tauri 2" src="https://img.shields.io/badge/Tauri-2-24C8DB.svg">
   <img alt="Rust" src="https://img.shields.io/badge/Rust-1.100.1-dea584.svg">
@@ -19,7 +19,8 @@
 
 Gecheng is a lightweight city builder for macOS. Lay roads, zone districts and connect utilities on a 64×64 map to give residents homes and jobs. At the end of each month, review the budget and use the pollution and land value layers to find neighborhoods that need attention.
 
-> **[0.0.12.0 Trending topics and council proposals (local templates)](docs/ipc-v0.0.12.0.md) is complete and playable from source.** Open Citizen Opinion to see what residents are talking about. After your first profitable month, select Council Proposals in the top bar to compare two options. Vote now or choose Discuss Later.
+> **[0.0.13.0 Language model gateway and online city advisor](docs/ipc-v0.0.13.0.md) is complete and playable from source.** Open Settings → AI Model to choose a provider or enter a custom endpoint. Save your API key, test the connection to see its latency, check today’s usage or clear the key in one click.
+> Once your city reaches 100 residents at month-end (MS1), open the AI Advisor and ask a question in your own words. The advisor uses your configured model. If a request fails, it quietly falls back to local rules and shows the specific reason, such as an authentication failure or a timeout, in the mode badge.
 >
 > No installer has been released yet. The package version in [`VERSION`](VERSION) remains `0.0.1.0`.
 
@@ -42,6 +43,7 @@ Status reflects the current source tree. To see why a home hasn't upgraded, open
 | AI automated factories | Unlock at 800 residents. Each operating factory adds 10 jobs and displaces up to 60 industrial jobs. Compare raw industrial jobs, displaced jobs and effective citywide jobs with unemployment in the inspector. | ✅ Implemented |
 | AI city advisor | [`0.0.11.0`](docs/ipc-v0.0.11.0.md) After reaching MS1, click “AI 顾问”. The right-hand drawer shows the “本地规则模式” (local rules) badge and three preset questions about bottlenecks, taxes and cash flow, or expansion sites. Each answer includes up to three action cards. Compare current and proposed tax rates and utility funding, then confirm or ignore each draft. A draft can take effect only once. It expires after 3 game months (900 ticks) or becomes invalid when you switch cities. Click “定位查看” to fly to a recommended site (cyan outline) or an alert hotspot (orange-red outline). You can switch or clear highlights and keep them visible over heatmaps. | ✅ Complete |
 | Trending topics and council proposals | [`0.0.12.0`](docs/ipc-v0.0.12.0.md) Each issue in Citizen Opinion features two or three local headlines. A badge and a three-second notice announce new proposals. After a vote, the top bar immediately shows active policies and the months remaining. Loading a save restores active policies and discards pending proposals. | ✅ Done |
+| Free-form advisor questions | [`0.0.13.0`](docs/ipc-v0.0.13.0.md) Ask questions such as “How can I improve the power supply?” The advisor uses local rules if no model is configured. Online requests have an eight-second deadline. Switching cities or loading a save discards answers from the previous session. | ✅ Done |
 | Saves | [`0.0.7.0`](docs/ipc-v0.0.7.0.md) provides three manual slots, `slot-1..slot-3`, autosaves every five minutes, skips unchanged progress and keeps up to five autosaves. A corrupt save offers an explicit “Restore latest autosave” fallback, and unsaved progress triggers close confirmation. The [`0.0.6.0`](docs/ipc-v0.0.6.0.md) single-slot interface remains compatible. | ✅ Implemented |
 
 Design goals include offline play, zero telemetry and an installer under 25 MB. The city uses a fixed isometric view and procedurally generated buildings.
@@ -56,7 +58,7 @@ The [full roadmap](docs/roadmap.md) includes acceptance criteria for each milest
 | Subsystems | 0.0.1.0–0.0.10.0 | ✅ Implemented | Commerce, industry, jobs, utilities, finance, environment, happiness, multiple-slot manual save/load, autosave, corrupt-save recovery, the launch lobby, preset maps, heatmaps, alerts, the starter checklist, population milestones and AI buildings. |
 | AI city advisor (local rules) | [0.0.11.0](docs/ipc-v0.0.11.0.md) | ✅ Complete | Local diagnostic rules A01–A20, financial draft previews and single-use confirmation, command replay, tile highlights and camera movement. |
 | Trending topics and council proposals (local templates) | [0.0.12.0](docs/ipc-v0.0.12.0.md) | ✅ Done | 12 proposal templates, 44 headline templates, current and past issues, two-option votes, automatic shelving, temporary policies, saves and replay. |
-| Language models | 0.0.13.0–0.0.13.1 | In progress (Slice 1 added protocol types and a local key file with mode 0600. Slice 2 added an OpenAI-compatible gateway with an 8-second timeout for fallback to local rules. Slice 3 added an API for free-form advisor questions, city epoch isolation, daily request limits and per-city token budgets. Slice 4 adds an AI Model settings page where players can view and save the configuration, test the connection and clear the API key. Slice 5 adds a free-question input and submit state to the advisor drawer, shows the large-model or precise fallback badge, and drops in-flight answers after a city switch or save load.) | Optional OpenAI-compatible endpoints with a local template fallback |
+| Language models | [0.0.13.0](docs/ipc-v0.0.13.0.md)–0.0.13.1 | ✅ 0.0.13.0 complete, 0.0.13.1 planned | OpenAI-compatible gateway, model settings, free-form advisor questions, fallback to local rules, daily request limits and per-city token budgets. |
 | Polish & playtest prep | 0.0.14.0–0.0.14.2 | Planned | Local playtest stats, diagnostic exports, balance, visuals and controls |
 | MVP test release | 0.1.0.0 | Planned | Distribute a macOS arm64 installer to early testers once all checks pass |
 
@@ -80,7 +82,7 @@ flowchart LR
     HTTP --> CORE
 ```
 
-See the [architecture](docs/tech-architecture.md), [simulation rules](docs/sim-rules.md) and [project overview](docs/final-plan.md). IPC notes cover [trending topics and council proposals](docs/ipc-v0.0.12.0.md), the [AI city advisor](docs/ipc-v0.0.11.0.md), [population milestones and AI buildings](docs/ipc-v0.0.10.0.md), [heatmaps and alerts](docs/ipc-v0.0.9.0.md), the [launch lobby and preset maps](docs/ipc-v0.0.8.0.md), [multiple slots, autosave and corrupt-save recovery](docs/ipc-v0.0.7.0.md), [single-slot save/load](docs/ipc-v0.0.6.0.md) and [environment and happiness](docs/ipc-v0.0.5.0.md).
+See the [architecture](docs/tech-architecture.md), [simulation rules](docs/sim-rules.md) and [project overview](docs/final-plan.md). IPC notes cover [AI model settings and free-form advisor questions](docs/ipc-v0.0.13.0.md), [trending topics and council proposals](docs/ipc-v0.0.12.0.md), the [AI city advisor](docs/ipc-v0.0.11.0.md), [population milestones and AI buildings](docs/ipc-v0.0.10.0.md), [heatmaps and alerts](docs/ipc-v0.0.9.0.md), the [launch lobby and preset maps](docs/ipc-v0.0.8.0.md), [multiple slots, autosave and corrupt-save recovery](docs/ipc-v0.0.7.0.md), [single-slot save/load](docs/ipc-v0.0.6.0.md) and [environment and happiness](docs/ipc-v0.0.5.0.md).
 
 ## Versioning (four segments, A.B.C.D)
 
@@ -249,9 +251,23 @@ Run just the proposals and citizen opinion suite in Mock mode with the following
 pnpm exec playwright test tests/e2e/specs/v00120-proposals.spec.ts
 ```
 
+### Verification results for 0.0.13.0
+
+| Host check | Result |
+| :--- | :--- |
+| Rust formatting, Clippy and TypeScript type checks | All passed (`cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `pnpm typecheck`) |
+| `cargo test --workspace` | 651 passed across 63 suites, 0 failed |
+| Vitest (`pnpm test:unit`) | 579 passed across 44 files, 0 failed |
+| Full Playwright suite (Mock) | 113 passed, 4 skipped |
+| [Model gateway and advisor suite](tests/e2e/specs/v00130-ai-gateway.spec.ts) (Mock) | 2 passed |
+| Model gateway and advisor suite (Rust core over HTTP) | 6 passed, covering key redaction after saving, connection test usage counts, key removal, model summaries, HTTP 401 and 429, dropped connections, non-JSON responses, timeouts, epoch isolation when switching cities with and without a pending question, and per-city token exhaustion |
+| `pnpm check:full` | Passed (steps 1–11 and F1–F4 all green, zero matches in the full key scan, no diff after regenerating `generated.ts`) |
+
 ### Browser verification with the Rust core
 
 Playwright uses `MockSimBridge` by default and skips tests that require the Rust core. To test against the Rust core, set `SIMCITY_SAVE_DIR` to **the same dedicated test directory** in both terminals. The lobby suite clears saves and resets the city before and after each test. Without this variable, the Rust core run skips `v0080-lobby-maps` and the tests in `v0060-save-load` and `v0070-multi-slot` that require empty slots or damaged files.
+
+Also set `SIMCITY_AI_DIR` to **the same dedicated AI test directory** in both terminals, separate from the save directory. The gateway suite saves and clears a test key and temporarily changes the city quota before restoring the file. Keep these tests away from your regular game data. The suite runs its own local model server, so you can leave personal credentials out of the setup.
 
 Run `pnpm dev:browser` in the first terminal. Wait for the simulation service on port 8787 and Vite on port 1420, then run the following in the second terminal. If you change the kernel port, set the same `SIMCITY_HTTP_PORT` in both terminals.
 
@@ -266,7 +282,8 @@ SIMCITY_BROWSER_HTTP=1 pnpm exec playwright test \
   tests/e2e/specs/v0091-starter-checklist.spec.ts \
   tests/e2e/specs/v00100-milestones-ai.spec.ts \
   tests/e2e/specs/v00110-advisor.spec.ts \
-  tests/e2e/specs/v00120-proposals.spec.ts
+  tests/e2e/specs/v00120-proposals.spec.ts \
+  tests/e2e/specs/v00130-ai-gateway.spec.ts
 ```
 
 Use a dedicated test instance. The environment, heatmaps and alerts, starter checklist, population milestones and AI buildings, AI city advisor, and council proposals and citizen opinion suites reset the local service's city before and after each test. The council save/load tests also write to and clear `slot-1`. The [browser acceptance guide](docs/browser-acceptance.md) covers port settings and manual playtesting.

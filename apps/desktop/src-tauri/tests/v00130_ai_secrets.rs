@@ -15,7 +15,7 @@ use sim_protocol::types::{
     AiConfigUpdateRequest, AiConfigView, AiProviderConfig, AiProviderPreset,
 };
 
-const KEY: &str = "sk-gecheng-local-only-test-130";
+const KEY: &str = "demo-token-value";
 
 struct TestDir(PathBuf);
 
