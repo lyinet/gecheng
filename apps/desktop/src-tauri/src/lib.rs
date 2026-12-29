@@ -10,6 +10,7 @@ use ai_advisor::AiAdvisor;
 pub mod ai_advisor;
 pub mod ai_gateway;
 pub mod ai_quota;
+pub mod ai_rewrite;
 pub mod ai_secrets;
 pub mod autosave;
 pub mod save_repository;

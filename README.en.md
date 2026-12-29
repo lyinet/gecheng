@@ -19,6 +19,8 @@
 
 Gecheng is a lightweight city builder for macOS. Lay roads, zone districts and connect utilities on a 64×64 map to give residents homes and jobs. At the end of each month, review the budget and use the pollution and land value layers to find neighborhoods that need attention.
 
+> **0.0.13.1 is in development.** Slice 1 is complete. The backend can request rewrites of trending headlines and proposal text and parse the responses. Scheduler and UI integration are still pending.
+>
 > **[0.0.13.0 Language model gateway and online city advisor](docs/ipc-v0.0.13.0.md) is complete and playable from source.** Open Settings → AI Model to choose a provider or enter a custom endpoint. Save your API key, test the connection to see its latency, check today’s usage or clear the key in one click.
 > Once your city reaches 100 residents at month-end (MS1), open the AI Advisor and ask a question in your own words. The advisor uses your configured model. If a request fails, it quietly falls back to local rules and shows the specific reason, such as an authentication failure or a timeout, in the mode badge.
 >
@@ -58,7 +60,7 @@ The [full roadmap](docs/roadmap.md) includes acceptance criteria for each milest
 | Subsystems | 0.0.1.0–0.0.10.0 | ✅ Implemented | Commerce, industry, jobs, utilities, finance, environment, happiness, multiple-slot manual save/load, autosave, corrupt-save recovery, the launch lobby, preset maps, heatmaps, alerts, the starter checklist, population milestones and AI buildings. |
 | AI city advisor (local rules) | [0.0.11.0](docs/ipc-v0.0.11.0.md) | ✅ Complete | Local diagnostic rules A01–A20, financial draft previews and single-use confirmation, command replay, tile highlights and camera movement. |
 | Trending topics and council proposals (local templates) | [0.0.12.0](docs/ipc-v0.0.12.0.md) | ✅ Done | 12 proposal templates, 44 headline templates, current and past issues, two-option votes, automatic shelving, temporary policies, saves and replay. |
-| Language models | [0.0.13.0](docs/ipc-v0.0.13.0.md)–0.0.13.1 | ✅ 0.0.13.0 complete, 0.0.13.1 planned | OpenAI-compatible gateway, model settings, free-form advisor questions, fallback to local rules, daily request limits and per-city token budgets. |
+| Language models | [0.0.13.0](docs/ipc-v0.0.13.0.md)–0.0.13.1 | ✅ 0.0.13.0 complete, 0.0.13.1 in development | OpenAI-compatible gateway, model settings, free-form advisor questions, fallback to local rules, daily request limits and per-city token budgets. With slice 1 of 0.0.13.1 complete, the backend can request rewrites of trending headlines and proposal text and parse the responses. |
 | Polish & playtest prep | 0.0.14.0–0.0.14.2 | Planned | Local playtest stats, diagnostic exports, balance, visuals and controls |
 | MVP test release | 0.1.0.0 | Planned | Distribute a macOS arm64 installer to early testers once all checks pass |
 

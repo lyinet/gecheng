@@ -76,6 +76,10 @@ pub struct AiSecretsStore {
 #[path = "../tests/v00130_ai_gateway/smoke.rs"]
 mod v00130_ai_gateway;
 
+#[cfg(all(test, debug_assertions))]
+#[path = "../tests/v00131_ai_rewrite/smoke.rs"]
+mod v00131_ai_rewrite;
+
 impl AiSecretsStore {
     pub fn new(dir: impl Into<PathBuf>) -> Self {
         let dir = dir.into();

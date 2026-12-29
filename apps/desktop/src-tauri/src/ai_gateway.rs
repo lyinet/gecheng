@@ -15,7 +15,8 @@ use tokio::time::{timeout_at, Instant};
 use crate::ai_secrets::AiSecretsStore;
 
 const TIME_LIMIT: Duration = Duration::from_secs(8);
-// 将定时器唤醒、取消在途请求和返回调用方的耗时也留在 8 秒之内。
+const REWRITE_TIME_LIMIT: Duration = Duration::from_secs(10);
+// 将定时器唤醒、取消在途请求和返回调用方的耗时也留在总时限内。
 const RETURN_MARGIN: Duration = Duration::from_millis(50);
 const RETRY_MINIMUM: Duration = Duration::from_secs(3);
 const BODY_LIMIT: usize = 32 * 1024;
@@ -259,20 +260,68 @@ async fn execute<T>(
     validate: fn(Fields<'_>) -> Result<T, AiFallbackReason>,
     city: Option<AdvisorCity<'_>>,
 ) -> Result<T, AiFallbackReason> {
-    let deadline = start + TIME_LIMIT;
+    complete(
+        store,
+        start + TIME_LIMIT,
+        city.as_ref().map(|city| city.id),
+        city.map(|city| city.is_current),
+        matches!(call, Call::Advisor(_)),
+        |model, preset| call.body(model, preset),
+        validate,
+    )
+    .await
+}
+
+pub(crate) async fn rewrite<T>(
+    store: Arc<AiSecretsStore>,
+    start: Instant,
+    system: &'static str,
+    user: &str,
+    city_id: Option<&str>,
+    validate: impl FnOnce(Fields<'_>) -> Result<T, AiFallbackReason>,
+) -> Result<T, AiFallbackReason> {
+    complete(
+        store,
+        start + REWRITE_TIME_LIMIT,
+        city_id,
+        None,
+        false,
+        |model, preset| {
+            // 沿用网关的温度与各预置的 JSON 输出设置。
+            let mut payload = Call::Probe.body(model, preset);
+            payload["messages"] = json!([
+                { "role": "system", "content": system },
+                { "role": "user", "content": user },
+            ]);
+            payload["max_tokens"] = json!(800);
+            payload
+        },
+        validate,
+    )
+    .await
+}
+
+async fn complete<T>(
+    store: Arc<AiSecretsStore>,
+    deadline: Instant,
+    city_id: Option<&str>,
+    is_current: Option<&(dyn Fn() -> bool + Sync)>,
+    mut can_retry: bool,
+    body: impl FnOnce(&str, AiProviderPreset) -> Value,
+    validate: impl FnOnce(Fields<'_>) -> Result<T, AiFallbackReason>,
+) -> Result<T, AiFallbackReason> {
     let cancel_at = deadline - RETURN_MARGIN;
     let operation = async {
         let secrets = Arc::clone(&store);
         let (request, config) = tokio::task::spawn_blocking(move || prepare(&secrets))
             .await
             .map_err(|_| AiFallbackReason::ConnectionFailed)??;
-        let payload = call.body(&config.model, config.preset);
+        let payload = body(&config.model, config.preset);
         let request_chars = serde_json::to_string(&payload)
             .map_err(|_| AiFallbackReason::FormatError)?
             .chars()
             .count() as u64;
         let request = request.json(&payload);
-        let mut can_retry = matches!(call, Call::Advisor(_));
         loop {
             let remaining = cancel_at.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
@@ -281,10 +330,9 @@ async fn execute<T>(
             let attempt = request
                 .try_clone()
                 .ok_or(AiFallbackReason::ConnectionFailed)?;
-            if city.as_ref().is_some_and(|city| !(city.is_current)()) {
+            if is_current.is_some_and(|check| !check()) {
                 return Err(AiFallbackReason::ConnectionFailed);
             }
-            let city_id = city.as_ref().map(|city| city.id);
             store.quota.charge_attempt(city_id, config.daily_limit)?;
             let usage = Attempt {
                 quota: &store.quota,
@@ -396,7 +444,7 @@ fn clean(content: &str) -> String {
 }
 
 // 保留每个字段的原始 JSON，避免 Value 覆盖重复键或混淆 12 与 12.0。
-type Fields<'a> = BTreeMap<String, &'a RawValue>;
+pub(crate) type Fields<'a> = BTreeMap<String, &'a RawValue>;
 
 struct UniqueFields;
 
@@ -418,7 +466,7 @@ impl<'de> Visitor<'de> for UniqueFields {
     }
 }
 
-fn object(text: &str) -> Option<Fields<'_>> {
+pub(crate) fn object(text: &str) -> Option<Fields<'_>> {
     let mut parser = serde_json::Deserializer::from_str(text);
     let fields = parser.deserialize_map(UniqueFields).ok()?;
     parser.end().ok()?;
