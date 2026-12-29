@@ -402,4 +402,30 @@ export type IpcErrorCode = "invalid_argument" | "unsafe_integer_range" | "sim_th
 
 export type IpcError = { code: IpcErrorCode, message: string, };
 
+export type AiProviderPreset = "deepseek" | "qwen" | "doubao" | "gemini" | "custom";
+
+export type AiProviderPresetInfo = { preset: AiProviderPreset, label: string, default_base_url: string, default_model: string, model_editable: boolean, };
+
+export type AiProviderConfig = { enabled: boolean, preset: AiProviderPreset, base_url: string, model: string, daily_limit: number, };
+
+export type AiConfigUpdateRequest = { config: AiProviderConfig, api_key?: string, };
+
+export type AiConfigView = { config: AiProviderConfig, key_configured: boolean, };
+
+export type AiFallbackReason = "not_configured" | "auth_failed" | "daily_quota_exhausted" | "city_quota_exhausted" | "connection_failed" | "timeout" | "format_error";
+
+export type AiConnectionTestResult = { ok: boolean, latency_ms?: number, reason?: AiFallbackReason, };
+
+export type AdvisorFreeQuestionRequest = { question: string, city_epoch: number, };
+
+export type AdvisorFreeQuestionResponse = { city_epoch: number, mode: AdvisorMode, answer: string, fallback_reason?: AiFallbackReason, };
+
+export type AiUsageToday = {
+/**
+ * 本机自然日，格式为 YYYY-MM-DD。
+ */
+date: string, used_today: number, daily_limit: number, };
+
+export type AiCityQuotaStatus = { city_id: string, tokens_used: number, token_limit: number, exhausted: boolean, };
+
 export type ReplayEntry = { tick: number, command_seq: number, command: ReplayCommand, };

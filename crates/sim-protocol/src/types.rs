@@ -2,8 +2,10 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 mod advisor;
+mod ai;
 mod proposal;
 pub use advisor::*;
+pub use ai::*;
 pub use proposal::*;
 
 /// 地图宽度（格）

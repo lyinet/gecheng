@@ -5,6 +5,7 @@
 //! 业务与校验在 `service.rs`（可 `cargo test` 覆盖），这一层只做 Tauri 适配：
 //! 命令注册、托管状态、Channel 广播。
 
+pub mod ai_secrets;
 pub mod autosave;
 pub mod save_repository;
 pub mod service;

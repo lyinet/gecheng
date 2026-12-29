@@ -12,6 +12,11 @@ use sim_protocol::types::{
     AdvisorDraftStatus, AdvisorFinanceActions, AdvisorHighlight, AdvisorHighlightKind, AdvisorMode,
     AdvisorQueryKind, AdvisorResponse, AdvisorRuleHit, AdvisorTaxPatch, ADVISOR_DRAFT_TICKS,
 };
+use sim_protocol::types::{AdvisorFreeQuestionRequest, AdvisorFreeQuestionResponse};
+use sim_protocol::types::{
+    AiCityQuotaStatus, AiConfigUpdateRequest, AiConfigView, AiConnectionTestResult,
+    AiFallbackReason, AiProviderConfig, AiProviderPreset, AiProviderPresetInfo, AiUsageToday,
+};
 use sim_protocol::types::{
     AiMode, BendDirection, BuildingInspection, BuildingPowerInspection, BuildingWaterInspection,
     CommandErrorCode, CommandResult, DeleteSlotResponse, FallbackCandidate, FullSnapshot,
@@ -100,6 +105,17 @@ fn build_generated_ts() -> String {
         CommandResult::decl(),
         IpcErrorCode::decl(),
         IpcError::decl(),
+        AiProviderPreset::decl(),
+        AiProviderPresetInfo::decl(),
+        AiProviderConfig::decl(),
+        AiConfigUpdateRequest::decl(),
+        AiConfigView::decl(),
+        AiFallbackReason::decl(),
+        AiConnectionTestResult::decl(),
+        AdvisorFreeQuestionRequest::decl(),
+        AdvisorFreeQuestionResponse::decl(),
+        AiUsageToday::decl(),
+        AiCityQuotaStatus::decl(),
         ReplayEntry::decl(),
     ];
 
