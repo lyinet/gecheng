@@ -70,6 +70,11 @@ pub struct AiSecretsStore {
     write_lock: Mutex<()>,
 }
 
+// 让网关测试复用私有的密钥文件名和落盘结构。
+#[cfg(all(test, debug_assertions))]
+#[path = "../tests/v00130_ai_gateway/smoke.rs"]
+mod v00130_ai_gateway;
+
 impl AiSecretsStore {
     pub fn new(dir: impl Into<PathBuf>) -> Self {
         Self {

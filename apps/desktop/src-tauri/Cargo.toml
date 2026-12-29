@@ -21,10 +21,12 @@ tauri-build = { version = "2", features = [] }
 sim-core = { path = "../../../crates/sim-core" }
 sim-protocol = { path = "../../../crates/sim-protocol" }
 regex = "1"
+reqwest = { version = "0.12.24", default-features = false, features = ["rustls-tls", "json"] }
 serde.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
 tauri = { version = "2", features = [] }
 thiserror.workspace = true
+tokio = { version = "1", features = ["rt", "time"] }
 
 [dev-dependencies]
 sha2.workspace = true
