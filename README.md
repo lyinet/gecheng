@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://github.com/lyinet/gecheng/blob/main/LICENSE"><img alt="许可证 MIT" src="https://img.shields.io/badge/license-MIT-green.svg"></a>
   <a href="VERSION"><img alt="打包版本 0.0.1.0" src="https://img.shields.io/badge/package-0.0.1.0-blue.svg"></a>
-  <a href="docs/roadmap.md"><img alt="0.0.13.1 开发中，切片 3 已完成" src="https://img.shields.io/badge/development-0.0.13.1%20slice%203%20done-teal.svg"></a>
+  <a href="docs/roadmap.md"><img alt="0.0.13.1 已完成" src="https://img.shields.io/badge/development-0.0.13.1%20complete-teal.svg"></a>
   <img alt="平台 macOS arm64" src="https://img.shields.io/badge/platform-macOS%20arm64-lightgrey.svg">
   <img alt="Tauri 2" src="https://img.shields.io/badge/Tauri-2-24C8DB.svg">
   <img alt="Rust" src="https://img.shields.io/badge/Rust-1.100.1-dea584.svg">
@@ -19,7 +19,7 @@
 
 格城是一款面向 macOS 的轻量城市建造策略游戏。在 64×64 的地图上铺路、划区、接通水电，让居民有房住、有工作。月底核对收支，再用污染和地价图层找出需要改善的街区。
 
-> **0.0.13.1 开发中，切片 3 已完成。** 桌面端与 `sim_http` 壳层均已接入提案和热搜的后台改写，不阻塞模拟节拍。两类改写共用单飞调度器和 B6 额度，同一时间最多一个请求在途，任意连续 1 小时内最多调用远端 15 次。热搜随提案发布时，两次远端调用相互独立，各占 1 个 B6 名额。
+> **0.0.13.1 热搜与提案后台改写已完成。** 桌面端和 `sim_http` 先显示本地文案。打开舆情抽屉或议会卡时立即读取最新内容，面板可见期间会限次补拉改写文案。两个面板都关闭后停止补拉。未配置模型或调用失败时保留本地文案。详见[后台改写接口说明](docs/ipc-v0.0.13.1.md)。
 >
 > **[0.0.13.0 大模型网关与顾问联网](docs/ipc-v0.0.13.0.md)已完成，可以从源码试玩。** 打开「设置」中的「AI 模型」，选择厂商或自定义端点，保存 Key 后即可测试连接、查看延迟和今日用量，也可一键清除 Key。
 > 月结时人口达到 100 人（MS1）后，打开「AI 顾问」自由提问。配置好模型后，顾问会联网回答。调用失败时，顾问会安静回退到本地规则，角标显示「鉴权失败」「超时」等具体原因。
@@ -60,7 +60,7 @@
 | 各子系统 | 0.0.1.0–0.0.10.0 | ✅ 已实现 | 商业与工业、就业、水电、财政、环境、满意度、多槽位手动存读档、自动存档、坏档回退、启动大厅、预设地图、热力图与预警、起步清单、人口里程碑和 AI 建筑 |
 | AI 市政顾问（本地规则版） | [0.0.11.0](docs/ipc-v0.0.11.0.md) | ✅ 已完成 | A01–A20 本地诊断、财政草案预览与单次确认、指令回放、地块高亮与镜头定位 |
 | 市民热搜与议会提案（本地模板版） | [0.0.12.0](docs/ipc-v0.0.12.0.md) | ✅ 已完成 | 12 个提案模板、44 条热搜模板、当期与往期热搜、二选一表决、自动搁置、限时政策、存档与回放 |
-| 接入大模型 | [0.0.13.0](docs/ipc-v0.0.13.0.md)–0.0.13.1 | ✅ 0.0.13.0 已完成，0.0.13.1 开发中（切片 3 已完成） | OpenAI 兼容网关、AI 模型设置、顾问自由提问、本地规则回退、每日次数和单城 Token 额度。仅当改写结果来自远端、`city_epoch` 匹配、提案仍待处理且模板 ID 与本地选定的一致时，壳层才写回提案文案。切城、读档、表决或自动搁置后的迟到结果均丢弃。 |
+| 接入大模型 | [0.0.13.0](docs/ipc-v0.0.13.0.md)–[0.0.13.1](docs/ipc-v0.0.13.1.md) | ✅ 0.0.13.1 已完成 | OpenAI 兼容网关、模型设置、顾问自由提问、本地回退、每日次数与单城 Token 额度。热搜和提案在后台依次改写，共享每滚动 1 小时 15 次的 B6 额度，迟到结果丢弃。 |
 | 打磨与试玩准备 | 0.0.14.0–0.0.14.2 | 规划中 | 本地试玩统计、诊断包、数值校准、画面和操作打磨 |
 | MVP 测试版 | 0.1.0.0 | 规划中 | 通过全部门禁后向首批试玩者分发 macOS arm64 安装包 |
 
@@ -84,7 +84,7 @@ flowchart LR
     HTTP --> CORE
 ```
 
-参阅[技术架构](docs/tech-architecture.md)、[模拟规则](docs/sim-rules.md)和[项目总览](docs/final-plan.md)。接口说明见[AI 模型设置与顾问自由提问](docs/ipc-v0.0.13.0.md)、[市民热搜与议会提案](docs/ipc-v0.0.12.0.md)、[AI 市政顾问](docs/ipc-v0.0.11.0.md)、[人口里程碑与 AI 建筑](docs/ipc-v0.0.10.0.md)、[热力图与预警](docs/ipc-v0.0.9.0.md)、[启动大厅与预设地图](docs/ipc-v0.0.8.0.md)、[多槽位、自动存档与坏档回退](docs/ipc-v0.0.7.0.md)、[单槽位存读档](docs/ipc-v0.0.6.0.md)和[环境与满意度](docs/ipc-v0.0.5.0.md)。
+参阅[技术架构](docs/tech-architecture.md)、[模拟规则](docs/sim-rules.md)和[项目总览](docs/final-plan.md)。接口说明见[热搜与议会提案后台改写](docs/ipc-v0.0.13.1.md)、[AI 模型设置与顾问自由提问](docs/ipc-v0.0.13.0.md)、[市民热搜与议会提案](docs/ipc-v0.0.12.0.md)、[AI 市政顾问](docs/ipc-v0.0.11.0.md)、[人口里程碑与 AI 建筑](docs/ipc-v0.0.10.0.md)、[热力图与预警](docs/ipc-v0.0.9.0.md)、[启动大厅与预设地图](docs/ipc-v0.0.8.0.md)、[多槽位、自动存档与坏档回退](docs/ipc-v0.0.7.0.md)、[单槽位存读档](docs/ipc-v0.0.6.0.md)和[环境与满意度](docs/ipc-v0.0.5.0.md)。
 
 ## 版本号说明（四段式 A.B.C.D）
 

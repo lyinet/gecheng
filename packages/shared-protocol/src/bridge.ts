@@ -154,6 +154,10 @@ export interface SimcityDebugApi {
  * MockSimBridge 测试注入控制器（供 Playwright / Vitest 按需注入预置返回或场景状态）
  */
 export interface MockSimBridgeController {
+  /** 读取当前场景的舆情，供测试在注入改写前记录原文。 */
+  getProposalStatus(): Promise<ProposalStatus>;
+  /** 覆写当前城市的后续舆情查询，传 null 清除覆写。 */
+  setProposalStatusOverride(value: Partial<Pick<ProposalStatus, "pending" | "current_buzz">> | null): void;
   /** 覆写后续一次或多次 dispatch 的返回结果（传入 null 清除覆写） */
   setNextCommandResult(
     override:

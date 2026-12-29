@@ -173,8 +173,8 @@ describe("生效政策与舆情查询", () => {
     const app = readFileSync(new URL("../../apps/desktop/src/App.tsx", import.meta.url), "utf8");
     expect(app.match(/\bproposalStatus\s*\(/g)).toHaveLength(1);
     expect(app).toContain("() => bundle.bridge.proposalStatus()");
-    expect(app.match(/\b(?:opinionController|opinionRef\.current\??)\.(?:onFullSnapshot|refresh)\(/g))
-      .toEqual(["opinionController.refresh(", "opinionController.onFullSnapshot(", "opinionRef.current?.refresh("]);
+    expect(app.match(/\b(?:opinionController|opinionRef\.current\??)\.(?:onFullSnapshot|refresh|setVisible)\(/g))
+      .toEqual(["opinionController.refresh(", "opinionController.onFullSnapshot(", "opinionRef.current?.setVisible("]);
     expect(app).toMatch(/createCouncilController\(\s*\(id, choice\) => bundle\.bridge\.proposalResolve\(id, choice\),\s*\(\) => opinionController\.refresh\(\),/);
     expect(app).toContain("const sameCityResync = fromResync && !force && sync.cityEpoch === snapshot.city_epoch;");
     expect(app).toContain("applyFullSnapshot(snapshot, false, true);");
@@ -183,7 +183,9 @@ describe("生效政策与舆情查询", () => {
     expect(handler).not.toMatch(/proposalStatus|opinionController|opinionRef/);
     expect(handler).toMatch(/if \(!sync\.resyncing\) \{\s*councilController\.onFrame\(frame\.council_pending_id\);/);
     expect(handler.match(/councilController\./g)).toHaveLength(1);
-    expect(app).toContain('if (next === "opinion") void opinionRef.current?.refresh()');
+    expect(app).toContain('const opinionDrawerOpen = drawer === "opinion";');
+    expect(app).toContain("const opinionVisible = lobbyMode === null && (opinionDrawerOpen || council.open);");
+    expect(app).toMatch(/void opinionRef\.current\?\.setVisible\(opinionVisible\);\s*\}, \[opinionVisible\]\);/);
     expect(app).toContain('if (next === "advisor") void advisorRef.current?.refresh()');
   });
 });

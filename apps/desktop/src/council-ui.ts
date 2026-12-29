@@ -55,10 +55,21 @@ export function createCouncilController(
   }
 
   function onPending(pending: CouncilView["pending"]) {
+    const previous = view.pending;
+    if (pending && previous && pending.proposal_id === previous.proposal_id) {
+      if (pending.topic !== previous.topic
+        || pending.option_a !== previous.option_a
+        || pending.option_b !== previous.option_b) {
+        update({ pending });
+      }
+      return;
+    }
+    // 同一城市会话中已离开议会卡的 ID 不再有效，迟到的补拉也不能恢复它。
+    if (pending && announced.has(pending.proposal_id)) return;
     knownId = pending?.proposal_id ?? 0;
-    if (pending?.proposal_id === view.pending?.proposal_id) return;
-    const ended = view.pending ? view.error ?? "该提案已结束。" : null;
-    if (pending && !announced.has(pending.proposal_id)) {
+    if (!pending && !previous) return;
+    const ended = previous ? view.error ?? "该提案已结束。" : null;
+    if (pending) {
       announced.add(pending.proposal_id);
       replace(pending, ended ? `${ended} 新提案待表决。` : "新提案已送达，点击查看。");
     } else {

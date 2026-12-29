@@ -1350,6 +1350,12 @@ export function App() {
     };
   }, [buildInput, dispatchBulldozeRect, highlightActions, isE2e, launchLobby, publishMilestones, refreshHoverPreview, resetBuildInput, selectOverlay, selectTool, showToast, syncDragPreview]);
 
+  // 抽屉和议会卡共享舆情查询，切到其他抽屉或直接关闭时也能停止补拉。
+  const opinionVisible = lobbyMode === null && (opinionDrawerOpen || council.open);
+  useEffect(() => {
+    void opinionRef.current?.setVisible(opinionVisible);
+  }, [opinionVisible]);
+
   const handleResetCamera = () => {
     viewportRef.current?.resetCamera();
   };
@@ -1358,7 +1364,6 @@ export function App() {
     if (next) inspectorRef.current?.clear();
     if (next === "slots") void saveSlotsControllerRef.current?.refresh();
     if (next === "advisor") void advisorRef.current?.refresh();
-    if (next === "opinion") void opinionRef.current?.refresh();
     setDrawer(next);
   };
 

@@ -402,6 +402,10 @@ export class MockSimBridge implements SimBridge {
   private stateSeq = 0;
   private commandSeq = 0;
   private proposalState: "pending" | "resolved" | "empty" = "empty";
+  private proposalStatusOverride: {
+    epoch: number;
+    value: Partial<Pick<ProposalStatus, "pending" | "current_buzz">>;
+  } | null = null;
   private readonly festivalBonuses = {
     a: { type: "HappinessTempBonus", delta: 6, months: 3 },
     b: { type: "HappinessTempBonus", delta: -2, months: 2 },
@@ -442,6 +446,10 @@ export class MockSimBridge implements SimBridge {
     this.tiles = createInitialTiles();
 
     this.controller = {
+      getProposalStatus: () => this.proposalStatus(),
+      setProposalStatusOverride: (value) => {
+        this.proposalStatusOverride = value && { epoch: this.cityEpoch, value: structuredClone(value) };
+      },
       setNextCommandResult: (override) => {
         this.nextOverride = override;
       },
@@ -490,6 +498,7 @@ export class MockSimBridge implements SimBridge {
         this.mapId = "plain";
         this.cityEpoch = resetOpts?.cityEpoch ?? this.cityEpoch + 1;
         this.proposalState = "empty";
+        this.proposalStatusOverride = null;
         this.advisorDrafts.clear();
         this.stateSeq = 0;
         this.commandSeq = 0;
@@ -912,7 +921,7 @@ export class MockSimBridge implements SimBridge {
 
   async proposalStatus(): Promise<ProposalStatus> {
     const hasOpinion = this.proposalState !== "empty";
-    return {
+    const status: ProposalStatus = {
       city_epoch: this.cityEpoch,
       pending: this.proposalState === "pending" ? {
         proposal_id: 1, arrived_tick: 0, template_id: "city_festival",
@@ -929,6 +938,12 @@ export class MockSimBridge implements SimBridge {
         tick: 0, headlines: ["新公园开门迎客", "居民盼增设夜间公交"],
       }] : [],
     };
+    if (this.proposalStatusOverride?.epoch === this.cityEpoch) {
+      const { pending, current_buzz } = this.proposalStatusOverride.value;
+      if (pending !== undefined) status.pending = structuredClone(pending);
+      if (current_buzz !== undefined) status.current_buzz = structuredClone(current_buzz);
+    }
+    return status;
   }
 
   async proposalResolve(...args: [number, "a" | "b"]): Promise<CommandResult> {
@@ -943,6 +958,7 @@ export class MockSimBridge implements SimBridge {
       expires_at_tick: this.hud.tick + bonus.months * 300, proposal_id: args[0],
     };
     this.proposalState = "resolved";
+    if (this.proposalStatusOverride) delete this.proposalStatusOverride.value.pending;
     this.commandSeq = commandId;
     return {
       ok: true, command_id: commandId, city_epoch: this.cityEpoch, state_seq: this.stateSeq,

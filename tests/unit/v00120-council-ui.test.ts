@@ -142,6 +142,30 @@ describe("议会徽标与二选一提案", () => {
     }]);
   });
 
+  it("补拉在途时表决成功，旧查询不能覆盖回执后的状态", async () => {
+    const { opinion, council, state, readStatus, bridge, publish } = setup();
+    // 抽屉保持打开，表决后仍会补拉当期热搜。
+    await opinion.setVisible(true);
+    const old = await bridge.proposalStatus();
+    let release!: (value: typeof old) => void;
+    readStatus.mockReturnValueOnce(new Promise<typeof old>((resolve) => { release = resolve; }));
+    council.open();
+    vi.advanceTimersByTime(2_000);
+    expect(readStatus).toHaveBeenCalledTimes(2);
+    await council.choose("b");
+    expect(state.card).toEqual(EMPTY_COUNCIL_VIEW);
+    const voted = state.opinion.data;
+    expect(voted?.pending).toBeNull();
+    publish.mockClear();
+    release(old);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(state.opinion.data).toBe(voted);
+    await vi.advanceTimersByTimeAsync(9_000);
+    expect(readStatus).toHaveBeenCalledTimes(5);
+    expect(state.card).toEqual(EMPTY_COUNCIL_VIEW);
+    expect(publish).not.toHaveBeenCalled();
+  });
+
   it("同步锁阻止重复表决和收起，提前到达的清空帧与回执合并刷新", async () => {
     const { opinion, council, state, readStatus, resolve } = setup();
     await opinion.onFullSnapshot();
@@ -221,15 +245,17 @@ describe("议会徽标与二选一提案", () => {
     expect(readStatus).toHaveBeenCalledTimes(2);
   });
 
-  it("卸载取消提示计时器，不再发布状态", async () => {
-    const { opinion, council, publish } = setup();
-    await opinion.onFullSnapshot();
-    expect(vi.getTimerCount()).toBe(1);
-    council.dispose();
-    opinion.dispose();
+  it("卸载取消提示和补拉计时器，不再查询或发布状态", async () => {
+    const { opinion, council, publish, readStatus } = setup();
+    await opinion.setVisible(true);
+    expect(vi.getTimerCount()).toBe(4);
     publish.mockClear();
+    council.dispose();
+    expect(vi.getTimerCount()).toBe(3);
+    opinion.dispose();
     expect(vi.getTimerCount()).toBe(0);
-    vi.advanceTimersByTime(3000);
+    await vi.advanceTimersByTimeAsync(12_000);
+    expect(readStatus).toHaveBeenCalledTimes(1);
     expect(publish).not.toHaveBeenCalled();
   });
 
