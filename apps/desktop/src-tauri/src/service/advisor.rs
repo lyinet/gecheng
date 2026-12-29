@@ -64,6 +64,10 @@ impl SimService {
         for draft in &drafts {
             self.advisor_drafts.insert(draft.draft_id, draft.clone());
         }
+        self.count_ai(
+            self.playtest_index(),
+            &sim_protocol::AdvisorMode::LocalRules,
+        );
         Ok(AdvisorResponse {
             city_epoch,
             diagnosis,

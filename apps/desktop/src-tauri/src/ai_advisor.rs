@@ -46,6 +46,13 @@ impl AiAdvisor {
         crate::ai_buzz::BuzzScheduler::new(Arc::clone(&self.store))
     }
 
+    pub fn playtest_recorder(&self, dir: PathBuf) -> crate::playtest_metrics::PlaytestRecorder {
+        let store = Arc::clone(&self.store);
+        crate::playtest_metrics::PlaytestRecorder::new(dir, move || {
+            store.load_view().is_ok_and(|(view, _)| view.key_configured)
+        })
+    }
+
     #[cfg(all(test, debug_assertions))]
     pub(crate) fn with_store(store: Arc<AiSecretsStore>) -> Self {
         Self { store }
@@ -130,10 +137,11 @@ impl AiAdvisor {
             is_current: &is_current,
         };
         let reply = ai_gateway::advise_city(self.store.clone(), question, city).await;
-        if lock(service)?.ai_city_epoch() != city_epoch {
+        let mut sim = lock(service)?;
+        if sim.ai_city_epoch() != city_epoch {
             return Ok(discarded());
         }
-        Ok(match reply {
+        let response = match reply {
             Ok(AdvisorReply::Remote { summary, .. }) => AdvisorFreeQuestionResponse {
                 city_epoch,
                 mode: AdvisorMode::RemoteLlm,
@@ -146,7 +154,10 @@ impl AiAdvisor {
                 answer: summary,
                 fallback_reason: Some(reason),
             },
-        })
+        };
+        let index = sim.playtest_index();
+        sim.count_ai(index, &response.mode);
+        Ok(response)
     }
 }
 

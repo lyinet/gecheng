@@ -126,7 +126,7 @@ pub(crate) async fn process_buzz(
         return;
     }
     let request = rewrite_headlines(store.clone(), &task.candidates, Some(&task.city_id));
-    let Some(result) = admitted_rewrite(&store, window, request).await else {
+    let Some(result) = admitted_rewrite(service, &store, window, request).await else {
         return;
     };
     if let Ok(mut sim) = service.lock() {
@@ -153,7 +153,7 @@ pub(crate) async fn process_proposal(
         &task.selected_template_id,
         Some(&task.city_id),
     );
-    let Some(result) = admitted_rewrite(&store, window, request).await else {
+    let Some(result) = admitted_rewrite(service, &store, window, request).await else {
         return;
     };
     if let Ok(mut sim) = service.lock() {
@@ -163,6 +163,7 @@ pub(crate) async fn process_proposal(
 
 // 每个请求独立检查配额，通过后才轮询请求。只有未发出的本地回退可撤销预留。
 async fn admitted_rewrite<T>(
+    service: &Mutex<SimService>,
     store: &AiSecretsStore,
     window: &BuzzWindow,
     request: impl Future<Output = RewriteResult<T>>,
@@ -181,18 +182,24 @@ async fn admitted_rewrite<T>(
     if u64::from(usage.used_today) >= u64::from(config.daily_limit) || !window.admit() {
         return None;
     }
+    let index = service.lock().ok().and_then(|sim| sim.playtest_index());
     let result = request.await;
     if result.source != RewriteSource::Remote {
-        if store
-            .quota
-            .usage_today(config.daily_limit)
-            .is_ok_and(|after| after.used_today == usage.used_today)
-        {
+        // 沿用 B6 的发送判据。占用配额后失败回退也算一次远端调用。
+        let after = store.quota.usage_today(config.daily_limit).ok()?;
+        if after.used_today == usage.used_today {
             window.cancel_unsent();
         }
-        return None;
+        if after.used_today <= usage.used_today {
+            return None;
+        }
     }
-    Some(result)
+    if index.is_some() {
+        if let Ok(mut sim) = service.lock() {
+            sim.count_ai(index, &sim_protocol::AdvisorMode::RemoteLlm);
+        }
+    }
+    (result.source == RewriteSource::Remote).then_some(result)
 }
 
 #[cfg(all(test, debug_assertions))]

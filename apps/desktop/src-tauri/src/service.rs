@@ -121,6 +121,7 @@ fn save_error_status(error: &SaveRepoError) -> (SaveSlotStatus, IpcErrorCode, bo
 /// 模拟服务：持有引擎，负责入参校验、执行、状态帧产出。
 pub struct SimService {
     engine: SimEngine,
+    playtest: Option<crate::playtest_metrics::PlaytestRecorder>,
     proposals: ProposalScheduler,
     advisor_drafts: BTreeMap<u64, AdvisorDraft>,
     last_draft_id: u64,
@@ -337,6 +338,7 @@ impl SimService {
         Ok(Self {
             proposals: ProposalScheduler::new(&engine, clock.now_ms()),
             engine,
+            playtest: None,
             advisor_drafts: BTreeMap::new(),
             last_draft_id: 0,
             scheduler: TickScheduler::new(clock),
@@ -351,6 +353,35 @@ impl SimService {
         self.save_repository = repository;
     }
 
+    /// 仅运行入口显式启用统计，挂接时开始初始城市的第一局。
+    pub fn set_playtest_recorder(&mut self, recorder: crate::playtest_metrics::PlaytestRecorder) {
+        self.playtest = Some(recorder);
+        self.observe_playtest();
+    }
+
+    fn observe_playtest(&mut self) {
+        if let Some(recorder) = &mut self.playtest {
+            let state = self.engine.state();
+            recorder.observe(crate::playtest_metrics::Observation {
+                tick: state.tick,
+                population: state.population,
+                treasury_cents: state.treasury_cents,
+                monthly_records: &state.monthly_records,
+                proposal_history: &state.ai_proposal_history,
+            });
+        }
+    }
+
+    pub(crate) fn playtest_index(&self) -> Option<usize> {
+        self.playtest.as_ref()?.current_index()
+    }
+
+    pub(crate) fn count_ai(&mut self, index: Option<usize>, mode: &sim_protocol::AdvisorMode) {
+        if let (Some(recorder), Some(index)) = (&mut self.playtest, index) {
+            recorder.count_ai(index, mode);
+        }
+    }
+
     /// 只读引擎（测试与壳层断言用）。
     pub fn engine(&self) -> &SimEngine {
         &self.engine
@@ -358,9 +389,13 @@ impl SimService {
 
     /// 仅在成功切城时清表。保留服务级 ID 计数，防止迟到的旧确认命中新草案。
     fn replace_city(&mut self, engine: SimEngine) {
+        if let Some(recorder) = &mut self.playtest {
+            recorder.finish();
+        }
         self.engine.replace_city(engine);
         self.advisor_drafts.clear();
         self.proposals = ProposalScheduler::new(&self.engine, self.scheduler.clock.now_ms());
+        self.observe_playtest();
     }
 
     /// 全量快照（启动初始化与 `state_seq` 失步兜底）。`display_version` 由调用方从构建期注入。
@@ -444,6 +479,9 @@ impl SimService {
             None
         };
 
+        if result.ok {
+            self.observe_playtest();
+        }
         Ok(DispatchOutcome { result, frame })
     }
 
@@ -477,6 +515,8 @@ impl SimService {
                 .or_else(|| (self.engine.state().proposal_seq != proposal_seq).then_some(0));
             f.validate_safe_integers()?;
         }
+        // 覆盖批次末段和暂停期间的零 Tick 轮询。
+        self.observe_playtest();
         Ok(frame)
     }
 

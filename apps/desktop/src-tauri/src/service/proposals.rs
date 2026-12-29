@@ -554,6 +554,8 @@ impl SimService {
             if ticks == 0 {
                 return Ok(frame);
             }
+            // 只读取中间段的结果，保持每段出帧一次。最后一段由 advance_ticks 观察。
+            self.observe_playtest();
         }
     }
 }

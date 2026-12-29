@@ -7,6 +7,7 @@ use sim_protocol::BuzzHeadlines;
 
 use super::{envelope, run, Fixture};
 use crate::ai_buzz::{process_buzz, BuzzWindow};
+use crate::playtest_metrics::PlaytestRecorder;
 use crate::save_repository::{LocalSaveRepository, DEFAULT_SAVE_SLOT};
 use crate::service::{BuzzTask, SimService, DEFAULT_CITY_SEED};
 
@@ -63,6 +64,45 @@ fn current_epoch_updates_displayed_headlines() {
         fixture.assert_requests(1);
         assert_eq!(service.lock().unwrap().proposal_status().city_epoch, epoch);
         assert_eq!(displayed(&service), &REMOTE[..count]);
+    });
+}
+
+#[test]
+fn playtest_counts_only_sent_buzz_rewrites() {
+    run(async {
+        for valid_reply in [true, false] {
+            let window = BuzzWindow::new(|| 0);
+            for _ in 0..14 {
+                assert!(window.admit());
+            }
+            // 未配置时保留最后一个名额，发出一次后下一局受 B6 限制。
+            for (configured, expected) in [(false, 0), (true, 1), (true, 0)] {
+                let dir = tempfile::tempdir().unwrap();
+                let (service, task) = published();
+                let local = displayed(&service);
+                let count = task.candidates.len();
+                let fixture = if valid_reply {
+                    Fixture::ok(response(&task))
+                } else {
+                    Fixture::new(200, envelope("sample-setting-value"), Duration::ZERO)
+                };
+                fixture.configure(configured, |_| {});
+                let recorder = PlaytestRecorder::new(dir.path(), move || configured);
+                service.lock().unwrap().set_playtest_recorder(recorder);
+                process_buzz(&service, task, fixture.store.clone(), &window).await;
+                fixture.assert_requests(expected);
+                if valid_reply && expected == 1 {
+                    assert_eq!(displayed(&service), &REMOTE[..count]);
+                } else {
+                    assert_eq!(displayed(&service), local);
+                }
+                let bytes = std::fs::read(dir.path().join("playtest-metrics.json")).unwrap();
+                let file: Value = serde_json::from_slice(&bytes).unwrap();
+                assert_eq!(file["sessions"][0]["ai_calls_remote"], expected);
+                assert_eq!(file["sessions"][0]["ai_calls_local"], 0);
+            }
+            assert!(!window.admit());
+        }
     });
 }
 

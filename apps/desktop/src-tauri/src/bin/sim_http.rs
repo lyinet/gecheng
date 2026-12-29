@@ -90,9 +90,10 @@ fn main() {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(8787);
-    let service =
+    let mut service =
         SimService::new_with_repository(DEFAULT_CITY_SEED, "city-browser", http_save_repository())
             .expect("初始化模拟内核失败");
+    service.set_playtest_recorder(http_ai_advisor().playtest_recorder(http_ai_dir()));
     let state = Arc::new(ServerState {
         service: Mutex::new(service),
         frames: Mutex::new(VecDeque::new()),
@@ -199,14 +200,15 @@ struct DraftRequest {
 // 工作线程共享同一把配额写锁，未指定 AI 目录时复用实际选中的存档目录。
 static HTTP_AI: OnceLock<AiAdvisor> = OnceLock::new();
 
+fn http_ai_dir() -> PathBuf {
+    std::env::var_os("SIMCITY_AI_DIR")
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(http_save_dir)
+}
+
 fn http_ai_advisor() -> &'static AiAdvisor {
-    HTTP_AI.get_or_init(|| {
-        let dir = std::env::var_os("SIMCITY_AI_DIR")
-            .filter(|dir| !dir.is_empty())
-            .map(PathBuf::from)
-            .unwrap_or_else(http_save_dir);
-        AiAdvisor::new(dir)
-    })
+    HTTP_AI.get_or_init(|| AiAdvisor::new(http_ai_dir()))
 }
 
 fn ai_response<T: serde::Serialize>(result: Result<T, sim_protocol::IpcError>) -> (u16, Value) {

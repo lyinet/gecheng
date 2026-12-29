@@ -19,6 +19,8 @@
 
 Gecheng is a lightweight city builder for macOS. Lay roads, zone districts and connect utilities on a 64×64 map to give residents homes and jobs. At the end of each month, review the budget and use the pollution and land value layers to find neighborhoods that need attention.
 
+> **0.0.14.0 is in development.** Slice 1 completes the data model and local storage for playtest metrics. Per-session stats stay on your device in `playtest-metrics.json` and are never sent over the network. The file contains no API keys, city names or save data.
+>
 > **0.0.13.1 is complete.** The desktop app and `sim_http` show local headlines and proposals first. Opening the opinion drawer or council card fetches the latest text. The app checks up to three more times for rewrites while either panel is open and stops when both close. If the model is unavailable or the request fails, the local text stays visible. See the [background rewrite API notes](docs/ipc-v0.0.13.1.md).
 >
 > **[0.0.13.0 Language model gateway and online city advisor](docs/ipc-v0.0.13.0.md) is complete and playable from source.** Open Settings → AI Model to choose a provider or enter a custom endpoint. Save your API key, test the connection to see its latency, check today’s usage or clear the key in one click.
@@ -61,7 +63,7 @@ The [full roadmap](docs/roadmap.md) includes acceptance criteria for each milest
 | AI city advisor (local rules) | [0.0.11.0](docs/ipc-v0.0.11.0.md) | ✅ Complete | Local diagnostic rules A01–A20, financial draft previews and single-use confirmation, command replay, tile highlights and camera movement. |
 | Trending topics and council proposals (local templates) | [0.0.12.0](docs/ipc-v0.0.12.0.md) | ✅ Done | 12 proposal templates, 44 headline templates, current and past issues, two-option votes, automatic shelving, temporary policies, saves and replay. |
 | Language models | [0.0.13.0](docs/ipc-v0.0.13.0.md)–[0.0.13.1](docs/ipc-v0.0.13.1.md) | ✅ 0.0.13.1 complete | OpenAI-compatible gateway, model settings, free-form advisor questions, local fallback, daily request limits and per-city token budgets. Headline and proposal rewrites run one at a time and share the B6 limit of 15 remote calls per rolling hour. The shell discards stale replies. |
-| Polish & playtest prep | 0.0.14.0–0.0.14.2 | Planned | Local playtest stats, diagnostic exports, balance, visuals and controls |
+| Polish & playtest prep | 0.0.14.0–0.0.14.2 | 0.0.14.0 in development | Slice 1 completes the playtest metrics data model and local storage. Diagnostic exports, balance, visuals and controls are next. |
 | MVP test release | 0.1.0.0 | Planned | Distribute a macOS arm64 installer to early testers once all checks pass |
 
 ## Tech stack & architecture

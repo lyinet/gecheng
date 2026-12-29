@@ -14,6 +14,7 @@ pub mod ai_quota;
 pub mod ai_rewrite;
 pub mod ai_secrets;
 pub mod autosave;
+pub mod playtest_metrics;
 pub mod save_repository;
 pub mod service;
 
@@ -456,7 +457,8 @@ pub fn build_app<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
                 .unwrap_or_else(|| {
                     std::env::temp_dir().join(format!("gecheng-ai-{}", std::process::id()))
                 });
-            let advisor = AiAdvisor::new(ai_dir);
+            let advisor = AiAdvisor::new(ai_dir.clone());
+            let recorder = advisor.playtest_recorder(ai_dir);
             let buzz = advisor.buzz_scheduler();
             app.manage(advisor);
             let preferred = app
@@ -482,6 +484,7 @@ pub fn build_app<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
             let managed = app.state::<SharedSim>();
             if let Ok(mut service) = managed.service.lock() {
                 service.set_save_repository(Box::new(repository));
+                service.set_playtest_recorder(recorder);
             } else {
                 eprintln!("[gecheng] 模拟核心状态锁不可用，无法配置存档目录");
             }
