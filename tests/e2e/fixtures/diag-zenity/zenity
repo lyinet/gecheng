@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+
+mode=saved
+mode_file=${GECHENG_E2E_DIAG_MODE_FILE:-}
+if [[ -n "$mode_file" && -f "$mode_file" ]]; then
+  IFS= read -r mode < "$mode_file" || true
+fi
+
+case "$mode" in
+  saved)
+    printf '%s\n' "${GECHENG_E2E_DIAG_TARGET:-}"
+    exit 0
+    ;;
+  cancelled)
+    exit 1
+    ;;
+  unavailable)
+    exit 2
+    ;;
+  *)
+    exit 2
+    ;;
+esac

@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://github.com/lyinet/gecheng/blob/main/LICENSE"><img alt="License MIT" src="https://img.shields.io/badge/license-MIT-green.svg"></a>
   <a href="VERSION"><img alt="Package version 0.0.1.0" src="https://img.shields.io/badge/package-0.0.1.0-blue.svg"></a>
-  <a href="docs/roadmap.md"><img alt="0.0.13.1 complete" src="https://img.shields.io/badge/development-0.0.13.1%20complete-teal.svg"></a>
+  <a href="docs/roadmap.md"><img alt="0.0.14.0 complete" src="https://img.shields.io/badge/development-0.0.14.0%20complete-teal.svg"></a>
   <img alt="Platform macOS arm64" src="https://img.shields.io/badge/platform-macOS%20arm64-lightgrey.svg">
   <img alt="Tauri 2" src="https://img.shields.io/badge/Tauri-2-24C8DB.svg">
   <img alt="Rust" src="https://img.shields.io/badge/Rust-1.100.1-dea584.svg">
@@ -19,7 +19,7 @@
 
 Gecheng is a lightweight city builder for macOS. Lay roads, zone districts and connect utilities on a 64×64 map to give residents homes and jobs. At the end of each month, review the budget and use the pollution and land value layers to find neighborhoods that need attention.
 
-> **0.0.14.0 is in development.** Slice 1 completes the data model and local storage for playtest metrics. Per-session stats stay on your device in `playtest-metrics.json` and are never sent over the network. The file contains no API keys, city names or save data.
+> **0.0.14.0 is complete.** Local playtest metrics stay on the device in `playtest-metrics.json` with zero network reporting. The Settings drawer's "Export diagnostics" action lets the player choose a location through the system save dialog, using osascript on macOS and zenity on Linux, then exports a ZIP diagnostic archive containing a version manifest, redacted numbered logs (no logs in HTTP mode), save checksums without slot names and playtest metrics. The export scans before writing and aborts without leaving a file when a match is found. Success, cancellation, scan abort and failure all use fixed notices. See the [local playtest metrics and diagnostic export IPC notes](docs/ipc-v0.0.14.0.md).
 >
 > **0.0.13.1 is complete.** The desktop app and `sim_http` show local headlines and proposals first. Opening the opinion drawer or council card fetches the latest text. The app checks up to three more times for rewrites while either panel is open and stops when both close. If the model is unavailable or the request fails, the local text stays visible. See the [background rewrite API notes](docs/ipc-v0.0.13.1.md).
 >
@@ -63,7 +63,7 @@ The [full roadmap](docs/roadmap.md) includes acceptance criteria for each milest
 | AI city advisor (local rules) | [0.0.11.0](docs/ipc-v0.0.11.0.md) | ✅ Complete | Local diagnostic rules A01–A20, financial draft previews and single-use confirmation, command replay, tile highlights and camera movement. |
 | Trending topics and council proposals (local templates) | [0.0.12.0](docs/ipc-v0.0.12.0.md) | ✅ Done | 12 proposal templates, 44 headline templates, current and past issues, two-option votes, automatic shelving, temporary policies, saves and replay. |
 | Language models | [0.0.13.0](docs/ipc-v0.0.13.0.md)–[0.0.13.1](docs/ipc-v0.0.13.1.md) | ✅ 0.0.13.1 complete | OpenAI-compatible gateway, model settings, free-form advisor questions, local fallback, daily request limits and per-city token budgets. Headline and proposal rewrites run one at a time and share the B6 limit of 15 remote calls per rolling hour. The shell discards stale replies. |
-| Polish & playtest prep | 0.0.14.0–0.0.14.2 | 0.0.14.0 in development | Slice 1 completes the playtest metrics data model and local storage. Diagnostic exports, balance, visuals and controls are next. |
+| Polish & playtest prep | 0.0.14.0–0.0.14.2 | ✅ 0.0.14.0 complete | Playtest metrics and diagnostic export are complete. Next are balance, visual and control polish. |
 | MVP test release | 0.1.0.0 | Planned | Distribute a macOS arm64 installer to early testers once all checks pass |
 
 ## Tech stack & architecture
@@ -86,7 +86,7 @@ flowchart LR
     HTTP --> CORE
 ```
 
-See the [architecture](docs/tech-architecture.md), [simulation rules](docs/sim-rules.md) and [project overview](docs/final-plan.md). IPC notes cover [background rewrites for headlines and council proposals](docs/ipc-v0.0.13.1.md), [AI model settings and free-form advisor questions](docs/ipc-v0.0.13.0.md), [trending topics and council proposals](docs/ipc-v0.0.12.0.md), the [AI city advisor](docs/ipc-v0.0.11.0.md), [population milestones and AI buildings](docs/ipc-v0.0.10.0.md), [heatmaps and alerts](docs/ipc-v0.0.9.0.md), the [launch lobby and preset maps](docs/ipc-v0.0.8.0.md), [multiple slots, autosave and corrupt-save recovery](docs/ipc-v0.0.7.0.md), [single-slot save/load](docs/ipc-v0.0.6.0.md) and [environment and happiness](docs/ipc-v0.0.5.0.md).
+See the [architecture](docs/tech-architecture.md), [simulation rules](docs/sim-rules.md) and [project overview](docs/final-plan.md). IPC notes cover [local playtest metrics and diagnostic export](docs/ipc-v0.0.14.0.md), [background rewrites for headlines and council proposals](docs/ipc-v0.0.13.1.md), [AI model settings and free-form advisor questions](docs/ipc-v0.0.13.0.md), [trending topics and council proposals](docs/ipc-v0.0.12.0.md), the [AI city advisor](docs/ipc-v0.0.11.0.md), [population milestones and AI buildings](docs/ipc-v0.0.10.0.md), [heatmaps and alerts](docs/ipc-v0.0.9.0.md), the [launch lobby and preset maps](docs/ipc-v0.0.8.0.md), [multiple slots, autosave and corrupt-save recovery](docs/ipc-v0.0.7.0.md), [single-slot save/load](docs/ipc-v0.0.6.0.md) and [environment and happiness](docs/ipc-v0.0.5.0.md).
 
 ## Versioning (four segments, A.B.C.D)
 
@@ -266,6 +266,16 @@ pnpm exec playwright test tests/e2e/specs/v00120-proposals.spec.ts
 | [Model gateway and advisor suite](tests/e2e/specs/v00130-ai-gateway.spec.ts) (Mock) | 2 passed |
 | Model gateway and advisor suite (Rust core over HTTP) | 6 passed, covering key redaction after saving, connection test usage counts, key removal, model summaries, HTTP 401 and 429, dropped connections, non-JSON responses, timeouts, epoch isolation when switching cities with and without a pending question, and per-city token exhaustion |
 | `pnpm check:full` | Passed (steps 1–11 and F1–F4 all green, zero matches in the full key scan, no diff after regenerating `generated.ts`) |
+
+### Verification for 0.0.14.0
+
+| Host check | Result |
+| :--- | :--- |
+| `cargo test --workspace` | 63 suites, 729 passed |
+| Vitest (`pnpm test:unit`) | 46 files, 604 passed |
+| Mock E2E | 119 passed, 9 skipped |
+| Rust core E2E | 124 passed, 9 skipped, 1 failed. The failure is the existing `v00110-advisor.spec.ts:240` invokeCount assertion |
+| `pnpm check` | Passed at the full tier |
 
 ### Browser verification with the Rust core
 

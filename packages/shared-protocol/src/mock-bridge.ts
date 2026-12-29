@@ -482,6 +482,9 @@ export class MockSimBridge implements SimBridge {
       setLoadError: (error) => {
         this.loadError = structuredClone(error);
       },
+      setDiagExportOutcome: (outcome) => {
+        this.setDiagExportOutcome(outcome);
+      },
       setSaveSlotInfo: (info) => {
         if (info === null) this.saveSlotInfoOverrides.delete(DEFAULT_SAVE_SLOT);
         else this.saveSlotInfoOverrides.set(info.slot, structuredClone(info));

@@ -180,6 +180,7 @@ export interface MockSimBridgeController {
   setLandValueOverlay(value: OverlaySnapshot | OverlayBytes | null): void;
   setSaveError(error: IpcError | null): void;
   setLoadError(error: IpcError | null): void;
+  setDiagExportOutcome(outcome: "saved" | "cancelled" | "scan_aborted"): void;
   setSaveSlotInfo(info: SaveSlotInfo | null): void;
   clearSaveSlot(): void;
   setSaveSlot(slot: string, seed?: MockSaveSlotSeed | null): void;

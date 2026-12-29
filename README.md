@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://github.com/lyinet/gecheng/blob/main/LICENSE"><img alt="许可证 MIT" src="https://img.shields.io/badge/license-MIT-green.svg"></a>
   <a href="VERSION"><img alt="打包版本 0.0.1.0" src="https://img.shields.io/badge/package-0.0.1.0-blue.svg"></a>
-  <a href="docs/roadmap.md"><img alt="0.0.13.1 已完成" src="https://img.shields.io/badge/development-0.0.13.1%20complete-teal.svg"></a>
+  <a href="docs/roadmap.md"><img alt="0.0.14.0 已完成" src="https://img.shields.io/badge/development-0.0.14.0%20complete-teal.svg"></a>
   <img alt="平台 macOS arm64" src="https://img.shields.io/badge/platform-macOS%20arm64-lightgrey.svg">
   <img alt="Tauri 2" src="https://img.shields.io/badge/Tauri-2-24C8DB.svg">
   <img alt="Rust" src="https://img.shields.io/badge/Rust-1.100.1-dea584.svg">
@@ -19,7 +19,7 @@
 
 格城是一款面向 macOS 的轻量城市建造策略游戏。在 64×64 的地图上铺路、划区、接通水电，让居民有房住、有工作。月底核对收支，再用污染和地价图层找出需要改善的街区。
 
-> **0.0.14.0 开发中。** 切片 1 已完成本地试玩统计的数据模型与落盘。每局统计只保存在本机的 `playtest-metrics.json`，零网络上报。文件不含 Key、城市名或存档正文。
+> **0.0.14.0 已完成。** 本地试玩统计只存本机 `playtest-metrics.json`，零网络上报。设置抽屉「导出诊断包」由玩家通过系统保存对话框选择位置（macOS 使用 osascript，Linux 使用 zenity），导出 ZIP 诊断包，包含版本清单、脱敏并编号的日志（HTTP 模式不含日志）、不含槽位名的存档校验清单和试玩统计。导出前扫描，命中即中止且不留文件。成功、取消、扫描中止、失败均为固定提示。详见[本地试玩统计与诊断包导出接口说明](docs/ipc-v0.0.14.0.md)。
 >
 > **0.0.13.1 热搜与提案后台改写已完成。** 桌面端和 `sim_http` 先显示本地文案。打开舆情抽屉或议会卡时立即读取最新内容，面板可见期间会限次补拉改写文案。两个面板都关闭后停止补拉。未配置模型或调用失败时保留本地文案。详见[后台改写接口说明](docs/ipc-v0.0.13.1.md)。
 >
@@ -63,7 +63,7 @@
 | AI 市政顾问（本地规则版） | [0.0.11.0](docs/ipc-v0.0.11.0.md) | ✅ 已完成 | A01–A20 本地诊断、财政草案预览与单次确认、指令回放、地块高亮与镜头定位 |
 | 市民热搜与议会提案（本地模板版） | [0.0.12.0](docs/ipc-v0.0.12.0.md) | ✅ 已完成 | 12 个提案模板、44 条热搜模板、当期与往期热搜、二选一表决、自动搁置、限时政策、存档与回放 |
 | 接入大模型 | [0.0.13.0](docs/ipc-v0.0.13.0.md)–[0.0.13.1](docs/ipc-v0.0.13.1.md) | ✅ 0.0.13.1 已完成 | OpenAI 兼容网关、模型设置、顾问自由提问、本地回退、每日次数与单城 Token 额度。热搜和提案在后台依次改写，共享每滚动 1 小时 15 次的 B6 额度，迟到结果丢弃。 |
-| 打磨与试玩准备 | 0.0.14.0–0.0.14.2 | 0.0.14.0 开发中 | 切片 1 已完成本地试玩统计的数据模型与落盘。后续包括诊断包、数值校准、画面和操作打磨。 |
+| 打磨与试玩准备 | 0.0.14.0–0.0.14.2 | ✅ 0.0.14.0 已完成 | 试玩统计与诊断包导出已完成。后续为数值校准、画面和操作打磨。 |
 | MVP 测试版 | 0.1.0.0 | 规划中 | 通过全部门禁后向首批试玩者分发 macOS arm64 安装包 |
 
 ## 技术栈与架构
@@ -86,7 +86,7 @@ flowchart LR
     HTTP --> CORE
 ```
 
-参阅[技术架构](docs/tech-architecture.md)、[模拟规则](docs/sim-rules.md)和[项目总览](docs/final-plan.md)。接口说明见[热搜与议会提案后台改写](docs/ipc-v0.0.13.1.md)、[AI 模型设置与顾问自由提问](docs/ipc-v0.0.13.0.md)、[市民热搜与议会提案](docs/ipc-v0.0.12.0.md)、[AI 市政顾问](docs/ipc-v0.0.11.0.md)、[人口里程碑与 AI 建筑](docs/ipc-v0.0.10.0.md)、[热力图与预警](docs/ipc-v0.0.9.0.md)、[启动大厅与预设地图](docs/ipc-v0.0.8.0.md)、[多槽位、自动存档与坏档回退](docs/ipc-v0.0.7.0.md)、[单槽位存读档](docs/ipc-v0.0.6.0.md)和[环境与满意度](docs/ipc-v0.0.5.0.md)。
+参阅[技术架构](docs/tech-architecture.md)、[模拟规则](docs/sim-rules.md)和[项目总览](docs/final-plan.md)。接口说明见[本地试玩统计与诊断包导出](docs/ipc-v0.0.14.0.md)、[热搜与议会提案后台改写](docs/ipc-v0.0.13.1.md)、[AI 模型设置与顾问自由提问](docs/ipc-v0.0.13.0.md)、[市民热搜与议会提案](docs/ipc-v0.0.12.0.md)、[AI 市政顾问](docs/ipc-v0.0.11.0.md)、[人口里程碑与 AI 建筑](docs/ipc-v0.0.10.0.md)、[热力图与预警](docs/ipc-v0.0.9.0.md)、[启动大厅与预设地图](docs/ipc-v0.0.8.0.md)、[多槽位、自动存档与坏档回退](docs/ipc-v0.0.7.0.md)、[单槽位存读档](docs/ipc-v0.0.6.0.md)和[环境与满意度](docs/ipc-v0.0.5.0.md)。
 
 ## 版本号说明（四段式 A.B.C.D）
 
@@ -265,6 +265,16 @@ pnpm exec playwright test tests/e2e/specs/v00120-proposals.spec.ts
 | [大模型网关与顾问专项](tests/e2e/specs/v00130-ai-gateway.spec.ts)（Mock） | 2 项通过 |
 | 大模型网关与顾问专项（真内核 HTTP） | 6 项通过，覆盖保存后不回显、测试连接计次、清除 Key、模型摘要、401、429、断连、非 JSON、超时、切城与在途切城的纪元隔离、单城额度用完 |
 | `pnpm check:full` | 通过（1–11 及 F1–F4 全绿；Key 全文扫描 0 命中；重新导出 `generated.ts` 无差异） |
+
+### 0.0.14.0 验证
+
+| 宿主机检查 | 结果 |
+| :--- | :--- |
+| `cargo test --workspace` | 63 个套件，729 项通过 |
+| Vitest（`pnpm test:unit`） | 46 个文件，604 项通过 |
+| Mock E2E | 119 项通过，9 项跳过 |
+| 真内核 E2E | 124 项通过，9 项跳过，1 项失败。失败为既有的 `v00110-advisor.spec.ts:240`（invokeCount 断言） |
+| `pnpm check` | full 档通过 |
 
 ### 浏览器真内核验证
 
