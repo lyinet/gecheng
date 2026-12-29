@@ -67,13 +67,77 @@ pub async fn advise(
     store: Arc<AiSecretsStore>,
     question: &str,
 ) -> Result<AdvisorReply, AiFallbackReason> {
-    execute(store, Instant::now(), Call::Advisor(question), adjudicate).await
+    execute(
+        store,
+        Instant::now(),
+        Call::Advisor(question),
+        adjudicate,
+        None,
+    )
+    .await
+}
+
+pub(crate) struct AdvisorCity<'a> {
+    pub id: &'a str,
+    pub is_current: &'a (dyn Fn() -> bool + Sync),
+}
+
+pub(crate) async fn advise_city(
+    store: Arc<AiSecretsStore>,
+    question: &str,
+    city: AdvisorCity<'_>,
+) -> Result<AdvisorReply, AiFallbackReason> {
+    execute(
+        store,
+        Instant::now(),
+        Call::Advisor(question),
+        adjudicate,
+        Some(city),
+    )
+    .await
+}
+
+// 即使外层超时取消了 receive，已发出的请求仍需记入原城市。
+struct Attempt<'a> {
+    quota: &'a crate::ai_quota::AiQuotaStore,
+    city_id: Option<&'a str>,
+    request_chars: u64,
+}
+
+impl Attempt<'_> {
+    fn finish(mut self, envelope: Option<&Value>, body: &[u8]) -> Result<(), AiFallbackReason> {
+        let Some(id) = self.city_id.take() else {
+            return Ok(());
+        };
+        let tokens = envelope
+            .and_then(|value| value.get("usage"))
+            .and_then(|usage| {
+                let prompt = usage.get("prompt_tokens")?.as_u64()?;
+                let completion = usage.get("completion_tokens")?.as_u64()?;
+                Some(prompt.saturating_add(completion))
+            })
+            .unwrap_or_else(|| {
+                let response_chars = String::from_utf8_lossy(body).chars().count() as u64;
+                self.request_chars
+                    .saturating_add(response_chars)
+                    .div_ceil(2)
+            });
+        self.quota.add_tokens(id, tokens)
+    }
+}
+
+impl Drop for Attempt<'_> {
+    fn drop(&mut self) {
+        if let Some(id) = self.city_id {
+            let _ = self.quota.add_tokens(id, self.request_chars.div_ceil(2));
+        }
+    }
 }
 
 /// 测试连接只验证远端能返回 JSON 对象，不要求顾问字段，也不重试。
 pub async fn test_connection(store: Arc<AiSecretsStore>) -> AiConnectionTestResult {
     let start = Instant::now();
-    match execute(store, start, Call::Probe, |_| Ok(())).await {
+    match execute(store, start, Call::Probe, |_| Ok(()), None).await {
         Ok(()) => AiConnectionTestResult {
             ok: true,
             latency_ms: u32::try_from(start.elapsed().as_millis()).ok(),
@@ -148,7 +212,11 @@ fn prepare(store: &AiSecretsStore) -> Result<(RequestBuilder, AiProviderConfig),
     let missing = AiFallbackReason::NotConfigured;
     let (stored, _) = store.read_with_key().map_err(|_| missing)?;
     let config = stored.config;
-    if !config.enabled || config.base_url.trim().is_empty() || config.model.trim().is_empty() {
+    if !config.enabled
+        || config.daily_limit == 0
+        || config.base_url.trim().is_empty()
+        || config.model.trim().is_empty()
+    {
         return Err(missing);
     }
     let key = stored
@@ -189,14 +257,21 @@ async fn execute<T>(
     start: Instant,
     call: Call<'_>,
     validate: fn(Fields<'_>) -> Result<T, AiFallbackReason>,
+    city: Option<AdvisorCity<'_>>,
 ) -> Result<T, AiFallbackReason> {
     let deadline = start + TIME_LIMIT;
     let cancel_at = deadline - RETURN_MARGIN;
     let operation = async {
-        let (request, config) = tokio::task::spawn_blocking(move || prepare(&store))
+        let secrets = Arc::clone(&store);
+        let (request, config) = tokio::task::spawn_blocking(move || prepare(&secrets))
             .await
             .map_err(|_| AiFallbackReason::ConnectionFailed)??;
-        let request = request.json(&call.body(&config.model, config.preset));
+        let payload = call.body(&config.model, config.preset);
+        let request_chars = serde_json::to_string(&payload)
+            .map_err(|_| AiFallbackReason::FormatError)?
+            .chars()
+            .count() as u64;
+        let request = request.json(&payload);
         let mut can_retry = matches!(call, Call::Advisor(_));
         loop {
             let remaining = cancel_at.saturating_duration_since(Instant::now());
@@ -206,9 +281,20 @@ async fn execute<T>(
             let attempt = request
                 .try_clone()
                 .ok_or(AiFallbackReason::ConnectionFailed)?;
+            if city.as_ref().is_some_and(|city| !(city.is_current)()) {
+                return Err(AiFallbackReason::ConnectionFailed);
+            }
+            let city_id = city.as_ref().map(|city| city.id);
+            store.quota.charge_attempt(city_id, config.daily_limit)?;
+            let usage = Attempt {
+                quota: &store.quota,
+                city_id,
+                request_chars,
+            };
             let body = receive(attempt.timeout(remaining)).await?;
-            let envelope: Value =
-                serde_json::from_slice(&body).map_err(|_| AiFallbackReason::FormatError)?;
+            let envelope = serde_json::from_slice::<Value>(&body);
+            usage.finish(envelope.as_ref().ok(), &body)?;
+            let envelope = envelope.map_err(|_| AiFallbackReason::FormatError)?;
             let content = envelope
                 .get("choices")
                 .and_then(|choices| choices.get(0))

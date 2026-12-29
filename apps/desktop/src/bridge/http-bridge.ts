@@ -2,7 +2,11 @@ import { assertProposalVote, type ProposalStatus } from "../../../../packages/sh
 import {
   type AdvisorDraftPreview,
   type AdvisorDraftResult,
+  type AdvisorFreeQuestionRequest,
+  type AdvisorFreeQuestionResponse,
   type AdvisorQueryKind,
+  type AiCityQuotaStatus,
+  type AiUsageToday,
   type AdvisorResponse,
   type BuildingInspection,
   type CommandResult,
@@ -42,6 +46,7 @@ import {
   validateSaveSlotListSafeIntegers,
   validateStateFrameSafeIntegers,
 } from "@gecheng/shared-protocol";
+import { validateFreeQuestion } from "./ai-validation";
 import { queryError } from "./query-error";
 
 /** 帧轮询间隔（毫秒）：桌面端走 Tauri Channel 直推，浏览器模式靠轮询补齐，100 ms 足够验收手感 */
@@ -144,6 +149,25 @@ export class HttpSimBridge implements SimBridge {
     return validateAdvisorResponse(
       await this.post<AdvisorResponse>("/api/advisor_diagnose", { query }),
     );
+  }
+
+  public async advisorFreeQuestion(
+    request: AdvisorFreeQuestionRequest,
+  ): Promise<AdvisorFreeQuestionResponse> {
+    this.stats.invokeCount += 1;
+    return validateFreeQuestion(
+      await this.post<AdvisorFreeQuestionResponse>("/api/advisor_free_question", request),
+    );
+  }
+
+  public async aiUsageToday(): Promise<AiUsageToday> {
+    this.stats.invokeCount += 1;
+    return this.post<AiUsageToday>("/api/ai_usage_today", {});
+  }
+
+  public async aiCityQuotaStatus(): Promise<AiCityQuotaStatus> {
+    this.stats.invokeCount += 1;
+    return this.post<AiCityQuotaStatus>("/api/ai_city_quota_status", {});
   }
 
   public async advisorPreviewDraft(draftId: number): Promise<AdvisorDraftPreview> {

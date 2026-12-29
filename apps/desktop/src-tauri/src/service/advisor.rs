@@ -14,6 +14,21 @@ pub struct AdvisorApplyOutcome {
 }
 
 impl SimService {
+    pub(crate) fn ai_city_epoch(&self) -> u32 {
+        self.engine.city_epoch()
+    }
+
+    pub(crate) fn ai_city_id(&self) -> String {
+        self.engine.state().city_id.clone()
+    }
+
+    // 自由提问只需要摘要，不登记顾问草案。
+    pub(crate) fn ai_local_summary(&self) -> String {
+        self.engine
+            .diagnose_advisor(AdvisorQueryKind::DiagnoseBottleneck)
+            .summary
+    }
+
     pub fn advisor_diagnose(
         &mut self,
         query: AdvisorQueryKind,

@@ -16,9 +16,10 @@ use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use gecheng_desktop_lib::ai_advisor::AiAdvisor;
 use gecheng_desktop_lib::save_repository::LocalSaveRepository;
 use gecheng_desktop_lib::service::{self, SimService, DEFAULT_CITY_SEED};
 use gecheng_desktop_lib::DISPLAY_VERSION;
@@ -127,9 +128,18 @@ fn main() {
 }
 
 fn http_save_repository() -> LocalSaveRepository {
+    LocalSaveRepository::new(http_save_dir())
+}
+
+fn http_save_dir() -> PathBuf {
+    static ROOT: OnceLock<PathBuf> = OnceLock::new();
+    ROOT.get_or_init(resolve_save_dir).clone()
+}
+
+fn resolve_save_dir() -> PathBuf {
     let preferred = std::env::var_os("SIMCITY_SAVE_DIR").map(PathBuf::from);
-    let root = preferred
-        .filter(|path| std::fs::create_dir_all(path).is_ok())
+    preferred
+        .filter(|path| !path.as_os_str().is_empty() && std::fs::create_dir_all(path).is_ok())
         .unwrap_or_else(|| {
             let suffix = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -139,8 +149,7 @@ fn http_save_repository() -> LocalSaveRepository {
                 .join(format!("gecheng-sim-http-{}-{suffix}", std::process::id()));
             let _ = std::fs::create_dir_all(&fallback);
             fallback
-        });
-    LocalSaveRepository::new(root)
+        })
 }
 
 fn handle_connection(mut stream: TcpStream, state: Arc<ServerState>) {
@@ -183,6 +192,40 @@ struct DiagnoseRequest {
 #[serde(deny_unknown_fields)]
 struct DraftRequest {
     draft_id: u64,
+}
+
+// 工作线程共享同一把配额写锁，未指定 AI 目录时复用实际选中的存档目录。
+static HTTP_AI: OnceLock<AiAdvisor> = OnceLock::new();
+
+fn http_ai_advisor() -> &'static AiAdvisor {
+    HTTP_AI.get_or_init(|| {
+        let dir = std::env::var_os("SIMCITY_AI_DIR")
+            .filter(|dir| !dir.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(http_save_dir);
+        AiAdvisor::new(dir)
+    })
+}
+
+fn ai_response<T: serde::Serialize>(result: Result<T, sim_protocol::IpcError>) -> (u16, Value) {
+    match result {
+        Ok(response) => (200, json!(response)),
+        Err(error) => map_invalid_argument(service_error(error)),
+    }
+}
+
+fn advisor_free_question(state: &ServerState, body: &[u8]) -> (u16, Value) {
+    let request = match serde_json::from_slice(body) {
+        Ok(req) => req,
+        Err(e) => return bad_request(&format!("顾问请求不合法: {e}")),
+    };
+    let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    else {
+        return lock_error();
+    };
+    ai_response(runtime.block_on(http_ai_advisor().free_question(&state.service, request)))
 }
 
 fn advisor_request<T: serde::de::DeserializeOwned, R: serde::Serialize>(
@@ -308,6 +351,11 @@ fn route(state: &ServerState, method: &str, raw_path: &str, body: &[u8]) -> (u16
                 Ok(result) => (200, json!(result)),
                 Err(e) => map_invalid_argument(e),
             }
+        }
+        ("POST", "/api/advisor_free_question") => advisor_free_question(state, body),
+        ("GET" | "POST", "/api/ai_usage_today") => ai_response(http_ai_advisor().usage_today()),
+        ("GET" | "POST", "/api/ai_city_quota_status") => {
+            ai_response(http_ai_advisor().city_quota_status(&state.service))
         }
         ("POST", "/api/advisor_diagnose") => {
             advisor_request(state, body, |service, req: DiagnoseRequest| {
@@ -883,6 +931,52 @@ mod tests {
                 code
             );
         }
+    }
+
+    #[test]
+    fn free_question_and_quota_routes_without_credentials() {
+        let dir = tempfile::tempdir().unwrap();
+        HTTP_AI.get_or_init(|| AiAdvisor::new(dir.path().to_owned()));
+        let state = ServerState {
+            service: Mutex::new(SimService::new(DEFAULT_CITY_SEED, "http-ai").unwrap()),
+            frames: Mutex::new(VecDeque::new()),
+        };
+        let epoch = state.service.lock().unwrap().engine().city_epoch();
+        let path = "/api/advisor_free_question";
+        let valid = json!({"question": "如何改善供电？", "city_epoch": epoch});
+        let answer = post(&state, path, valid);
+        assert_eq!(answer["mode"], "local_rules");
+        assert_eq!(answer["city_epoch"], epoch);
+        assert_eq!(answer["fallback_reason"], "not_configured");
+        assert!(!answer["answer"].as_str().unwrap().is_empty());
+
+        let invalid_epoch = br#"{"question":"x","city_epoch":"1"}"#;
+        for body in [b"{".as_slice(), b"{}", invalid_epoch] {
+            assert_eq!(route(&state, "POST", path, body).0, 400);
+        }
+        let empty = serde_json::to_vec(&json!({"question": "  ", "city_epoch": epoch})).unwrap();
+        let (status, error) = route(&state, "POST", path, &empty);
+        assert_eq!(status, 400);
+        assert_eq!(error["code"], "invalid_argument");
+
+        let usage = post(&state, "/api/ai_usage_today", json!({}));
+        assert_eq!(usage["used_today"], 0);
+        assert_eq!(usage["daily_limit"], 50);
+        assert_eq!(usage["date"].as_str().unwrap().len(), 10);
+        let usage_get = route(&state, "GET", "/api/ai_usage_today", b"");
+        assert_eq!(usage_get, (200, usage));
+        let city = post(&state, "/api/ai_city_quota_status", json!({}));
+        assert_eq!(
+            city,
+            json!({
+                "city_id": "http-ai",
+                "tokens_used": 0,
+                "token_limit": 200_000,
+                "exhausted": false
+            })
+        );
+        let city_get = route(&state, "GET", "/api/ai_city_quota_status", b"");
+        assert_eq!(city_get, (200, city));
     }
 
     #[test]

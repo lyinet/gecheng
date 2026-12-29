@@ -5,7 +5,11 @@
 //! 业务与校验在 `service.rs`（可 `cargo test` 覆盖），这一层只做 Tauri 适配：
 //! 命令注册、托管状态、Channel 广播。
 
+use ai_advisor::AiAdvisor;
+
+pub mod ai_advisor;
 pub mod ai_gateway;
+pub mod ai_quota;
 pub mod ai_secrets;
 pub mod autosave;
 pub mod save_repository;
@@ -242,6 +246,28 @@ fn advisor_diagnose(
 }
 
 #[tauri::command]
+async fn advisor_free_question(
+    request: sim_protocol::types::AdvisorFreeQuestionRequest,
+    state: State<'_, SharedSim>,
+    ai: State<'_, AiAdvisor>,
+) -> Result<sim_protocol::types::AdvisorFreeQuestionResponse, IpcError> {
+    ai.free_question(&state.service, request).await
+}
+
+#[tauri::command]
+fn ai_usage_today(ai: State<'_, AiAdvisor>) -> Result<sim_protocol::types::AiUsageToday, IpcError> {
+    ai.usage_today()
+}
+
+#[tauri::command]
+fn ai_city_quota_status(
+    state: State<'_, SharedSim>,
+    ai: State<'_, AiAdvisor>,
+) -> Result<sim_protocol::types::AiCityQuotaStatus, IpcError> {
+    ai.city_quota_status(&state.service)
+}
+
+#[tauri::command]
 fn proposal_status(state: State<'_, SharedSim>) -> Result<sim_protocol::ProposalStatus, IpcError> {
     let service = state.service.lock().map_err(|_| lock_err("模拟核心状态"))?;
     Ok(service.proposal_status())
@@ -394,6 +420,15 @@ pub fn build_app<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
     builder
         .manage(managed_sim)
         .setup(move |app| {
+            let ai_dir = app
+                .path()
+                .app_data_dir()
+                .ok()
+                .filter(|dir| std::fs::create_dir_all(dir).is_ok())
+                .unwrap_or_else(|| {
+                    std::env::temp_dir().join(format!("gecheng-ai-{}", std::process::id()))
+                });
+            app.manage(AiAdvisor::new(ai_dir));
             let preferred = app
                 .path()
                 .app_data_dir()
@@ -443,6 +478,9 @@ pub fn build_app<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
             proposal_status,
             proposal_resolve,
             advisor_diagnose,
+            advisor_free_question,
+            ai_usage_today,
+            ai_city_quota_status,
             advisor_preview_draft,
             advisor_apply_draft,
             advisor_ignore_draft,

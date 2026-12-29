@@ -3,7 +3,11 @@ import type {
   AdvisorDraft,
   AdvisorDraftPreview,
   AdvisorDraftResult,
+  AdvisorFreeQuestionRequest,
+  AdvisorFreeQuestionResponse,
   AdvisorQueryKind,
+  AiCityQuotaStatus,
+  AiUsageToday,
   AdvisorResponse,
   BuildingInspection,
   CommandResult,
@@ -310,6 +314,37 @@ function throwIpcError(error: IpcError): never {
  * 不在 TypeScript 侧复写城市经营规则（不扣款、不校验占用/余额、不计算道路掩码）。
  */
 export class MockSimBridge implements SimBridge {
+  public async advisorFreeQuestion(
+    request: AdvisorFreeQuestionRequest,
+  ): Promise<AdvisorFreeQuestionResponse> {
+    return {
+      city_epoch: request.city_epoch,
+      mode: "local_rules",
+      answer: "建议先检查供电和供水，再根据财政结余安排扩建。",
+      fallback_reason: "not_configured",
+    };
+  }
+
+  public async aiUsageToday(): Promise<AiUsageToday> {
+    const now = new Date();
+    const month = String(now.getMonth() + 1).padStart(2, "0");
+    const day = String(now.getDate()).padStart(2, "0");
+    return {
+      date: `${now.getFullYear()}-${month}-${day}`,
+      used_today: 0,
+      daily_limit: 50,
+    };
+  }
+
+  public async aiCityQuotaStatus(): Promise<AiCityQuotaStatus> {
+    return {
+      city_id: this.cityId,
+      tokens_used: 0,
+      token_limit: 200_000,
+      exhausted: false,
+    };
+  }
+
   private cityId: string;
   private cityName = "格城";
   private mapId = "plain";

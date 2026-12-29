@@ -3,7 +3,11 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import {
   type AdvisorDraftPreview,
   type AdvisorDraftResult,
+  type AdvisorFreeQuestionRequest,
+  type AdvisorFreeQuestionResponse,
   type AdvisorQueryKind,
+  type AiCityQuotaStatus,
+  type AiUsageToday,
   type AdvisorResponse,
   type BuildingInspection,
   type CommandResult,
@@ -44,6 +48,7 @@ import {
   validateSaveSlotListSafeIntegers,
   validateStateFrameSafeIntegers,
 } from "@gecheng/shared-protocol";
+import { validateFreeQuestion } from "./ai-validation";
 import { queryError } from "./query-error";
 
 /**
@@ -147,6 +152,37 @@ export class TauriSimBridge implements SimBridge {
       return validateAdvisorResponse(
         await invoke<AdvisorResponse>("advisor_diagnose", { query }),
       );
+    } catch (error) {
+      throw queryError(error);
+    }
+  }
+
+  public async advisorFreeQuestion(
+    request: AdvisorFreeQuestionRequest,
+  ): Promise<AdvisorFreeQuestionResponse> {
+    this.stats.invokeCount += 1;
+    try {
+      return validateFreeQuestion(
+        await invoke<AdvisorFreeQuestionResponse>("advisor_free_question", { request }),
+      );
+    } catch (error) {
+      throw queryError(error);
+    }
+  }
+
+  public async aiUsageToday(): Promise<AiUsageToday> {
+    this.stats.invokeCount += 1;
+    try {
+      return await invoke<AiUsageToday>("ai_usage_today");
+    } catch (error) {
+      throw queryError(error);
+    }
+  }
+
+  public async aiCityQuotaStatus(): Promise<AiCityQuotaStatus> {
+    this.stats.invokeCount += 1;
+    try {
+      return await invoke<AiCityQuotaStatus>("ai_city_quota_status");
     } catch (error) {
       throw queryError(error);
     }

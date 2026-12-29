@@ -66,6 +66,7 @@ impl StoredAiConfig {
 
 pub struct AiSecretsStore {
     dir: PathBuf,
+    pub(crate) quota: crate::ai_quota::AiQuotaStore,
     // 串行化读改写，防止仅更新配置时写回刚被清除的密钥。
     write_lock: Mutex<()>,
 }
@@ -77,8 +78,10 @@ mod v00130_ai_gateway;
 
 impl AiSecretsStore {
     pub fn new(dir: impl Into<PathBuf>) -> Self {
+        let dir = dir.into();
         Self {
-            dir: dir.into(),
+            quota: crate::ai_quota::AiQuotaStore::new(&dir),
+            dir,
             write_lock: Mutex::new(()),
         }
     }

@@ -13,11 +13,16 @@ use tauri::async_runtime::block_on;
 use super::{AiSecretsStore, StoredAiConfig, FILE_NAME};
 use crate::ai_gateway::{advise, test_connection, AdvisorAction, AdvisorReply};
 
+#[path = "free_question.rs"]
+mod free_question;
+
 const TEST_KEY: &str = "local-stub-only";
 const LIMIT: usize = 32 * 1024;
 const VALID: &str = r#"{"summary":"正常"}"#;
 
 enum Reply {
+    // 读完请求再执行回调，供切城和字符数断言使用。
+    OnRequest(Box<dyn FnOnce(usize) -> String + Send>),
     Content(&'static str),
     Raw(&'static str),
     Status(u16),
@@ -67,6 +72,7 @@ fn serve(mut socket: TcpStream, reply: Reply) -> io::Result<()> {
 
     // 每个响应都关闭连接，让 accept 次数与请求数一一对应。
     let payload = match reply {
+        Reply::OnRequest(reply) => reply(String::from_utf8_lossy(&bytes).chars().count()),
         Reply::Content(content) => envelope(content),
         Reply::Raw(body) => body.to_owned(),
         Reply::Status(code) => {
@@ -351,10 +357,11 @@ fn skips_network_when_key_missing_or_disabled() -> io::Result<()> {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         let (_dir, store) = make_store(listener.local_addr()?, enabled, key)?;
         expect_failure(Arc::clone(&store), AiFallbackReason::NotConfigured);
-        let result = block_on(test_connection(store));
+        let result = block_on(test_connection(store.clone()));
         assert_redacted(&result);
         assert!(!result.ok);
         assert_eq!(result.reason, Some(AiFallbackReason::NotConfigured));
+        assert_eq!(store.quota.usage_today(50).unwrap().used_today, 0);
         assert_no_connection(&listener)?;
     }
     Ok(())
