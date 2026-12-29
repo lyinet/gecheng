@@ -66,9 +66,14 @@ pub(crate) fn check_text(text: &str) -> Result<(), SaveError> {
     Ok(())
 }
 
-fn json_bytes(value: &impl serde::Serialize) -> Result<Vec<u8>, SaveError> {
+fn sized_json(value: &impl serde::Serialize) -> Result<String, SaveError> {
     let json = serde_json::to_string(value).map_err(|e| SaveError::Serialization(e.to_string()))?;
     check_size(json.len())?;
+    Ok(json)
+}
+
+fn json_bytes(value: &impl serde::Serialize) -> Result<Vec<u8>, SaveError> {
+    let json = sized_json(value)?;
     check_text(&json)?;
     Ok(json.into_bytes())
 }
@@ -76,7 +81,13 @@ fn json_bytes(value: &impl serde::Serialize) -> Result<Vec<u8>, SaveError> {
 /// D-T-29 内存往返用的原始状态（含会话回放，保留旧测试夹具的稀疏字段）。
 /// 手动存档必须用 encode_envelope，它排除回放且保留上次 K3 的发布输入。
 pub fn encode_state_payload(state: &SimState) -> Result<Vec<u8>, SaveError> {
-    json_bytes(state)
+    let json = sized_json(state)?;
+    // 只有此入口含回放。§10.1 的 jobs_quota 是模板 ID，恰好含配额扫描词。
+    // 仅排除这个完整的键值对，其余文本及正式存档仍执行原检查。
+    for part in json.split(r#""template_id":"jobs_quota""#) {
+        check_text(part)?;
+    }
+    Ok(json.into_bytes())
 }
 
 /// 从规范化 JSON payload 解码核心状态。

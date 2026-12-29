@@ -2,7 +2,9 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 mod advisor;
+mod proposal;
 pub use advisor::*;
+pub use proposal::*;
 
 /// 地图宽度（格）
 pub const MAP_WIDTH: u16 = 64;
@@ -322,6 +324,11 @@ pub struct MonthRecord {
     /// 设施维护合计（分，含道路、电力和供水，沿用原字段名）
     #[ts(type = "number")]
     pub road_upkeep_cents: i64,
+    /// 提案的一次性收支（分，收入为正）。已即时入账，缺省为零，不再计入月结净额。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    #[ts(type = "number")]
+    pub one_time_cents: Option<i64>,
     /// 净收支 = 住宅税 + 商业税 + 工业税 + AI 附加税 − 设施维护合计（分，可为负）
     #[ts(type = "number")]
     pub net_cents: i64,
@@ -434,6 +441,9 @@ impl HudSnapshot {
             check_safe_i64(record.industrial_tax_cents)?;
             check_safe_i64(record.ai_tax_cents)?;
             check_safe_i64(record.road_upkeep_cents)?;
+            if let Some(cents) = record.one_time_cents {
+                check_safe_i64(cents)?;
+            }
             check_safe_i64(record.net_cents)?;
         }
         Ok(())
@@ -688,6 +698,7 @@ impl LoadGameResponse {
 /// 完整回放指令集（tech-architecture §5.3）。导出给玩家的 SimCommand 排除内部指令。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "type")]
+#[serde(remote = "Self")]
 #[ts(rename = "ReplayCommand")]
 pub enum SimCommand {
     /// L 型铺路（0.0.0.1 单格铺路传 start == end）
@@ -735,6 +746,45 @@ pub enum SimCommand {
         draft_id: u64,
         actions: AdvisorFinanceActions,
     },
+    /// 壳层按登记的选项生成，回放不再访问模板或未决登记表。
+    ResolveProposal {
+        #[ts(type = "number")]
+        proposal_id: u64,
+        result: ProposalResult,
+        #[ts(type = "number")]
+        arrived_tick: u64,
+        template_id: String,
+        template_version: u32,
+        effects: Vec<ProposalEffect>,
+    },
+}
+
+impl SimCommand {
+    pub fn is_internal(&self) -> bool {
+        matches!(
+            self,
+            Self::ApplyAdvisorDraft { .. } | Self::ResolveProposal { .. }
+        )
+    }
+}
+
+// remote = "Self" 生成完整的编解码方法，ReplayEntry 直接使用。壳层的通用
+// sim_dispatch 反序列化裸指令，不能靠 TypeScript 的 Exclude 阻止伪造提案。
+impl Serialize for SimCommand {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        Self::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for SimCommand {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let command = Self::deserialize(deserializer)?;
+        // 顾问草案沿用已有的壳层拒绝路径和错误码。
+        if matches!(command, Self::ResolveProposal { .. }) {
+            return Err(serde::de::Error::custom("提案只能通过提案 ID 和选项确认"));
+        }
+        Ok(command)
+    }
 }
 
 /// 单格跳过/拒绝原因（tech-architecture §5.3）
@@ -860,5 +910,7 @@ pub struct ReplayEntry {
     pub tick: u64,
     #[ts(type = "number")]
     pub command_seq: u64,
+    #[serde(with = "SimCommand")]
+    #[ts(type = "ReplayCommand")]
     pub command: SimCommand,
 }

@@ -78,6 +78,24 @@ export type AdvisorDraftPreview = { draft_id: number, status: AdvisorDraftStatus
 
 export type AdvisorDraftResult = { "type": "Applied", command: CommandResult, } | { "type": "Ignored" } | { "type": "Rejected", status: AdvisorDraftStatus, } | { "type": "CommandRejected", error: CommandErrorCode, };
 
+export type ProposalResult = "a" | "b" | "shelved";
+
+export type ProposalEffect = { "type": "TreasuryDelta", amount_yuan: number, } | { "type": "HappinessTempBonus", delta: number, months: number, } | { "type": "TaxIncomeMultiplierPct", pct_delta: number, months: number, } | { "type": "EmploymentTempBonus", jobs_delta: number, months: number, };
+
+export type PolicyGroup = "happiness" | "tax_income" | "employment";
+
+export type ActivePolicy = { group: PolicyGroup,
+/**
+ * 按组分别表示满意度分值、税收倍率增减的百分点、岗位数。
+ */
+value: number, start_tick: number, expires_at_tick: number, proposal_id: number, };
+
+export type ProposalHistoryEntry = { proposal_id: number, template_id: string, result: ProposalResult, arrived_tick: number, resolved_tick: number, };
+
+export type BuzzHeadlines = [string, string] | [string, string, string];
+
+export type BuzzIssue = { tick: number, headlines: BuzzHeadlines, };
+
 export type TerrainKind = "plain" | "water" | "mountain";
 
 export type ZoneKind = "residential" | "commercial" | "industrial";
@@ -211,6 +229,10 @@ ai_tax_cents: number,
  * 设施维护合计（分，含道路、电力和供水，沿用原字段名）
  */
 road_upkeep_cents: number,
+/**
+ * 提案的一次性收支（分，收入为正）。已即时入账，缺省为零，不再计入月结净额。
+ */
+one_time_cents?: number,
 /**
  * 净收支 = 住宅税 + 商业税 + 工业税 + AI 附加税 − 设施维护合计（分，可为负）
  */
@@ -352,9 +374,9 @@ export type SaveGameResponse = { slot: string, city_id: string, revision: number
 
 export type LoadGameResponse = { slot: string, city_id: string, revision: number, tick: number, saved_at_unix_ms: number, snapshot: FullSnapshot, };
 
-export type ReplayCommand = { "type": "PlaceRoadPath", start: TileCoord, end: TileCoord, bend: BendDirection, } | { "type": "PlacePowerLinePath", start: TileCoord, end: TileCoord, bend: BendDirection, } | { "type": "PlaceZoneRect", zone: ZoneKind, start: TileCoord, end: TileCoord, } | { "type": "BulldozeRect", start: TileCoord, end: TileCoord, } | { "type": "PlaceBuilding", def_id: string, anchor: TileCoord, rotation: number, } | { "type": "SetTaxRates", r: number | null, c: number | null, i: number | null, } | { "type": "SetBudget", power: number | null, water: number | null, } | { "type": "AcceptEmergencyAid" } | { "type": "ApplyAdvisorDraft", draft_id: number, actions: AdvisorFinanceActions, };
+export type ReplayCommand = { "type": "PlaceRoadPath", start: TileCoord, end: TileCoord, bend: BendDirection, } | { "type": "PlacePowerLinePath", start: TileCoord, end: TileCoord, bend: BendDirection, } | { "type": "PlaceZoneRect", zone: ZoneKind, start: TileCoord, end: TileCoord, } | { "type": "BulldozeRect", start: TileCoord, end: TileCoord, } | { "type": "PlaceBuilding", def_id: string, anchor: TileCoord, rotation: number, } | { "type": "SetTaxRates", r: number | null, c: number | null, i: number | null, } | { "type": "SetBudget", power: number | null, water: number | null, } | { "type": "AcceptEmergencyAid" } | { "type": "ApplyAdvisorDraft", draft_id: number, actions: AdvisorFinanceActions, } | { "type": "ResolveProposal", proposal_id: number, result: ProposalResult, arrived_tick: number, template_id: string, template_version: number, effects: Array<ProposalEffect>, };
 
-export type SimCommand = Exclude<ReplayCommand, { type: "ApplyAdvisorDraft" }>;
+export type SimCommand = Exclude<ReplayCommand, { type: "ApplyAdvisorDraft" | "ResolveProposal" }>;
 
 export type TileRejectReason = "out_of_bounds" | "invalid_terrain" | "occupied" | "locked" | "unknown_def" | "nothing_to_bulldoze" | "not_supported_in_version";
 

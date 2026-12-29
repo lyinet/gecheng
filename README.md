@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://github.com/lyinet/gecheng/blob/main/LICENSE"><img alt="许可证 MIT" src="https://img.shields.io/badge/license-MIT-green.svg"></a>
   <a href="VERSION"><img alt="打包版本 0.0.1.0" src="https://img.shields.io/badge/package-0.0.1.0-blue.svg"></a>
-  <a href="docs/roadmap.md"><img alt="开发进度 0.0.11.0" src="https://img.shields.io/badge/development-0.0.11.0-teal.svg"></a>
+  <a href="docs/roadmap.md"><img alt="开发进度 0.0.12.0 切片 1" src="https://img.shields.io/badge/development-0.0.12.0%20slice%201-teal.svg"></a>
   <img alt="平台 macOS arm64" src="https://img.shields.io/badge/platform-macOS%20arm64-lightgrey.svg">
   <img alt="Tauri 2" src="https://img.shields.io/badge/Tauri-2-24C8DB.svg">
   <img alt="Rust" src="https://img.shields.io/badge/Rust-1.100.1-dea584.svg">
@@ -19,7 +19,9 @@
 
 格城是一款面向 macOS 的轻量城市建造策略游戏。在 64×64 的地图上铺路、划区、接通水电，让居民有房住、有工作。月底核对收支，再用污染和地价图层找出需要改善的街区。
 
-> **[0.0.11.0 AI 市政顾问（本地规则版）](docs/ipc-v0.0.11.0.md)已完成，可以从源码试玩。** 月结时人口达到 100 后，打开顶栏「AI 顾问」即可排查经营瓶颈、预览财政调整或定位推荐地块。下一版 **0.0.12.0** 计划加入市民热搜与议会提案。
+> **[0.0.11.0 AI 市政顾问（本地规则版）](docs/ipc-v0.0.11.0.md)已完成，可以从源码试玩。** 月结时人口达到 100 后，打开顶栏「AI 顾问」即可排查经营瓶颈、预览财政调整或定位推荐地块。
+>
+> **0.0.12.0 尚未完成。** 切片 1 已完成协议和模拟内核部分，市民热搜与议会表决界面尚未开放。
 >
 > 尚未发布安装包。根目录 [`VERSION`](VERSION) 记录的打包版本仍为 `0.0.1.0`。
 
@@ -54,7 +56,7 @@
 | 核心循环 | 0.0.0.1–0.0.0.4 | ✅ 已完成 | 铺路、住宅入住、月底收税 |
 | 各子系统 | 0.0.1.0–0.0.10.0 | ✅ 已实现 | 商业与工业、就业、水电、财政、环境、满意度、多槽位手动存读档、自动存档、坏档回退、启动大厅、预设地图、热力图与预警、起步清单、人口里程碑和 AI 建筑 |
 | AI 市政顾问（本地规则版） | [0.0.11.0](docs/ipc-v0.0.11.0.md) | ✅ 已完成 | A01–A20 本地诊断、财政草案预览与单次确认、指令回放、地块高亮与镜头定位 |
-| 市民热搜与议会提案（本地模板版） | 0.0.12.0 | 计划中 | 根据城市数据生成热搜，议会提供二选一提案，顶栏显示限时政策的剩余月数 |
+| 市民热搜与议会提案（本地模板版） | 0.0.12.0 | 开发中 | 切片 1 已完成热搜、提案和政策协议。内核通过 `ResolveProposal` 处理并回放表决与搁置。国库增减即时入账，满意度、税收倍率和就业补贴限时生效，同组新政策替换旧政策。切片 2 将把政策和提案历史写入存档 |
 | 接入大模型 | 0.0.13.0–0.0.13.1 | 规划中 | 可选的 OpenAI 兼容接口，失败时回退到本地模板 |
 | 打磨与试玩准备 | 0.0.14.0–0.0.14.2 | 规划中 | 本地试玩统计、诊断包、数值校准、画面和操作打磨 |
 | MVP 测试版 | 0.1.0.0 | 规划中 | 通过全部门禁后向首批试玩者分发 macOS arm64 安装包 |

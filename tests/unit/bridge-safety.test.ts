@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
 import {
   MAX_SAFE_INT,
+  assertPlayerCommand,
   assertSafeInteger,
   validateCommandResultSafeIntegers,
   validateFullSnapshotSafeIntegers,
@@ -8,6 +9,10 @@ import {
   type CommandResult,
   type FullSnapshot,
   type HudSnapshot,
+  type MonthRecord,
+  type ReplayCommand,
+  type ReplayEntry,
+  type SimCommand,
   type StateFrame,
 } from "@gecheng/shared-protocol";
 
@@ -85,6 +90,17 @@ function makeCommandResult(overrides: Partial<CommandResult> = {}): CommandResul
     ...overrides,
   };
 }
+
+it("完整回放可携带提案效果，玩家指令在类型和运行时均排除提案（D-T-04）", () => {
+  expectTypeOf<ReplayEntry["command"]>().toEqualTypeOf<ReplayCommand>();
+  expectTypeOf<Extract<SimCommand, { type: "ResolveProposal" }>>().toBeNever();
+  const command: ReplayCommand = {
+    type: "ResolveProposal", proposal_id: 1, result: "a", arrived_tick: 0,
+    template_id: "city_festival", template_version: 1,
+    effects: [{ type: "TreasuryDelta", amount_yuan: 500 }],
+  };
+  expect(() => assertPlayerCommand(command)).toThrow(TypeError);
+});
 
 describe("Bridge 安全整数边界（D-T-02）", () => {
   it("接受 ±(2^53−1) 边界值", () => {
@@ -164,7 +180,7 @@ describe("Bridge 安全整数边界（D-T-02）", () => {
     ).toThrow(RangeError);
   });
 
-  it("月度记录的商业税、工业税或 AI 附加税越界时被拒绝", () => {
+  it("月度记录兼容缺省的一次性收支，并复核各项金额的安全范围", () => {
     const frame: StateFrame = {
       city_epoch: 1,
       state_seq: 1,
@@ -185,6 +201,16 @@ describe("Bridge 安全整数边界（D-T-02）", () => {
     expect(
       validateStateFrameSafeIntegers({ ...frame, hud: makeHud({ monthly_records: [record] }) }),
     ).toBeTruthy();
+    expectTypeOf<MonthRecord["one_time_cents"]>().toEqualTypeOf<number | undefined>();
+    for (const one_time_cents of [-MAX_SAFE_INT, 0, MAX_SAFE_INT]) {
+      const hud = makeHud({ monthly_records: [{ ...record, one_time_cents }] });
+      expect(validateStateFrameSafeIntegers({ ...frame, hud }).hud).toBe(hud);
+    }
+    for (const one_time_cents of [-MAX_SAFE_INT - 1, MAX_SAFE_INT + 1, 0.5]) {
+      const hud = makeHud({ monthly_records: [{ ...record, one_time_cents }] });
+      expect(() => validateFullSnapshotSafeIntegers(makeSnapshot({ hud }))).toThrow(/one_time_cents/);
+      expect(() => validateStateFrameSafeIntegers({ ...frame, hud })).toThrow(/one_time_cents/);
+    }
     expect(() =>
       validateStateFrameSafeIntegers({
         ...frame,

@@ -4,7 +4,9 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use sim_protocol::{AiMode, MonthRecord, ReplayEntry, SimSpeed, TileSnapshot};
+use sim_protocol::{
+    ActivePolicy, AiMode, MonthRecord, ProposalHistoryEntry, ReplayEntry, SimSpeed, TileSnapshot,
+};
 
 use super::{
     check_size, json_bytes, validate_save_header, validation::validate_state, SaveEnvelopeHeader,
@@ -73,6 +75,13 @@ struct SavedState {
     next_entity_id: u64,
     proposal_seq: u64,
     last_proposal_tick: u64,
+    // 提案明细及本月一次性收支暂不进规范载荷，保留原存档格式。
+    #[serde(skip)]
+    active_policies: Vec<ActivePolicy>,
+    #[serde(skip)]
+    ai_proposal_history: Vec<ProposalHistoryEntry>,
+    #[serde(skip)]
+    month_one_time_cents: i64,
     milestone_mask: u8,
     #[serde(skip)]
     pending_proposals: u8,
@@ -97,7 +106,7 @@ fn is_zero_cents(value: &i64) -> bool {
     *value == 0
 }
 
-// 手动存档按字节核对规范 JSON。仅存档省略两个新增字段的零值，IPC 月报始终带齐金额。
+// 规范存档省略零值 AI 税和仅供本轮会话展示的提案一次性收支。
 #[derive(Serialize)]
 #[serde(remote = "MonthRecord")]
 struct SavedMonthRecord {
@@ -109,6 +118,8 @@ struct SavedMonthRecord {
     #[serde(skip_serializing_if = "is_zero_cents")]
     ai_tax_cents: i64,
     road_upkeep_cents: i64,
+    #[serde(skip)]
+    one_time_cents: Option<i64>,
     net_cents: i64,
 }
 

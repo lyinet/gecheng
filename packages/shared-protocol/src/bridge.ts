@@ -176,6 +176,9 @@ export function assertPlayerCommand(command: ReplayCommand): void {
   if (command.type === "ApplyAdvisorDraft") {
     throw new TypeError("顾问草案只能通过草案 ID 确认");
   }
+  if (command.type === "ResolveProposal") {
+    throw new TypeError("提案只能通过提案 ID 和选项确认");
+  }
 }
 
 export function assertDraftId(draftId: number): void {
@@ -249,6 +252,9 @@ function validateHudSafeIntegers(hud: HudSnapshot): HudSnapshot {
     assertSafeInteger(record.industrial_tax_cents, "MonthRecord.industrial_tax_cents");
     assertSafeInteger(record.ai_tax_cents, "MonthRecord.ai_tax_cents");
     assertSafeInteger(record.road_upkeep_cents, "MonthRecord.road_upkeep_cents");
+    if (record.one_time_cents !== undefined) {
+      assertSafeInteger(record.one_time_cents, "MonthRecord.one_time_cents");
+    }
     assertSafeInteger(record.net_cents, "MonthRecord.net_cents");
   }
   return hud;

@@ -19,7 +19,7 @@ pub struct CityCounts {
     pub jobs_ai: i64,
     /// 运转中自动化工厂的替代量合计，待全城工业岗位统计完毕后再截断。
     pub job_displacement: i64,
-    /// `J_policy`：就业政策的有符号增量，当前无生效政策。
+    /// `J_policy`：当前 Tick 生效的全城岗位增量，只计入 J_eff。
     pub jobs_policy: i64,
 }
 

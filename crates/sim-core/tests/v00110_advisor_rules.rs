@@ -259,6 +259,7 @@ fn month(month: u8, net: i64, upkeep: i64) -> MonthRecord {
         industrial_tax_cents: 30,
         ai_tax_cents: 40,
         road_upkeep_cents: upkeep,
+        one_time_cents: None,
         net_cents: net,
     }
 }

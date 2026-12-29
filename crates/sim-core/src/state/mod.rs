@@ -1,10 +1,11 @@
 //! 城市核心状态与引擎（tech-architecture §6）。
 //!
-//! `SimState` 是可完整序列化的全部模拟状态：货币、地块、计数器、PRNG、回放指令流。
+//! `SimState` 持有货币、地块、计数器、PRNG、提案与回放指令流。
 //! `city_epoch`/`state_seq`/`overlay_rev` 是前端渲染序号，不进状态哈希（§6.3），
 //! 因此放在 `SimEngine` 的独立字段上，不做进 `SimState`。
 
 mod day;
+mod proposal;
 mod publication;
 pub(crate) use publication::PublishedNetwork;
 pub mod satisfaction;
@@ -26,11 +27,11 @@ use crate::preset_maps;
 use crate::rng::{DeterministicRng, RngState};
 use crate::water::{self, WaterGrid};
 use sim_protocol::types::{
-    encode_environment_value, AdvisorBudgetPatch, AdvisorFinanceActions, AdvisorTaxPatch, AiMode,
-    BuildingInspection, CommandErrorCode, CommandResult, FullSnapshot, HudSnapshot, MonthRecord,
-    ReplayEntry, SimCommand, SimSpeed, StateFrame, TileInspection, TileOccupancy, TileSnapshot,
-    ZoneKind, TILE_FLAG_ABANDONED, TILE_FLAG_CONSTRUCTING, TILE_FLAG_NO_WATER, TILE_FLAG_STALLED,
-    WATER_OVERLAY_NONE,
+    encode_environment_value, ActivePolicy, AdvisorBudgetPatch, AdvisorFinanceActions,
+    AdvisorTaxPatch, AiMode, BuildingInspection, CommandErrorCode, CommandResult, FullSnapshot,
+    HudSnapshot, MonthRecord, PolicyGroup, ProposalHistoryEntry, ReplayEntry, SimCommand, SimSpeed,
+    StateFrame, TileInspection, TileOccupancy, TileSnapshot, ZoneKind, TILE_FLAG_ABANDONED,
+    TILE_FLAG_CONSTRUCTING, TILE_FLAG_NO_WATER, TILE_FLAG_STALLED, WATER_OVERLAY_NONE,
 };
 
 /// 开局初始国库余额：¥50,000（5,000,000 分，sim-rules §1）
@@ -102,7 +103,7 @@ impl BuildingOrder {
     }
 }
 
-/// 可完整序列化的城市模拟核心状态。
+/// 城市模拟核心状态。手动存档的持久化字段见 save/envelope.rs。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SimState {
     pub city_id: String,
@@ -156,8 +157,17 @@ pub struct SimState {
     pub building_order: BuildingOrder,
     /// 下一个实体 ID
     pub next_entity_id: u64,
+    /// 已分配的最大提案 ID，壳层从下一号继续。回放依靠已消费的 ID 恢复上界。
     pub proposal_seq: u64,
     pub last_proposal_tick: u64,
+    /// 本轮提案状态只在内存维护。过期条目等到 K2 清理，读取时按 Tick 过滤。
+    #[serde(skip)]
+    pub active_policies: Vec<ActivePolicy>,
+    #[serde(skip)]
+    pub ai_proposal_history: Vec<ProposalHistoryEntry>,
+    /// 本月已即时入账的提案收支，K2 只记账。
+    #[serde(skip)]
+    pub month_one_time_cents: i64,
     pub milestone_mask: u8,
     pub pending_proposals: u8,
     pub ai_mode: AiMode,
@@ -368,6 +378,9 @@ impl SimEngine {
             next_entity_id: 1,
             proposal_seq: 0,
             last_proposal_tick: 0,
+            active_policies: Vec::new(),
+            ai_proposal_history: Vec::new(),
+            month_one_time_cents: 0,
             milestone_mask: 0,
             pending_proposals: 0,
             ai_mode: AiMode::LocalRule,
@@ -765,7 +778,14 @@ impl SimEngine {
                 let delta = entry.tick.saturating_sub(engine.state.tick);
                 engine.step_ticks(delta);
             }
-            let _ = engine.apply_command(entry.command.clone());
+            let (result, _) = engine.apply_command(entry.command.clone());
+            // 玩家被拒也写回放，内部指令则只可能来自成功提交。
+            if !result.ok && entry.command.is_internal() {
+                return Err(format!(
+                    "回放中的内部指令 {} 被拒绝，原因为 {:?}",
+                    entry.command_seq, result.error
+                ));
+            }
         }
         Ok(engine)
     }
@@ -857,11 +877,11 @@ impl SimEngine {
 
     /// ② 每 Tick 计税累加（sim-rules §7.2，`docs/ipc-v0.0.1.0.md` §2.3）：
     /// `acc_tax_r += population × 2000 × tax_r × m_tax`、`acc_tax_c += 运转商业岗位 × 3000 × tax_c × m_tax`、
-    /// `acc_tax_i += 运转工业原始岗位 × 3000 × tax_i × m_tax`（m_tax 本版恒 100），
+    /// `acc_tax_i += 运转工业原始岗位 × 3000 × tax_i × m_tax`，四税逐 Tick 共用当时的倍率。
     /// AI 附加税中只有算力中心按现存排位递减，维护费按全部现存设施计。
     /// 人口与岗位都取本 Tick 开始时（指令后、日结前）的现场计数。
     fn accrue_taxes(&mut self) {
-        let m_tax = 100i128;
+        let m_tax = 100 + i128::from(self.state.policy_value(PolicyGroup::TaxIncome));
         let counts = self.city_counts();
         let population = i128::from(counts.population.max(0));
         let tax_r = i128::from(self.state.tax_r);
@@ -986,7 +1006,10 @@ impl SimEngine {
         &self,
         supplied: impl Fn(&TileSnapshot, u64, &crate::power::BuildingPower) -> bool,
     ) -> CityCounts {
-        let mut counts = CityCounts::default();
+        let mut counts = CityCounts {
+            jobs_policy: i64::from(self.state.policy_value(PolicyGroup::Employment)),
+            ..CityCounts::default()
+        };
         let mut new_power = BTreeMap::<u16, u32>::new();
         let mut new_water = BTreeMap::<u16, u32>::new();
         let mut completed = BTreeMap::<(u16, Option<u16>), CityCounts>::new();
@@ -1171,10 +1194,10 @@ impl SimEngine {
             .unwrap_or(0)
     }
 
-    /// ④ 月结 K2（sim-rules §7.3 第 1、2、4、5 步）：
+    /// ④ 月结 K2（sim-rules §7.3）：
     /// `tax_X = acc_tax_x div_euclid 3_000_000`（X = R / C / I / AI）、`upkeep = acc_upkeep div_euclid 30_000`，
     /// 余数各自留存；`net = tax_R + tax_C + tax_I + tax_AI − upkeep`，国库 += net（**不夹 0**）；
-    /// 写月度记录（滚动 12 条），设 `last_month_net_cents = net`。第 3 步清理到期政策尚未实现。
+    /// 一次性收支单列，月度记录滚动保留 12 条。记账后清理到期政策。
     pub(crate) fn run_month_step(&mut self) {
         let tax_r = self.state.acc_tax_r.div_euclid(3_000_000);
         let tax_r_rem = self.state.acc_tax_r.rem_euclid(3_000_000);
@@ -1204,6 +1227,7 @@ impl SimEngine {
         // 第 n 个月执行序号 300n−1 的月结，记录月份为第 n 月（`docs/ipc-v0.0.0.4.md` §2.1：
         // 年月由 tick_to_date(300(n−1)) 取，即该月第 1 天，对应执行序号 300(n−1)）。
         let date = clock::tick_to_date(self.state.tick.saturating_sub(299));
+        let one_time = std::mem::take(&mut self.state.month_one_time_cents);
         self.state.monthly_records.push(MonthRecord {
             year: date.year,
             month: date.month,
@@ -1212,11 +1236,18 @@ impl SimEngine {
             industrial_tax_cents: tax_i,
             ai_tax_cents: tax_ai,
             road_upkeep_cents: upkeep,
+            one_time_cents: (one_time != 0).then_some(one_time),
             net_cents: net,
         });
         if self.state.monthly_records.len() > 12 {
             self.state.monthly_records.remove(0);
         }
+
+        // 第 3 步：已按本 Tick 的倍率计税。到下一 Tick 开始时失效的政策也可移除。
+        let next_tick = self.state.tick.saturating_add(1);
+        self.state
+            .active_policies
+            .retain(|policy| policy.expires_at_tick > next_tick);
 
         // 第 4 步：按日结后的住宅入住总数逐档发奖，只增加国库，不回写本月净额。
         for (index, (threshold, reward_cents)) in POPULATION_MILESTONES.into_iter().enumerate() {
@@ -1411,11 +1442,31 @@ impl SimEngine {
                 },
             ),
             SimCommand::ApplyAdvisorDraft { actions, .. } => self.set_finances(command_id, actions),
+            SimCommand::ResolveProposal {
+                proposal_id,
+                result,
+                arrived_tick,
+                ref template_id,
+                ref effects,
+                ..
+            } => {
+                let entry = ProposalHistoryEntry {
+                    proposal_id,
+                    template_id: template_id.clone(),
+                    result,
+                    arrived_tick,
+                    resolved_tick: self.state.tick,
+                };
+                (
+                    self.resolve_proposal(command_id, entry, effects),
+                    Vec::new(),
+                )
+            }
             SimCommand::AcceptEmergencyAid => (self.accept_emergency_aid(command_id), Vec::new()),
         };
-        // 玩家指令即使被拒也记入回放。内部草案只有整卡校验成功才提交序号和回放条目，
+        // 玩家指令即使被拒也记入回放。内部指令只有整条校验成功才提交序号和回放条目，
         // 否则仅推进 command_seq 也会改变状态哈希（D-T-04）。
-        if result.ok || !matches!(cmd, SimCommand::ApplyAdvisorDraft { .. }) {
+        if result.ok || !cmd.is_internal() {
             self.command_seq = command_id;
             self.state.command_seq = command_id;
             self.state.replay_log.push(ReplayEntry {
@@ -1424,7 +1475,7 @@ impl SimEngine {
                 command: cmd,
             });
         }
-        // 月中建造扣款、拆除退款和援助立即生效，暂停时也不等下一 Tick。
+        // 月中建拆、援助和提案收支立即生效，暂停时也不等下一 Tick。
         if result.ok {
             self.update_deficit_warning(was_warning);
         }

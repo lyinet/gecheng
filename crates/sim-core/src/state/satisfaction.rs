@@ -2,7 +2,8 @@
 
 pub use sim_protocol::types::SatisfactionBreakdown;
 use sim_protocol::types::{
-    TileSnapshot, ZoneKind, TILE_FLAG_ABANDONED, TILE_FLAG_NO_POWER, TILE_FLAG_NO_WATER,
+    PolicyGroup, TileSnapshot, ZoneKind, TILE_FLAG_ABANDONED, TILE_FLAG_NO_POWER,
+    TILE_FLAG_NO_WATER,
 };
 
 use super::SimEngine;
@@ -22,12 +23,12 @@ fn score(
     pollution_level: u8,
     park_bonus: u8,
     employment: i16,
+    policy: i16,
 ) -> SatisfactionBreakdown {
     let tax = (-3 * (i16::from(tax_rate) - 9)).clamp(-25, 15);
     let utilities = (if powered { 5 } else { -15 }) + (if watered { 5 } else { -15 });
     let pollution = -i16::from(pollution_level.div_euclid(4));
     let park = i16::from(park_bonus);
-    let policy = 0; // 本版没有生效的 HappinessTempBonus。
     let total = (60 + tax + utilities + pollution + employment + park + policy).clamp(0, 100);
     SatisfactionBreakdown {
         tax,
@@ -115,7 +116,13 @@ impl SimEngine {
                 supply
             };
         Some(score(
-            tax_rate, powered, watered, pollution, park, employment,
+            tax_rate,
+            powered,
+            watered,
+            pollution,
+            park,
+            employment,
+            self.state.policy_value(PolicyGroup::Happiness),
         ))
     }
 

@@ -3,6 +3,10 @@ use std::path::PathBuf;
 
 use sim_protocol::save::{ENGINE_RULES_VERSION, SAVE_SCHEMA_VERSION};
 use sim_protocol::types::{
+    ActivePolicy, BuzzHeadlines, BuzzIssue, PolicyGroup, ProposalEffect, ProposalHistoryEntry,
+    ProposalResult,
+};
+use sim_protocol::types::{
     AdvisorActionCard, AdvisorActionPatch, AdvisorBudgetPatch, AdvisorDiagnosis, AdvisorDraft,
     AdvisorDraftChange, AdvisorDraftField, AdvisorDraftPreview, AdvisorDraftResult,
     AdvisorDraftStatus, AdvisorFinanceActions, AdvisorHighlight, AdvisorHighlightKind, AdvisorMode,
@@ -48,6 +52,13 @@ fn build_generated_ts() -> String {
         AdvisorDraftChange::decl(),
         AdvisorDraftPreview::decl(),
         AdvisorDraftResult::decl(),
+        ProposalResult::decl(),
+        ProposalEffect::decl(),
+        PolicyGroup::decl(),
+        ActivePolicy::decl(),
+        ProposalHistoryEntry::decl(),
+        BuzzHeadlines::decl(),
+        BuzzIssue::decl(),
         TerrainKind::decl(),
         ZoneKind::decl(),
         TileOccupancy::decl(),
@@ -80,7 +91,7 @@ fn build_generated_ts() -> String {
         SaveGameResponse::decl(),
         LoadGameResponse::decl(),
         SimCommand::decl(),
-        r#"type SimCommand = Exclude<ReplayCommand, { type: "ApplyAdvisorDraft" }>;"#.into(),
+        r#"type SimCommand = Exclude<ReplayCommand, { type: "ApplyAdvisorDraft" | "ResolveProposal" }>;"#.into(),
         TileRejectReason::decl(),
         RejectedTile::decl(),
         CommandErrorCode::decl(),
