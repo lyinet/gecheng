@@ -105,6 +105,8 @@ import { createLobbyUiController, displayCityName, shouldShowLaunchLobby, type L
 import { LaunchLobby, type LobbyMode } from "./LaunchLobby";
 import { ActivePolicies, OpinionDrawer } from "./opinion-panel";
 import { createOpinionController, EMPTY_OPINION_VIEW } from "./opinion-ui";
+import { CouncilPanel } from "./council-panel";
+import { createCouncilController, EMPTY_COUNCIL_VIEW } from "./council-ui";
 
 declare global {
   interface Window {
@@ -540,6 +542,9 @@ export function App() {
   const opinionDrawerOpen = drawer === "opinion";
   const [opinion, setOpinion] = useState(EMPTY_OPINION_VIEW);
   const opinionRef = useRef<ReturnType<typeof createOpinionController> | null>(null);
+  const opinionToggleRef = useRef<HTMLButtonElement>(null);
+  const [council, setCouncil] = useState(EMPTY_COUNCIL_VIEW);
+  const councilRef = useRef<ReturnType<typeof createCouncilController> | null>(null);
 
   const toggleStarterCollapsed = useCallback(() => {
     const next = !starterCollapsed;
@@ -807,14 +812,16 @@ export function App() {
   // 全局快捷键：Space 切换暂停/倍速；拖拽中 Tab 翻转折弯方向；Esc 作废拖拽 / 关闭确认框 / 退回检查模式
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      // 等待领取期间按钮禁用，焦点可能落到 body。保留 dialog 原生 Esc 取消行为。
-      if (document.querySelector("dialog[open]")) {
+      // 按钮禁用时焦点可能落到 body。只有议会卡片禁用原生 Esc 取消行为。
+      const dialog = document.querySelector("dialog[open]");
+      if (dialog) {
+        if (event.key === "Escape" && dialog.classList.contains("council-card")) event.preventDefault();
         event.stopPropagation();
         return;
       }
       if (
         event.target instanceof Element &&
-        event.target.closest(".finance-drawer, .advisor-drawer, .advisor-highlight-bar")
+        event.target.closest(".finance-drawer, .advisor-drawer, .advisor-highlight-bar, .council")
       ) return;
       if (
         (event.code === "Space" || event.key === " ") &&
@@ -951,9 +958,18 @@ export function App() {
     const opinionController = createOpinionController(
       () => bundle.bridge.proposalStatus(),
       () => syncStateRef.current.cityEpoch,
-      setOpinion,
+      (view) => {
+        setOpinion(view);
+        if (view.phase === "ready" && view.data) councilRef.current?.onPending(view.data.pending);
+      },
     );
     opinionRef.current = opinionController;
+    const councilController = createCouncilController(
+      (id, choice) => bundle.bridge.proposalResolve(id, choice),
+      () => opinionController.refresh(),
+      setCouncil,
+    );
+    councilRef.current = councilController;
 
     const resetTransientUi = (clearOverlaySelection = false) => {
       showToast(null);
@@ -968,19 +984,21 @@ export function App() {
       setPreviewBanner(null);
       setDrawer((current) => current === "slots" ? current : null);
       advisorController.reset();
+      councilController.reset();
       opinionController.reset();
       resetBuildInput();
       viewportRef.current?.setHoverPreviewStatus("inspect");
     };
 
-    const applyFullSnapshot = (snapshot: FullSnapshot, force = false) => {
+    const applyFullSnapshot = (snapshot: FullSnapshot, force = false, fromResync = false) => {
       const sync = syncStateRef.current;
       if (disposed || (!force && sync.resyncing)) return;
       if (!shouldApplyFullSnapshot(sync.cityEpoch, snapshot.city_epoch, force)) return;
+      const sameCityResync = fromResync && !force && sync.cityEpoch === snapshot.city_epoch;
       if (force || sync.cityEpoch !== snapshot.city_epoch) resetTransientUi(force);
       sync.cityEpoch = snapshot.city_epoch;
       sync.stateSeq = snapshot.state_seq;
-      void opinionController.onFullSnapshot();
+      void opinionController.onFullSnapshot(sameCityResync);
       closeGuard.updateCurrent({ cityEpoch: snapshot.city_epoch, stateSeq: snapshot.state_seq });
       setCityName(displayCityName(snapshot.city_name));
       setDisplayVersion(snapshot.display_version);
@@ -1004,7 +1022,7 @@ export function App() {
       } finally {
         syncStateRef.current.resyncing = false;
       }
-      applyFullSnapshot(snapshot);
+      applyFullSnapshot(snapshot, false, true);
     };
 
     const handleStateFrame = (frame: StateFrame) => {
@@ -1035,6 +1053,7 @@ export function App() {
       }
       // 重同步期间仍可能收到序号连续的旧城帧，清单和图层都等全量快照确认城市与版本。
       if (!sync.resyncing) {
+        councilController.onFrame(frame.council_pending_id);
         publishMilestones(updateMilestones(milestonesRef.current, frame.city_epoch, frame.hud.milestone_mask, "frame"));
         syncStarterChecklist(frame);
       }
@@ -1300,6 +1319,8 @@ export function App() {
       saveSlotsControllerRef.current = null;
       opinionController.dispose();
       opinionRef.current = null;
+      councilController.dispose();
+      councilRef.current = null;
       closeGuardRef.current = null;
       inspector.clear();
       inspectorRef.current = null;
@@ -1477,8 +1498,18 @@ export function App() {
 
         <div className="hud-group hud-group-right">
           <ActivePolicies view={opinion} tick={hud?.tick ?? 0} />
+          {!lobbyMode && (
+            <CouncilPanel
+              view={council}
+              fallbackFocus={opinionToggleRef}
+              onOpen={() => councilRef.current?.open()}
+              onDefer={() => councilRef.current?.defer()}
+              onChoose={(choice) => void councilRef.current?.choose(choice)}
+            />
+          )}
           <button
             type="button"
+            ref={opinionToggleRef}
             className="hud-action-button"
             data-testid="opinion-toggle"
             data-active={opinionDrawerOpen}

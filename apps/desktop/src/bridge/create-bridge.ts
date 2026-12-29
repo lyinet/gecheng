@@ -52,7 +52,7 @@ function parseMockOptionsFromUrl(): MockSimBridgeOptions {
   const scenario =
     scenarioRaw === "low_funds" ||
     scenarioRaw === "empty_funds" ||
-    (scenarioRaw === "advisor_highlights" && params.get("e2e") === "1")
+    (params.get("e2e") === "1" && (scenarioRaw === "advisor_highlights" || scenarioRaw === "pending_proposal"))
       ? scenarioRaw
       : "default";
   const treasuryRaw = params.get("treasury_cents");

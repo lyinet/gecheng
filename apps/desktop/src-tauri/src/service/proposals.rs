@@ -164,6 +164,8 @@ impl ProposalScheduler {
                     topic: fill(&template.topic),
                     option_a: fill(&template.option_a.text),
                     option_b: fill(&template.option_b.text),
+                    effects_a: Vec::new(),
+                    effects_b: Vec::new(),
                 };
                 self.pending.insert(
                     proposal_id,
@@ -276,11 +278,19 @@ impl SimService {
                 .pending
                 .values()
                 .next()
-                .map(|item| item.card.clone()),
+                .map(|item| PendingProposal {
+                    effects_a: item.effects_a.clone(),
+                    effects_b: item.effects_b.clone(),
+                    ..item.card.clone()
+                }),
             active_policies: self.engine.state().active_policies().copied().collect(),
             current_buzz,
             buzz_history: history.to_vec(),
         }
+    }
+
+    pub(super) fn pending_proposal_id(&self) -> Option<u64> {
+        self.proposals.pending.keys().next().copied()
     }
 
     // 倍速变化前也采样，哪怕暂停和恢复之间没有一次 pump，暂停时间也不会混入 R8。
@@ -356,6 +366,10 @@ impl SimService {
         })?;
         if outcome.result.ok {
             self.proposals.pending.remove(&proposal_id);
+            // execute_command 出帧时登记表尚未移除本次提案。
+            if let Some(frame) = &mut outcome.frame {
+                frame.council_pending_id = Some(self.pending_proposal_id().unwrap_or(0));
+            }
             if late_vote {
                 // 回放中的搁置已成功。给调用方的结果只回答本次玩家表决。
                 outcome.result.ok = false;

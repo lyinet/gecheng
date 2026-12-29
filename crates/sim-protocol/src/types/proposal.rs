@@ -101,7 +101,7 @@ impl BuzzIssue {
     }
 }
 
-/// 供议会卡片展示。效果只保存在壳层登记表。
+/// 供议会卡片展示。表决时以壳层登记表中的效果为准。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct PendingProposal {
     #[ts(type = "number")]
@@ -112,6 +112,10 @@ pub struct PendingProposal {
     pub topic: String,
     pub option_a: String,
     pub option_b: String,
+    #[serde(default)]
+    pub effects_a: Vec<ProposalEffect>,
+    #[serde(default)]
+    pub effects_b: Vec<ProposalEffect>,
 }
 
 /// 一次查询读取同一城市的提案、生效政策和热搜。往期按时间升序，不含当前期。

@@ -1401,6 +1401,7 @@ impl SimEngine {
         StateFrame {
             city_epoch: self.city_epoch,
             state_seq: self.state_seq,
+            council_pending_id: None,
             hud: self.hud_snapshot(),
             dirty_tiles: self.published_tiles(dirty_tiles),
             overlay_rev: self.overlay_rev,

@@ -96,7 +96,7 @@ export type BuzzHeadlines = [string, string] | [string, string, string];
 
 export type BuzzIssue = { tick: number, headlines: BuzzHeadlines, };
 
-export type PendingProposal = { proposal_id: number, arrived_tick: number, template_id: string, topic: string, option_a: string, option_b: string, };
+export type PendingProposal = { proposal_id: number, arrived_tick: number, template_id: string, topic: string, option_a: string, option_b: string, effects_a: Array<ProposalEffect>, effects_b: Array<ProposalEffect>, };
 
 export type ProposalStatus = { city_epoch: number, pending: PendingProposal | null, active_policies: Array<ActivePolicy>, current_buzz: BuzzIssue | null, buzz_history: Array<BuzzIssue>, };
 
@@ -344,7 +344,11 @@ alerts_count: number,
  */
 alerts: Array<ConditionAlert>, milestone_mask: number, pending_proposals: number, ai_mode: AiMode, };
 
-export type StateFrame = { city_epoch: number, state_seq: number, hud: HudSnapshot, dirty_tiles: Array<TileSnapshot>, overlay_rev: number, };
+export type StateFrame = { city_epoch: number, state_seq: number,
+/**
+ * 壳层附加的未决提案 ID。0 表示已清空，省略时不通知议会变更。
+ */
+council_pending_id?: number, hud: HudSnapshot, dirty_tiles: Array<TileSnapshot>, overlay_rev: number, };
 
 export type FullSnapshot = { city_id: string, city_name: string, map_id: string, city_epoch: number, state_seq: number, overlay_rev: number,
 /**

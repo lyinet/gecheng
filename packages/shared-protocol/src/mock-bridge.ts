@@ -318,6 +318,13 @@ export class MockSimBridge implements SimBridge {
   private stateSeq = 0;
   private commandSeq = 0;
   private proposalState: "pending" | "resolved" | "empty" = "empty";
+  private readonly festivalBonuses = {
+    a: { type: "HappinessTempBonus", delta: 6, months: 3 },
+    b: { type: "HappinessTempBonus", delta: -2, months: 2 },
+  } as const;
+  private festivalPolicy: ProposalStatus["active_policies"][number] = {
+    group: "happiness", value: 3, start_tick: 0, expires_at_tick: 1200, proposal_id: 2,
+  };
   private readonly advisorDrafts = new Map<number, AdvisorDraft>();
   private readonly advisorHighlights: boolean;
   private lastDraftId = 0;
@@ -443,7 +450,10 @@ export class MockSimBridge implements SimBridge {
   }
 
   private emitFrame(frame: StateFrame): StateFrame {
-    if (frame.city_epoch !== this.cityEpoch) this.advisorDrafts.clear();
+    if (frame.city_epoch !== this.cityEpoch) {
+      this.advisorDrafts.clear();
+      this.proposalState = "empty";
+    }
     this.cityEpoch = frame.city_epoch;
     this.stateSeq = frame.state_seq;
     this.overlayRev = frame.overlay_rev;
@@ -451,7 +461,11 @@ export class MockSimBridge implements SimBridge {
     for (const tile of frame.dirty_tiles) {
       this.tiles[tile.index] = structuredClone(tile);
     }
-    const published = { ...frame, hud: this.buildHud() };
+    const published = {
+      ...(this.proposalState === "pending" ? { council_pending_id: 1 } : {}),
+      ...frame,
+      hud: this.buildHud(),
+    };
     for (const listener of this.listeners) {
       listener(published);
     }
@@ -814,16 +828,16 @@ export class MockSimBridge implements SimBridge {
 
   async proposalStatus(): Promise<ProposalStatus> {
     const hasOpinion = this.proposalState !== "empty";
-    const expiresAtTick = 1200;
     return {
       city_epoch: this.cityEpoch,
       pending: this.proposalState === "pending" ? {
         proposal_id: 1, arrived_tick: 0, template_id: "city_festival",
         topic: "城市庆典", option_a: "举办全城庆典", option_b: "节省庆典开支",
+        effects_a: [{ ...this.festivalBonuses.a }, { type: "TreasuryDelta", amount_yuan: -5000 }],
+        effects_b: [{ type: "TreasuryDelta", amount_yuan: 3000 }, { ...this.festivalBonuses.b }],
       } : null,
-      active_policies: hasOpinion && this.hud.tick < expiresAtTick ? [{
-        group: "happiness", value: 3, start_tick: 0, expires_at_tick: expiresAtTick, proposal_id: 2,
-      }] : [],
+      active_policies: hasOpinion && this.hud.tick < this.festivalPolicy.expires_at_tick
+        ? [{ ...this.festivalPolicy }] : [],
       current_buzz: hasOpinion ? {
         tick: 300, headlines: [`${this.cityName}要办庆典了？`, "市民热议庆典预算"],
       } : null,
@@ -839,6 +853,11 @@ export class MockSimBridge implements SimBridge {
       throw new RangeError("提案不存在或已处理");
     }
     const commandId = assertSafeInteger(this.commandSeq + 1, "CommandResult.command_id");
+    const bonus = this.festivalBonuses[args[1]];
+    this.festivalPolicy = {
+      group: "happiness", value: bonus.delta, start_tick: this.hud.tick,
+      expires_at_tick: this.hud.tick + bonus.months * 300, proposal_id: args[0],
+    };
     this.proposalState = "resolved";
     this.commandSeq = commandId;
     return {

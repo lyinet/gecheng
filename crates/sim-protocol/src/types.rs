@@ -456,6 +456,11 @@ pub struct StateFrame {
     pub city_epoch: u32,
     #[ts(type = "number")]
     pub state_seq: u64,
+    /// 壳层附加的未决提案 ID。0 表示已清空，省略时不通知议会变更。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    #[ts(type = "number")]
+    pub council_pending_id: Option<u64>,
     pub hud: HudSnapshot,
     pub dirty_tiles: Vec<TileSnapshot>,
     pub overlay_rev: u32,
@@ -465,6 +470,9 @@ impl StateFrame {
     /// 校验状态帧中的 64 位整数边界
     pub fn validate_safe_integers(&self) -> Result<(), IpcError> {
         check_safe_u64(self.state_seq)?;
+        if let Some(id) = self.council_pending_id {
+            check_safe_u64(id)?;
+        }
         self.hud.validate_safe_integers()?;
         for tile in &self.dirty_tiles {
             if let Some(id) = tile.building_id {

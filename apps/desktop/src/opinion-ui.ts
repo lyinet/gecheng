@@ -2,6 +2,7 @@ import type { ActivePolicy, BuzzIssue, ProposalStatus } from "../../../packages/
 
 export interface OpinionView {
   data: {
+    pending: ProposalStatus["pending"];
     current: BuzzIssue | null;
     history: BuzzIssue[];
     policies: ActivePolicy[];
@@ -43,6 +44,7 @@ export function createOpinionController(
       return;
     }
     data = {
+      pending: next.pending,
       current: next.current_buzz,
       // 协议按时间升序返回往期，仅在收到新数据时反转一份用于展示。
       history: [...next.buzz_history].reverse(),
@@ -53,8 +55,9 @@ export function createOpinionController(
 
   return {
     refresh,
-    async onFullSnapshot() {
-      if (!needsSnapshotRefresh) return;
+    async onFullSnapshot(sameCityResync = false) {
+      // 跳号或重同步期间可能漏掉唯一的提案清空帧，快照本身不包含提案。
+      if (!needsSnapshotRefresh && !sameCityResync) return;
       needsSnapshotRefresh = false;
       await refresh();
     },

@@ -435,7 +435,8 @@ impl SimService {
 
         // 暂停中调税、调拨款或领取援助也会推进序号，不能按脏格或 Tick 过滤。
         let frame = if self.engine.state_seq() > prev_seq {
-            let frame = self.engine.build_state_frame(dirty_tiles);
+            let mut frame = self.engine.build_state_frame(dirty_tiles);
+            frame.council_pending_id = self.pending_proposal_id();
             frame.validate_safe_integers()?;
             Some(frame)
         } else {
@@ -448,7 +449,8 @@ impl SimService {
     /// 切换倍速：内核侧递增 `state_seq` 并出帧（不写回放流），节拍器同步重置基线。
     pub fn set_speed(&mut self, speed: SimSpeed) -> Result<StateFrame, IpcError> {
         self.sample_proposal_clock();
-        let frame = self.engine.set_speed(speed);
+        let mut frame = self.engine.set_speed(speed);
+        frame.council_pending_id = self.pending_proposal_id();
         self.scheduler.set_speed(speed);
         frame.validate_safe_integers()?;
         Ok(frame)
@@ -465,8 +467,13 @@ impl SimService {
     /// 每批正数 Tick 推送一帧。没有到期 Tick 时也要处理刚满运行时限的搁置。
     /// 引擎统一分配帧序号，倍速与节拍不写回放流（tech §5.2、§5.3）。
     pub fn advance_ticks(&mut self, ticks: u64) -> Result<Option<StateFrame>, IpcError> {
-        let frame = self.advance_with_proposals(ticks)?;
-        if let Some(f) = &frame {
+        let proposal_seq = self.engine.state().proposal_seq;
+        let mut frame = self.advance_with_proposals(ticks)?;
+        if let Some(f) = &mut frame {
+            // 同一批次可能先搁置再登记新提案，合帧后以最终登记表为准。
+            f.council_pending_id = self
+                .pending_proposal_id()
+                .or_else(|| (self.engine.state().proposal_seq != proposal_seq).then_some(0));
             f.validate_safe_integers()?;
         }
         Ok(frame)
@@ -593,6 +600,7 @@ impl SimService {
         let frame = StateFrame {
             city_epoch: snapshot.city_epoch,
             state_seq: snapshot.state_seq,
+            council_pending_id: None,
             hud: snapshot.hud.clone(),
             dirty_tiles: snapshot.tiles.clone(),
             overlay_rev: snapshot.overlay_rev,
@@ -751,6 +759,7 @@ impl SimService {
         let frame = StateFrame {
             city_epoch: snapshot.city_epoch,
             state_seq: snapshot.state_seq,
+            council_pending_id: None,
             hud: snapshot.hud.clone(),
             dirty_tiles: snapshot.tiles.clone(),
             overlay_rev: snapshot.overlay_rev,

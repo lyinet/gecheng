@@ -151,13 +151,38 @@ describe("生效政策与舆情查询", () => {
     expect(policiesHtml(state.view, 300)).toBe("");
   });
 
+  it("同城重同步补查一次，首次快照和重置后的快照各自只查一次", async () => {
+    const { controller, readStatus, state, status } = setup();
+    await controller.onFullSnapshot();
+    await controller.onFullSnapshot();
+    expect(readStatus).toHaveBeenCalledTimes(1);
+    await controller.onFullSnapshot(true);
+    await controller.onFullSnapshot();
+    expect(readStatus).toHaveBeenCalledTimes(2);
+    controller.reset();
+    status.city_epoch = ++state.epoch;
+    await controller.onFullSnapshot(false);
+    expect(readStatus).toHaveBeenCalledTimes(3);
+    controller.reset();
+    await controller.onFullSnapshot(true);
+    await controller.onFullSnapshot();
+    expect(readStatus).toHaveBeenCalledTimes(4);
+  });
+
   it("普通状态帧不触发查询，舆情和顾问入口分别刷新各自的抽屉", () => {
     const app = readFileSync(new URL("../../apps/desktop/src/App.tsx", import.meta.url), "utf8");
     expect(app.match(/\bproposalStatus\s*\(/g)).toHaveLength(1);
     expect(app).toContain("() => bundle.bridge.proposalStatus()");
     expect(app.match(/\b(?:opinionController|opinionRef\.current\??)\.(?:onFullSnapshot|refresh)\(/g))
-      .toEqual(["opinionController.onFullSnapshot(", "opinionRef.current?.refresh("]);
-    expect(app).toMatch(/sync\.stateSeq = snapshot\.state_seq;\s*void opinionController\.onFullSnapshot\(\)/);
+      .toEqual(["opinionController.refresh(", "opinionController.onFullSnapshot(", "opinionRef.current?.refresh("]);
+    expect(app).toMatch(/createCouncilController\(\s*\(id, choice\) => bundle\.bridge\.proposalResolve\(id, choice\),\s*\(\) => opinionController\.refresh\(\),/);
+    expect(app).toContain("const sameCityResync = fromResync && !force && sync.cityEpoch === snapshot.city_epoch;");
+    expect(app).toContain("applyFullSnapshot(snapshot, false, true);");
+    expect(app).toMatch(/sync\.stateSeq = snapshot\.state_seq;\s*void opinionController\.onFullSnapshot\(sameCityResync\)/);
+    const handler = app.match(/const handleStateFrame = [\s\S]*?\n    \};/)?.[0] ?? "";
+    expect(handler).not.toMatch(/proposalStatus|opinionController|opinionRef/);
+    expect(handler).toMatch(/if \(!sync\.resyncing\) \{\s*councilController\.onFrame\(frame\.council_pending_id\);/);
+    expect(handler.match(/councilController\./g)).toHaveLength(1);
     expect(app).toContain('if (next === "opinion") void opinionRef.current?.refresh()');
     expect(app).toContain('if (next === "advisor") void advisorRef.current?.refresh()');
   });
