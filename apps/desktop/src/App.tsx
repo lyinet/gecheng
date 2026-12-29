@@ -68,6 +68,7 @@ import { createUtilityOverlayController, createTileInspector, type InspectionVie
 import { createFinanceController, EMPTY_FINANCE } from "./finance-ui";
 import { BankruptBuildNotice, EmergencyAidDialog, FinanceDrawer, FinanceHudAlerts } from "./finance-panels";
 import { createAdvisorController, EMPTY_ADVISOR, shouldShowAdvisor } from "./advisor-ui";
+import { createFreeQuestionController, EMPTY_FREE_QUESTION } from "./advisor-free-question";
 import { AdvisorDrawer, ClearAdvisorHighlightButton } from "./advisor-panel";
 import { TileInspectorPanel, UtilityHud } from "./utility-panels";
 import { HappinessHud, OverlayControls } from "./environment-panels";
@@ -507,6 +508,8 @@ export function App() {
   const [finance, setFinance] = useState(EMPTY_FINANCE);
   const advisorRef = useRef<ReturnType<typeof createAdvisorController> | null>(null);
   const [advisor, setAdvisor] = useState(EMPTY_ADVISOR);
+  const freeQuestionRef = useRef<ReturnType<typeof createFreeQuestionController> | null>(null);
+  const [freeQuestion, setFreeQuestion] = useState(EMPTY_FREE_QUESTION);
   const [advisorHighlight, setAdvisorHighlight] = useState<AdvisorSelection | null>(null);
   const [saveUi, setSaveUi] = useState<SaveUiState>(EMPTY_SAVE_UI_STATE);
   const [saveSlotsUi, setSaveSlotsUi] = useState<SaveSlotsUiState>(EMPTY_SAVE_SLOTS_UI_STATE);
@@ -905,6 +908,12 @@ export function App() {
     financeRef.current = controls;
     const advisorController = createAdvisorController(bundle.bridge, setAdvisor, highlightActions.onClear);
     advisorRef.current = advisorController;
+    const freeQuestionController = createFreeQuestionController(
+      bundle.bridge,
+      () => syncStateRef.current.cityEpoch,
+      setFreeQuestion,
+    );
+    freeQuestionRef.current = freeQuestionController;
     const inspector = createTileInspector(bundle.bridge, () => syncStateRef.current.cityEpoch, setInspection);
     inspectorRef.current = inspector;
     const overlay = createUtilityOverlayController(bundle.bridge, (layer, cells) => {
@@ -986,6 +995,7 @@ export function App() {
       setPreviewBanner(null);
       setDrawer((current) => current === "slots" ? current : null);
       advisorController.reset();
+      freeQuestionController.reset();
       councilController.reset();
       opinionController.reset();
       resetBuildInput();
@@ -1313,6 +1323,8 @@ export function App() {
       financeRef.current = null;
       advisorController.dispose();
       advisorRef.current = null;
+      freeQuestionController.dispose();
+      freeQuestionRef.current = null;
       overlay.reset();
       overlayRef.current = null;
       unsubscribeSaveUi();
@@ -2013,6 +2025,11 @@ export function App() {
             onDecide={(id, decision) => void advisorRef.current?.decide(id, decision)}
             onRefresh={() => void advisorRef.current?.refresh()}
             onClose={() => setDrawer(null)}
+            freeQuestion={{
+              view: freeQuestion,
+              onInput: (text) => freeQuestionRef.current?.setInput(text),
+              onSubmit: () => void freeQuestionRef.current?.submit(),
+            }}
           />
         )}
       </div>

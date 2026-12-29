@@ -8,6 +8,7 @@ import {
   type AdvisorDecision,
   type AdvisorView,
 } from "./advisor-ui";
+import type { FreeQuestionView } from "./advisor-free-question";
 
 interface AdvisorDrawerProps {
   view: AdvisorView;
@@ -21,6 +22,11 @@ interface AdvisorDrawerProps {
   onDecide: (draftId: number, decision: AdvisorDecision) => void;
   onRefresh: () => void;
   onClose: () => void;
+  freeQuestion?: {
+    view: FreeQuestionView;
+    onInput: (text: string) => void;
+    onSubmit: () => void;
+  };
 }
 
 interface ActionCardProps extends Pick<AdvisorDrawerProps, "tick" | "highlightControls" | "onDecide" | "onRefresh"> {
@@ -110,14 +116,14 @@ function ActionCard({ card, ruleKey, busy, tick, highlightControls, onDecide, on
 }
 
 export function AdvisorDrawer({
-  view, tick, highlightControls, onDiagnose, onDecide, onRefresh, onClose,
+  view, tick, highlightControls, onDiagnose, onDecide, onRefresh, onClose, freeQuestion,
 }: AdvisorDrawerProps) {
   const { diagnosis, cards, busy, error } = view;
   return (
     <aside className="advisor-drawer" id="advisor-drawer" data-testid="advisor-drawer" aria-label="AI 市政顾问">
       <div className="advisor-drawer-header">
         <h2>AI 市政顾问</h2>
-        <span className="advisor-badge" data-testid="advisor-mode-badge">本地规则模式</span>
+        <span className="advisor-badge" data-testid="advisor-mode-badge">{freeQuestion?.view.badge ?? "本地规则模式"}</span>
         <button type="button" className="hud-action-button" data-testid="advisor-close"
           aria-label="关闭顾问抽屉" onClick={onClose}>
           关闭
@@ -133,6 +139,39 @@ export function AdvisorDrawer({
           ))}
         </div>
         <p className="advisor-hint">配置模型后可自由提问</p>
+        {freeQuestion && (
+          <form className="advisor-free-question" onSubmit={(event) => {
+            event.preventDefault();
+            freeQuestion.onSubmit();
+          }}>
+            <div className="advisor-free-question-controls">
+              <input
+                data-testid="advisor-free-input"
+                aria-label="自由提问"
+                type="text"
+                value={freeQuestion.view.input}
+                disabled={freeQuestion.view.busy}
+                onChange={(event) => freeQuestion.onInput(event.target.value)}
+              />
+              <button
+                type="submit"
+                className="hud-action-button"
+                data-testid="advisor-free-submit"
+                disabled={freeQuestion.view.busy}
+              >
+                {freeQuestion.view.busy ? "正在回答…" : "提问"}
+              </button>
+            </div>
+            {freeQuestion.view.busy && <p role="status">正在回答…</p>}
+            {freeQuestion.view.error && <p role="alert" className="advisor-error">{freeQuestion.view.error}</p>}
+            {freeQuestion.view.answer !== undefined && (
+              <div className="advisor-free-answer" data-testid="advisor-free-answer">
+                <p>{freeQuestion.view.question}</p>
+                <p>{freeQuestion.view.answer}</p>
+              </div>
+            )}
+          </form>
+        )}
         {busy === "diagnose" && <p role="status">正在诊断…</p>}
         {error && <p role="alert" className="advisor-error">{error}</p>}
         {diagnosis && (

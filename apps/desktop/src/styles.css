@@ -1985,6 +1985,36 @@ html[data-e2e="1"] *::after {
   background: #ccfbf1;
 }
 
+.advisor-free-question {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.advisor-free-question-controls {
+  display: flex;
+  gap: 8px;
+}
+
+.advisor-free-question-controls input {
+  min-width: 0;
+  flex: 1;
+}
+
+.advisor-free-answer {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #f8fafc;
+}
+
+.advisor-free-answer p {
+  margin: 0;
+}
+
+.advisor-free-answer p + p {
+  margin-top: 6px;
+}
+
 .advisor-status[data-status="pending"] {
   color: #92400e;
   background: #fef3c7;
