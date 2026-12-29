@@ -255,6 +255,31 @@ async fn advisor_free_question(
 }
 
 #[tauri::command]
+fn ai_get_config(ai: State<'_, AiAdvisor>) -> Result<sim_protocol::types::AiConfigView, IpcError> {
+    ai.config_view()
+}
+
+#[tauri::command]
+fn ai_set_config(
+    ai: State<'_, AiAdvisor>,
+    request: sim_protocol::types::AiConfigUpdateRequest,
+) -> Result<sim_protocol::types::AiConfigView, IpcError> {
+    ai.save_config(request)
+}
+
+#[tauri::command]
+fn ai_clear_key(ai: State<'_, AiAdvisor>) -> Result<sim_protocol::types::AiConfigView, IpcError> {
+    ai.clear_key()
+}
+
+#[tauri::command]
+async fn ai_test_connection(
+    ai: State<'_, AiAdvisor>,
+) -> Result<sim_protocol::types::AiConnectionTestResult, IpcError> {
+    ai.test_connection().await
+}
+
+#[tauri::command]
 fn ai_usage_today(ai: State<'_, AiAdvisor>) -> Result<sim_protocol::types::AiUsageToday, IpcError> {
     ai.usage_today()
 }
@@ -479,6 +504,10 @@ pub fn build_app<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
             proposal_resolve,
             advisor_diagnose,
             advisor_free_question,
+            ai_get_config,
+            ai_set_config,
+            ai_clear_key,
+            ai_test_connection,
             ai_usage_today,
             ai_city_quota_status,
             advisor_preview_draft,

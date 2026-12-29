@@ -214,18 +214,24 @@ fn ai_response<T: serde::Serialize>(result: Result<T, sim_protocol::IpcError>) -
     }
 }
 
-fn advisor_free_question(state: &ServerState, body: &[u8]) -> (u16, Value) {
+fn advisor_free_question(state: &ServerState, ai: &AiAdvisor, body: &[u8]) -> (u16, Value) {
     let request = match serde_json::from_slice(body) {
         Ok(req) => req,
         Err(e) => return bad_request(&format!("顾问请求不合法: {e}")),
     };
+    ai_async_response(ai.free_question(&state.service, request))
+}
+
+fn ai_async_response<T: serde::Serialize>(
+    call: impl std::future::Future<Output = Result<T, sim_protocol::IpcError>>,
+) -> (u16, Value) {
     let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
     else {
         return lock_error();
     };
-    ai_response(runtime.block_on(http_ai_advisor().free_question(&state.service, request)))
+    ai_response(runtime.block_on(call))
 }
 
 fn advisor_request<T: serde::de::DeserializeOwned, R: serde::Serialize>(
@@ -298,6 +304,17 @@ fn respond_to_request(
 }
 
 fn route(state: &ServerState, method: &str, raw_path: &str, body: &[u8]) -> (u16, Value) {
+    route_with_ai(state, method, raw_path, body, http_ai_advisor)
+}
+
+// 仅 AI 路由初始化本机存储，测试可注入独立目录的顾问实例。
+fn route_with_ai<'a>(
+    state: &ServerState,
+    method: &str,
+    raw_path: &str,
+    body: &[u8],
+    advisor: impl FnOnce() -> &'a AiAdvisor,
+) -> (u16, Value) {
     let (path, query) = match raw_path.split_once('?') {
         Some((p, q)) => (p, q),
         None => (raw_path, ""),
@@ -352,10 +369,18 @@ fn route(state: &ServerState, method: &str, raw_path: &str, body: &[u8]) -> (u16
                 Err(e) => map_invalid_argument(e),
             }
         }
-        ("POST", "/api/advisor_free_question") => advisor_free_question(state, body),
-        ("GET" | "POST", "/api/ai_usage_today") => ai_response(http_ai_advisor().usage_today()),
+        ("POST", "/api/advisor_free_question") => advisor_free_question(state, advisor(), body),
+        ("GET" | "POST", "/api/ai_get_config") => ai_response(advisor().config_view()),
+        ("POST", "/api/ai_set_config") => match serde_json::from_slice(body) {
+            Ok(request) => ai_response(advisor().save_config(request)),
+            // 反序列化错误可能包含请求原文。
+            Err(_) => bad_request("AI 配置请求不合法，请检查配置字段和每日限额（0–200）"),
+        },
+        ("POST", "/api/ai_clear_key") => ai_response(advisor().clear_key()),
+        ("POST", "/api/ai_test_connection") => ai_async_response(advisor().test_connection()),
+        ("GET" | "POST", "/api/ai_usage_today") => ai_response(advisor().usage_today()),
         ("GET" | "POST", "/api/ai_city_quota_status") => {
-            ai_response(http_ai_advisor().city_quota_status(&state.service))
+            ai_response(advisor().city_quota_status(&state.service))
         }
         ("POST", "/api/advisor_diagnose") => {
             advisor_request(state, body, |service, req: DiagnoseRequest| {
@@ -931,6 +956,56 @@ mod tests {
                 code
             );
         }
+    }
+
+    #[test]
+    fn ai_config_routes_validate_requests_and_keep_key_private() {
+        let dir = tempfile::tempdir().unwrap();
+        let ai = AiAdvisor::new(dir.path().to_owned());
+        let state = ServerState {
+            service: Mutex::new(SimService::new(DEFAULT_CITY_SEED, "http-settings").unwrap()),
+            frames: Mutex::new(VecDeque::new()),
+        };
+        let key = "demo-token-value";
+        let call = |method: &str, path: &str, body: &[u8], expected: u16| {
+            let (status, payload) = route_with_ai(&state, method, path, body, || &ai);
+            let text = payload.to_string();
+            assert!(!text.contains(key));
+            assert!(!text.contains("api_key"));
+            assert_eq!(status, expected, "{method} {path}");
+            payload
+        };
+        let get = "/api/ai_get_config";
+        let set = "/api/ai_set_config";
+        let mut config = call("GET", get, b"", 200);
+        assert_eq!(config["key_configured"], false);
+        config["config"]["enabled"] = json!(true);
+        config["config"]["base_url"] = json!("https://example.invalid/v1");
+        config["config"]["daily_limit"] = json!(18);
+        let mut update = json!({"config": config["config"], "api_key": key});
+        let bytes = serde_json::to_vec(&update).unwrap();
+        call("POST", set, &bytes[..bytes.len() - 1], 400);
+        let saved = call("POST", set, &bytes, 200);
+        assert_eq!(saved["key_configured"], true);
+        assert_eq!(saved["config"], config["config"]);
+        assert_eq!(call("GET", get, b"", 200), saved);
+        assert_eq!(call("POST", get, b"{}", 200), saved);
+
+        let blank = json!({"config": config["config"], "api_key": "   "});
+        let error = call("POST", set, &serde_json::to_vec(&blank).unwrap(), 400);
+        assert_eq!(error["code"], "invalid_argument");
+        assert_eq!(error["message"], "API Key 不能为空或全为空白");
+        update["config"]["daily_limit"] = json!(201);
+        let invalid = serde_json::to_vec(&update).unwrap();
+        call("POST", set, &invalid, 400);
+        assert_eq!(call("GET", get, b"", 200), saved);
+        let cleared = call("POST", "/api/ai_clear_key", b"{}", 200);
+        assert_eq!(cleared, config);
+        let result = call("POST", "/api/ai_test_connection", b"{}", 200);
+        assert_eq!(result, json!({"ok": false, "reason": "not_configured"}));
+        let usage = call("GET", "/api/ai_usage_today", b"", 200);
+        assert_eq!(usage["used_today"], 0);
+        assert_eq!(usage["daily_limit"], 18);
     }
 
     #[test]

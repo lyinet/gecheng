@@ -1,3 +1,4 @@
+import { AI_PRESETS } from "./ai-presets";
 import { assertProposalVote, type ProposalStatus } from "./bridge";
 import type {
   AdvisorDraft,
@@ -7,6 +8,9 @@ import type {
   AdvisorFreeQuestionResponse,
   AdvisorQueryKind,
   AiCityQuotaStatus,
+  AiConfigUpdateRequest,
+  AiConfigView,
+  AiConnectionTestResult,
   AiUsageToday,
   AdvisorResponse,
   BuildingInspection,
@@ -325,14 +329,59 @@ export class MockSimBridge implements SimBridge {
     };
   }
 
-  public async aiUsageToday(): Promise<AiUsageToday> {
+  private aiConfig: AiConfigView["config"] = {
+    enabled: false,
+    preset: "deepseek",
+    base_url: AI_PRESETS.deepseek.base_url,
+    model: AI_PRESETS.deepseek.model,
+    daily_limit: 50,
+  };
+  private aiKeyConfigured = false;
+  private aiProbes = { date: "", used_today: 0 };
+
+  public async aiGetConfig(): Promise<AiConfigView> {
+    return { config: { ...this.aiConfig }, key_configured: this.aiKeyConfigured };
+  }
+
+  public async aiSetConfig(request: AiConfigUpdateRequest): Promise<AiConfigView> {
+    const { enabled, preset, base_url, model, daily_limit } = request.config;
+    if (!Number.isInteger(daily_limit) || daily_limit < 0 || daily_limit > 200) {
+      throw new Error("每日限额应在 0–200 之间");
+    }
+    if (request.api_key !== undefined) {
+      if (!request.api_key.trim()) throw new Error("API Key 不能为空或全为空白");
+      this.aiKeyConfigured = true;
+    }
+    this.aiConfig = { enabled, preset, base_url, model, daily_limit };
+    return this.aiGetConfig();
+  }
+
+  public async aiClearKey(): Promise<AiConfigView> {
+    this.aiKeyConfigured = false;
+    return this.aiGetConfig();
+  }
+
+  public async aiTestConnection(): Promise<AiConnectionTestResult> {
+    if (!this.aiConfig.enabled || !this.aiKeyConfigured) {
+      return { ok: false, reason: "not_configured" };
+    }
+    this.todayAiProbes().used_today += 1;
+    return { ok: true, latency_ms: 12 };
+  }
+
+  private todayAiProbes() {
     const now = new Date();
     const month = String(now.getMonth() + 1).padStart(2, "0");
     const day = String(now.getDate()).padStart(2, "0");
+    const date = `${now.getFullYear()}-${month}-${day}`;
+    if (this.aiProbes.date !== date) this.aiProbes = { date, used_today: 0 };
+    return this.aiProbes;
+  }
+
+  public async aiUsageToday(): Promise<AiUsageToday> {
     return {
-      date: `${now.getFullYear()}-${month}-${day}`,
-      used_today: 0,
-      daily_limit: 50,
+      ...this.todayAiProbes(),
+      daily_limit: this.aiConfig.daily_limit,
     };
   }
 

@@ -103,6 +103,7 @@ import {
 import { createCloseGuard, handleBeforeUnload, shouldBlockClose } from "./close-guard";
 import { createLobbyUiController, displayCityName, shouldShowLaunchLobby, type LobbyUiController } from "./lobby-ui";
 import { LaunchLobby, type LobbyMode } from "./LaunchLobby";
+import { AiSettingsDrawer } from "./ai-settings-panel";
 import { ActivePolicies, OpinionDrawer } from "./opinion-panel";
 import { createOpinionController, EMPTY_OPINION_VIEW } from "./opinion-ui";
 import { CouncilPanel } from "./council-panel";
@@ -115,7 +116,7 @@ declare global {
 }
 
 type ActiveTool = "none" | BuildTool;
-type WorkspaceDrawer = "finance" | "slots" | "advisor" | "opinion" | null;
+type WorkspaceDrawer = "finance" | "slots" | "advisor" | "opinion" | "settings" | null;
 
 interface ZoneToolMeta {
   readonly tool: ZoneTool;
@@ -540,6 +541,7 @@ export function App() {
   const advisorVisible = shouldShowAdvisor(milestones.mask, lobbyMode);
   const advisorDrawerOpen = advisorVisible && drawer === "advisor";
   const opinionDrawerOpen = drawer === "opinion";
+  const settingsDrawerOpen = drawer === "settings";
   const [opinion, setOpinion] = useState(EMPTY_OPINION_VIEW);
   const opinionRef = useRef<ReturnType<typeof createOpinionController> | null>(null);
   const opinionToggleRef = useRef<HTMLButtonElement>(null);
@@ -1415,7 +1417,7 @@ export function App() {
             data-testid="btn-open-lobby"
             disabled={!lobbyController || saveControlsBusy || saveSlotsUi.busy}
             onClick={() => {
-              if (advisorDrawerOpen) setDrawer(null);
+              if (advisorDrawerOpen || settingsDrawerOpen) setDrawer(null);
               if (closeGuardRef.current?.getCachedUnsavedProgress()) setLobbyMode("confirm");
               else returnToLobby();
             }}
@@ -1521,6 +1523,20 @@ export function App() {
             }}
           >
             市民舆情
+          </button>
+          <button
+            type="button"
+            className="hud-action-button"
+            data-testid="settings-toggle"
+            data-active={settingsDrawerOpen}
+            aria-expanded={settingsDrawerOpen}
+            aria-controls={settingsDrawerOpen ? "settings-drawer" : undefined}
+            onClick={(event) => {
+              event.currentTarget.blur();
+              showDrawer(settingsDrawerOpen ? null : "settings");
+            }}
+          >
+            设置
           </button>
           {advisorVisible && (
             <button
@@ -1655,7 +1671,10 @@ export function App() {
 
       <div
         className="workspace-shell"
-        data-drawer-open={financeDrawerOpen || saveSlotsPanelOpen || advisorDrawerOpen || opinionDrawerOpen ? "true" : "false"}
+        data-drawer-open={
+          financeDrawerOpen || saveSlotsPanelOpen || advisorDrawerOpen || opinionDrawerOpen || settingsDrawerOpen
+            ? "true" : "false"
+        }
       >
         <main className="viewport-stage" ref={stageRef}>
         <div className="canvas-host" ref={canvasHostRef} />
@@ -1978,6 +1997,9 @@ export function App() {
         )}
         {opinionDrawerOpen && (
           <OpinionDrawer view={opinion} onClose={() => setDrawer(null)} />
+        )}
+        {settingsDrawerOpen && bridgeBundleRef.current && (
+          <AiSettingsDrawer bridge={bridgeBundleRef.current.bridge} onClose={() => setDrawer(null)} />
         )}
         {advisorDrawerOpen && (
           <AdvisorDrawer

@@ -5,6 +5,9 @@ import type {
   AdvisorFreeQuestionResponse,
   AdvisorQueryKind,
   AiCityQuotaStatus,
+  AiConfigUpdateRequest,
+  AiConfigView,
+  AiConnectionTestResult,
   AiUsageToday,
   AdvisorResponse,
   BuildingInspection,
@@ -65,6 +68,10 @@ export interface SimBridge {
   proposalResolve(proposalId: number, option: "a" | "b"): Promise<CommandResult>;
   advisorDiagnose(query: AdvisorQueryKind): Promise<AdvisorResponse>;
   advisorFreeQuestion(request: AdvisorFreeQuestionRequest): Promise<AdvisorFreeQuestionResponse>;
+  aiGetConfig(): Promise<AiConfigView>;
+  aiSetConfig(request: AiConfigUpdateRequest): Promise<AiConfigView>;
+  aiClearKey(): Promise<AiConfigView>;
+  aiTestConnection(): Promise<AiConnectionTestResult>;
   aiUsageToday(): Promise<AiUsageToday>;
   aiCityQuotaStatus(): Promise<AiCityQuotaStatus>;
   advisorPreviewDraft(draftId: number): Promise<AdvisorDraftPreview>;

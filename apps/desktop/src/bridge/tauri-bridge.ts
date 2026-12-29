@@ -7,6 +7,9 @@ import {
   type AdvisorFreeQuestionResponse,
   type AdvisorQueryKind,
   type AiCityQuotaStatus,
+  type AiConfigUpdateRequest,
+  type AiConfigView,
+  type AiConnectionTestResult,
   type AiUsageToday,
   type AdvisorResponse,
   type BuildingInspection,
@@ -48,7 +51,7 @@ import {
   validateSaveSlotListSafeIntegers,
   validateStateFrameSafeIntegers,
 } from "@gecheng/shared-protocol";
-import { validateFreeQuestion } from "./ai-validation";
+import { validateAiConfigView, validateAiConnectionTest, validateFreeQuestion } from "./ai-validation";
 import { queryError } from "./query-error";
 
 /**
@@ -168,6 +171,31 @@ export class TauriSimBridge implements SimBridge {
     } catch (error) {
       throw queryError(error);
     }
+  }
+
+  private async invokeAi(command: string, args?: { request: AiConfigUpdateRequest }): Promise<unknown> {
+    this.stats.invokeCount += 1;
+    try {
+      return await invoke(command, args);
+    } catch (error) {
+      throw queryError(error);
+    }
+  }
+
+  public async aiGetConfig(): Promise<AiConfigView> {
+    return validateAiConfigView(await this.invokeAi("ai_get_config"));
+  }
+
+  public async aiSetConfig(request: AiConfigUpdateRequest): Promise<AiConfigView> {
+    return validateAiConfigView(await this.invokeAi("ai_set_config", { request }));
+  }
+
+  public async aiClearKey(): Promise<AiConfigView> {
+    return validateAiConfigView(await this.invokeAi("ai_clear_key"));
+  }
+
+  public async aiTestConnection(): Promise<AiConnectionTestResult> {
+    return validateAiConnectionTest(await this.invokeAi("ai_test_connection"));
   }
 
   public async aiUsageToday(): Promise<AiUsageToday> {

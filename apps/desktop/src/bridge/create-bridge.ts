@@ -25,7 +25,7 @@ import {
   validateSaveSlotListSafeIntegers,
   validateStateFrameSafeIntegers,
 } from "@gecheng/shared-protocol";
-import { validateFreeQuestion } from "./ai-validation";
+import { validateAiConfigView, validateAiConnectionTest, validateFreeQuestion } from "./ai-validation";
 import { HttpSimBridge } from "./http-bridge";
 import { TauriSimBridge } from "./tauri-bridge";
 
@@ -155,6 +155,22 @@ export function createSimBridge(): BridgeBundle {
     async advisorFreeQuestion(request) {
       stats.invokeCount += 1;
       return validateFreeQuestion(await mock.advisorFreeQuestion(request));
+    },
+    async aiGetConfig() {
+      stats.invokeCount += 1;
+      return validateAiConfigView(await mock.aiGetConfig());
+    },
+    async aiSetConfig(request) {
+      stats.invokeCount += 1;
+      return validateAiConfigView(await mock.aiSetConfig(request));
+    },
+    async aiClearKey() {
+      stats.invokeCount += 1;
+      return validateAiConfigView(await mock.aiClearKey());
+    },
+    async aiTestConnection() {
+      stats.invokeCount += 1;
+      return validateAiConnectionTest(await mock.aiTestConnection());
     },
     async aiUsageToday() {
       stats.invokeCount += 1;

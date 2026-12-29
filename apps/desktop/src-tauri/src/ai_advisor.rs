@@ -5,11 +5,12 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use sim_protocol::types::{
     AdvisorFreeQuestionRequest, AdvisorFreeQuestionResponse, AdvisorMode, AiCityQuotaStatus,
-    AiUsageToday, IpcError, IpcErrorCode,
+    AiConfigUpdateRequest, AiConfigView, AiConnectionTestResult, AiUsageToday, IpcError,
+    IpcErrorCode,
 };
 
 use crate::ai_gateway::{self, AdvisorCity, AdvisorReply};
-use crate::ai_secrets::AiSecretsStore;
+use crate::ai_secrets::{AiSecretsError, AiSecretsStore};
 use crate::service::SimService;
 
 pub struct AiAdvisor {
@@ -18,6 +19,20 @@ pub struct AiAdvisor {
 
 fn lock(service: &Mutex<SimService>) -> Result<MutexGuard<'_, SimService>, IpcError> {
     service.lock().map_err(|_| crate::lock_err("模拟核心状态"))
+}
+
+fn config_error(error: AiSecretsError) -> IpcError {
+    let code = match error {
+        AiSecretsError::InvalidKey | AiSecretsError::InvalidDailyLimit => {
+            IpcErrorCode::InvalidArgument
+        }
+        _ => crate::lock_err("AI 配置").code,
+    };
+    // AiSecretsError 只含错误类别，不含文件内容或反序列化错误原文。
+    IpcError {
+        code,
+        message: error.to_string(),
+    }
 }
 
 impl AiAdvisor {
@@ -32,11 +47,33 @@ impl AiAdvisor {
         Self { store }
     }
 
-    pub fn usage_today(&self) -> Result<AiUsageToday, IpcError> {
-        let (view, _) = self
-            .store
+    pub fn config_view(&self) -> Result<AiConfigView, IpcError> {
+        self.store
             .load_view()
-            .map_err(|_| crate::lock_err("AI 配置"))?;
+            .map(|(view, _)| view)
+            .map_err(config_error)
+    }
+
+    pub fn save_config(&self, request: AiConfigUpdateRequest) -> Result<AiConfigView, IpcError> {
+        self.store
+            .save(request)
+            .map(|(view, _)| view)
+            .map_err(config_error)
+    }
+
+    pub fn clear_key(&self) -> Result<AiConfigView, IpcError> {
+        self.store
+            .clear_key()
+            .map(|(view, _)| view)
+            .map_err(config_error)
+    }
+
+    pub async fn test_connection(&self) -> Result<AiConnectionTestResult, IpcError> {
+        Ok(ai_gateway::test_connection(self.store.clone()).await)
+    }
+
+    pub fn usage_today(&self) -> Result<AiUsageToday, IpcError> {
+        let view = self.config_view()?;
         self.store
             .quota
             .usage_today(view.config.daily_limit)
@@ -112,7 +149,88 @@ impl AiAdvisor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sim_protocol::types::AiFallbackReason;
+    use sim_protocol::types::{AiFallbackReason, AiProviderConfig};
+
+    #[test]
+    fn config_round_trip_never_returns_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let advisor = AiAdvisor::new(dir.path().to_owned());
+        let initial = advisor.config_view().unwrap();
+        assert!(!initial.key_configured);
+        assert_eq!(initial.config, AiProviderConfig::default());
+
+        let key = "test-credential";
+        let mut config = AiProviderConfig {
+            enabled: true,
+            model: "demo-model".into(),
+            ..initial.config
+        };
+        let saved = advisor
+            .save_config(AiConfigUpdateRequest {
+                config: config.clone(),
+                api_key: Some(key.into()),
+            })
+            .unwrap();
+        assert!(saved.key_configured);
+        let loaded = advisor.config_view().unwrap();
+        assert_eq!(loaded, saved);
+        for view in [saved, loaded] {
+            let text = serde_json::to_string(&view).unwrap();
+            assert!(!text.contains(key));
+            assert!(!text.contains("api_key"));
+        }
+
+        config.daily_limit = 23;
+        let updated = advisor
+            .save_config(AiConfigUpdateRequest {
+                config: config.clone(),
+                api_key: None,
+            })
+            .unwrap();
+        assert!(updated.key_configured);
+        assert_eq!(updated.config, config);
+        assert_eq!(advisor.usage_today().unwrap().daily_limit, 23);
+        let cleared = advisor.clear_key().unwrap();
+        assert!(!cleared.key_configured);
+        assert_eq!(cleared.config, config);
+        assert_eq!(advisor.config_view().unwrap(), cleared);
+    }
+
+    #[test]
+    fn invalid_config_is_rejected_without_writing() {
+        let dir = tempfile::tempdir().unwrap();
+        let advisor = AiAdvisor::new(dir.path().to_owned());
+        let initial = advisor.config_view().unwrap();
+        let mut request = AiConfigUpdateRequest {
+            config: initial.config.clone(),
+            api_key: Some("   ".into()),
+        };
+        let blank = advisor.save_config(request.clone()).unwrap_err();
+        assert_eq!(blank.code, IpcErrorCode::InvalidArgument);
+        assert_eq!(blank.message, "API Key 不能为空或全为空白");
+        request.api_key = Some("sample-setting-value".into());
+        request.config.daily_limit = 201;
+        let limit = advisor.save_config(request).unwrap_err();
+        assert_eq!(limit.code, IpcErrorCode::InvalidArgument);
+        assert_eq!(limit.message, "每日限额应在 0–200 之间");
+        assert_eq!(advisor.config_view().unwrap(), initial);
+    }
+
+    #[test]
+    fn unconfigured_connection_test_does_not_charge() {
+        let dir = tempfile::tempdir().unwrap();
+        let advisor = AiAdvisor::new(dir.path().to_owned());
+        let before = advisor.usage_today().unwrap().used_today;
+        let result = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(advisor.test_connection())
+            .unwrap();
+        assert!(!result.ok);
+        assert_eq!(result.reason, Some(AiFallbackReason::NotConfigured));
+        assert_eq!(advisor.usage_today().unwrap().used_today, before);
+    }
 
     #[test]
     fn unconfigured_question_uses_local_summary_without_charging() {

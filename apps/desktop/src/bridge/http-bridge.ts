@@ -6,6 +6,9 @@ import {
   type AdvisorFreeQuestionResponse,
   type AdvisorQueryKind,
   type AiCityQuotaStatus,
+  type AiConfigUpdateRequest,
+  type AiConfigView,
+  type AiConnectionTestResult,
   type AiUsageToday,
   type AdvisorResponse,
   type BuildingInspection,
@@ -46,7 +49,7 @@ import {
   validateSaveSlotListSafeIntegers,
   validateStateFrameSafeIntegers,
 } from "@gecheng/shared-protocol";
-import { validateFreeQuestion } from "./ai-validation";
+import { validateAiConfigView, validateAiConnectionTest, validateFreeQuestion } from "./ai-validation";
 import { queryError } from "./query-error";
 
 /** 帧轮询间隔（毫秒）：桌面端走 Tauri Channel 直推，浏览器模式靠轮询补齐，100 ms 足够验收手感 */
@@ -158,6 +161,26 @@ export class HttpSimBridge implements SimBridge {
     return validateFreeQuestion(
       await this.post<AdvisorFreeQuestionResponse>("/api/advisor_free_question", request),
     );
+  }
+
+  public async aiGetConfig(): Promise<AiConfigView> {
+    this.stats.invokeCount += 1;
+    return validateAiConfigView(await this.post<unknown>("/api/ai_get_config", {}));
+  }
+
+  public async aiSetConfig(request: AiConfigUpdateRequest): Promise<AiConfigView> {
+    this.stats.invokeCount += 1;
+    return validateAiConfigView(await this.post<unknown>("/api/ai_set_config", request));
+  }
+
+  public async aiClearKey(): Promise<AiConfigView> {
+    this.stats.invokeCount += 1;
+    return validateAiConfigView(await this.post<unknown>("/api/ai_clear_key", {}));
+  }
+
+  public async aiTestConnection(): Promise<AiConnectionTestResult> {
+    this.stats.invokeCount += 1;
+    return validateAiConnectionTest(await this.post<unknown>("/api/ai_test_connection", {}));
   }
 
   public async aiUsageToday(): Promise<AiUsageToday> {

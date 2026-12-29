@@ -2155,3 +2155,41 @@ html[data-e2e="1"] *::after {
   cursor: wait;
   opacity: 0.65;
 }
+
+.advisor-drawer-body.ai-settings-body {
+  display: block;
+  overflow-y: auto;
+}
+
+.ai-settings-fields {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.ai-settings-fields > label:not(.ai-settings-switch) {
+  display: grid;
+  gap: 4px;
+}
+
+.ai-settings-fields input:not([type="checkbox"]),
+.ai-settings-fields select {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid currentColor;
+  border-radius: 5px;
+  font: inherit;
+}
+
+.ai-settings-switch,
+.ai-settings-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
