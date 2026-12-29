@@ -1414,6 +1414,54 @@ html[data-e2e="1"] *::after {
   border-bottom: 1px solid #e2e8f0;
 }
 
+.hud-policies {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: #334155;
+  font-size: 11px;
+  line-height: 14px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.hud-policies li {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.hud-policies li span:first-child {
+  font-weight: 600;
+}
+
+.opinion-body h3 {
+  margin: 0;
+  color: #0f172a;
+  font-size: 14px;
+}
+
+.opinion-body h4,
+.opinion-body p {
+  margin: 10px 0 0;
+  color: #64748b;
+  font-size: 12px;
+}
+
+.opinion-headlines {
+  margin: 8px 0 0;
+  padding-left: 22px;
+  color: #334155;
+  font-size: 13px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.opinion-headlines li::marker {
+  color: #0369a1;
+  font-weight: 600;
+}
+
 .save-slots-drawer {
   flex: 0 0 390px;
   width: 390px;

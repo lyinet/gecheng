@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://github.com/lyinet/gecheng/blob/main/LICENSE"><img alt="许可证 MIT" src="https://img.shields.io/badge/license-MIT-green.svg"></a>
   <a href="VERSION"><img alt="打包版本 0.0.1.0" src="https://img.shields.io/badge/package-0.0.1.0-blue.svg"></a>
-  <a href="docs/roadmap.md"><img alt="开发进度 0.0.12.0 切片 3" src="https://img.shields.io/badge/development-0.0.12.0%20slice%203-teal.svg"></a>
+  <a href="docs/roadmap.md"><img alt="开发进度 0.0.12.0 切片 4" src="https://img.shields.io/badge/development-0.0.12.0%20slice%204-teal.svg"></a>
   <img alt="平台 macOS arm64" src="https://img.shields.io/badge/platform-macOS%20arm64-lightgrey.svg">
   <img alt="Tauri 2" src="https://img.shields.io/badge/Tauri-2-24C8DB.svg">
   <img alt="Rust" src="https://img.shields.io/badge/Rust-1.100.1-dea584.svg">
@@ -21,7 +21,7 @@
 
 > **[0.0.11.0 AI 市政顾问（本地规则版）](docs/ipc-v0.0.11.0.md)已完成，可以从源码试玩。** 月结时人口达到 100 后，打开顶栏「AI 顾问」即可排查经营瓶颈、预览财政调整或定位推荐地块。
 >
-> **0.0.12.0 仍在开发中。** 切片 3 已完成壳层调度、提案生成与表决、自动搁置和市民热搜，已接通 Tauri、HTTP 和 Mock 三端。市民热搜与议会表决界面尚未开放。
+> **0.0.12.0 仍在开发中。** 切片 4 已完成。点击顶栏「市民舆情」可打开标有「本地模式」的抽屉，查看当期和往期热搜。顶栏同时显示生效政策及剩余月数。议会徽标和二选一提案卡计划在切片 5 加入。
 >
 > 尚未发布安装包。根目录 [`VERSION`](VERSION) 记录的打包版本仍为 `0.0.1.0`。
 
@@ -56,7 +56,7 @@
 | 核心循环 | 0.0.0.1–0.0.0.4 | ✅ 已完成 | 铺路、住宅入住、月底收税 |
 | 各子系统 | 0.0.1.0–0.0.10.0 | ✅ 已实现 | 商业与工业、就业、水电、财政、环境、满意度、多槽位手动存读档、自动存档、坏档回退、启动大厅、预设地图、热力图与预警、起步清单、人口里程碑和 AI 建筑 |
 | AI 市政顾问（本地规则版） | [0.0.11.0](docs/ipc-v0.0.11.0.md) | ✅ 已完成 | A01–A20 本地诊断、财政草案预览与单次确认、指令回放、地块高亮与镜头定位 |
-| 市民热搜与议会提案（本地模板版） | 0.0.12.0 | 开发中 | 切片 1–2 已完成协议、表决与搁置回放、政策和提案历史存档，以及 12 个提案模板和 44 条热搜模板。切片 3 已完成月结与拐点调度、提案生命周期和市民热搜，Tauri、HTTP 和 Mock 均支持查询与表决 |
+| 市民热搜与议会提案（本地模板版） | 0.0.12.0 | 开发中 | 切片 1–3 已完成协议、回放、存档、调度和提案生命周期，提供 12 个提案模板和 44 条热搜模板，Tauri、HTTP 和 Mock 均支持查询与表决。切片 4 新增市民舆情入口与抽屉，标注本地模式，展示当期和往期热搜，顶栏显示生效政策和剩余月数。切片 5 计划加入议会徽标和二选一提案卡 |
 | 接入大模型 | 0.0.13.0–0.0.13.1 | 规划中 | 可选的 OpenAI 兼容接口，失败时回退到本地模板 |
 | 打磨与试玩准备 | 0.0.14.0–0.0.14.2 | 规划中 | 本地试玩统计、诊断包、数值校准、画面和操作打磨 |
 | MVP 测试版 | 0.1.0.0 | 规划中 | 通过全部门禁后向首批试玩者分发 macOS arm64 安装包 |

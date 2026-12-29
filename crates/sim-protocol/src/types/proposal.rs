@@ -114,11 +114,12 @@ pub struct PendingProposal {
     pub option_b: String,
 }
 
-/// 一次查询读取同一城市的提案和热搜。往期按时间升序，不含当前期。
+/// 一次查询读取同一城市的提案、生效政策和热搜。往期按时间升序，不含当前期。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct ProposalStatus {
     pub city_epoch: u32,
     pub pending: Option<PendingProposal>,
+    pub active_policies: Vec<ActivePolicy>,
     pub current_buzz: Option<BuzzIssue>,
     pub buzz_history: Vec<BuzzIssue>,
 }

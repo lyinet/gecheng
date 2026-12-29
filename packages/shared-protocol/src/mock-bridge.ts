@@ -347,6 +347,7 @@ export class MockSimBridge implements SimBridge {
     this.cityId = options.cityId ?? "e2e-city";
     this.displayVersion = options.displayVersion ?? "0.0.0.1";
     this.hud = createInitialHud(resolveScenarioTreasury(options));
+    if (this.proposalState === "pending") this.hud.tick = 300;
     this.tiles = createInitialTiles();
 
     this.controller = {
@@ -812,16 +813,23 @@ export class MockSimBridge implements SimBridge {
   }
 
   async proposalStatus(): Promise<ProposalStatus> {
+    const hasOpinion = this.proposalState !== "empty";
+    const expiresAtTick = 1200;
     return {
       city_epoch: this.cityEpoch,
       pending: this.proposalState === "pending" ? {
         proposal_id: 1, arrived_tick: 0, template_id: "city_festival",
         topic: "城市庆典", option_a: "举办全城庆典", option_b: "节省庆典开支",
       } : null,
-      current_buzz: this.proposalState !== "empty" ? {
-        tick: 0, headlines: [`${this.cityName}要办庆典了？`, "市民热议庆典预算"],
+      active_policies: hasOpinion && this.hud.tick < expiresAtTick ? [{
+        group: "happiness", value: 3, start_tick: 0, expires_at_tick: expiresAtTick, proposal_id: 2,
+      }] : [],
+      current_buzz: hasOpinion ? {
+        tick: 300, headlines: [`${this.cityName}要办庆典了？`, "市民热议庆典预算"],
       } : null,
-      buzz_history: [],
+      buzz_history: hasOpinion ? [{
+        tick: 0, headlines: ["新公园开门迎客", "居民盼增设夜间公交"],
+      }] : [],
     };
   }
 

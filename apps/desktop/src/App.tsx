@@ -103,6 +103,8 @@ import {
 import { createCloseGuard, handleBeforeUnload, shouldBlockClose } from "./close-guard";
 import { createLobbyUiController, displayCityName, shouldShowLaunchLobby, type LobbyUiController } from "./lobby-ui";
 import { LaunchLobby, type LobbyMode } from "./LaunchLobby";
+import { ActivePolicies, OpinionDrawer } from "./opinion-panel";
+import { createOpinionController, EMPTY_OPINION_VIEW } from "./opinion-ui";
 
 declare global {
   interface Window {
@@ -111,7 +113,7 @@ declare global {
 }
 
 type ActiveTool = "none" | BuildTool;
-type WorkspaceDrawer = "finance" | "slots" | "advisor" | null;
+type WorkspaceDrawer = "finance" | "slots" | "advisor" | "opinion" | null;
 
 interface ZoneToolMeta {
   readonly tool: ZoneTool;
@@ -535,6 +537,9 @@ export function App() {
   const saveSlotsPanelOpen = drawer === "slots";
   const advisorVisible = shouldShowAdvisor(milestones.mask, lobbyMode);
   const advisorDrawerOpen = advisorVisible && drawer === "advisor";
+  const opinionDrawerOpen = drawer === "opinion";
+  const [opinion, setOpinion] = useState(EMPTY_OPINION_VIEW);
+  const opinionRef = useRef<ReturnType<typeof createOpinionController> | null>(null);
 
   const toggleStarterCollapsed = useCallback(() => {
     const next = !starterCollapsed;
@@ -797,7 +802,7 @@ export function App() {
   // 右侧抽屉展开/收起改变主画布宽度时，立即同步 Three.js 画布尺寸与正交投影比例
   useEffect(() => {
     viewportRef.current?.resize();
-  }, [financeDrawerOpen, saveSlotsPanelOpen, advisorDrawerOpen]);
+  }, [financeDrawerOpen, saveSlotsPanelOpen, advisorDrawerOpen, opinionDrawerOpen]);
 
   // 全局快捷键：Space 切换暂停/倍速；拖拽中 Tab 翻转折弯方向；Esc 作废拖拽 / 关闭确认框 / 退回检查模式
   useEffect(() => {
@@ -943,6 +948,13 @@ export function App() {
       if (buildInput.drag) syncDragPreview(buildInput.drag);
     };
 
+    const opinionController = createOpinionController(
+      () => bundle.bridge.proposalStatus(),
+      () => syncStateRef.current.cityEpoch,
+      setOpinion,
+    );
+    opinionRef.current = opinionController;
+
     const resetTransientUi = (clearOverlaySelection = false) => {
       showToast(null);
       inspector.clear();
@@ -956,6 +968,7 @@ export function App() {
       setPreviewBanner(null);
       setDrawer((current) => current === "slots" ? current : null);
       advisorController.reset();
+      opinionController.reset();
       resetBuildInput();
       viewportRef.current?.setHoverPreviewStatus("inspect");
     };
@@ -967,6 +980,7 @@ export function App() {
       if (force || sync.cityEpoch !== snapshot.city_epoch) resetTransientUi(force);
       sync.cityEpoch = snapshot.city_epoch;
       sync.stateSeq = snapshot.state_seq;
+      void opinionController.onFullSnapshot();
       closeGuard.updateCurrent({ cityEpoch: snapshot.city_epoch, stateSeq: snapshot.state_seq });
       setCityName(displayCityName(snapshot.city_name));
       setDisplayVersion(snapshot.display_version);
@@ -1284,6 +1298,8 @@ export function App() {
       saveUiControllerRef.current = null;
       unsubscribeSaveSlotsUi();
       saveSlotsControllerRef.current = null;
+      opinionController.dispose();
+      opinionRef.current = null;
       closeGuardRef.current = null;
       inspector.clear();
       inspectorRef.current = null;
@@ -1307,6 +1323,7 @@ export function App() {
     if (next) inspectorRef.current?.clear();
     if (next === "slots") void saveSlotsControllerRef.current?.refresh();
     if (next === "advisor") void advisorRef.current?.refresh();
+    if (next === "opinion") void opinionRef.current?.refresh();
     setDrawer(next);
   };
 
@@ -1459,6 +1476,21 @@ export function App() {
         </div>
 
         <div className="hud-group hud-group-right">
+          <ActivePolicies view={opinion} tick={hud?.tick ?? 0} />
+          <button
+            type="button"
+            className="hud-action-button"
+            data-testid="opinion-toggle"
+            data-active={opinionDrawerOpen}
+            aria-expanded={opinionDrawerOpen}
+            aria-controls={opinionDrawerOpen ? "opinion-drawer" : undefined}
+            onClick={(event) => {
+              event.currentTarget.blur();
+              showDrawer(opinionDrawerOpen ? null : "opinion");
+            }}
+          >
+            市民舆情
+          </button>
           {advisorVisible && (
             <button
               type="button"
@@ -1592,7 +1624,7 @@ export function App() {
 
       <div
         className="workspace-shell"
-        data-drawer-open={financeDrawerOpen || saveSlotsPanelOpen || advisorDrawerOpen ? "true" : "false"}
+        data-drawer-open={financeDrawerOpen || saveSlotsPanelOpen || advisorDrawerOpen || opinionDrawerOpen ? "true" : "false"}
       >
         <main className="viewport-stage" ref={stageRef}>
         <div className="canvas-host" ref={canvasHostRef} />
@@ -1912,6 +1944,9 @@ export function App() {
             onOpenAid={() => financeRef.current?.openAid()}
             onClose={() => setDrawer(null)}
           />
+        )}
+        {opinionDrawerOpen && (
+          <OpinionDrawer view={opinion} onClose={() => setDrawer(null)} />
         )}
         {advisorDrawerOpen && (
           <AdvisorDrawer

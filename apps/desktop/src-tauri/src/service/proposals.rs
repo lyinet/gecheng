@@ -277,6 +277,7 @@ impl SimService {
                 .values()
                 .next()
                 .map(|item| item.card.clone()),
+            active_policies: self.engine.state().active_policies().copied().collect(),
             current_buzz,
             buzz_history: history.to_vec(),
         }

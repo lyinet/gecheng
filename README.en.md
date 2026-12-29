@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://github.com/lyinet/gecheng/blob/main/LICENSE"><img alt="License MIT" src="https://img.shields.io/badge/license-MIT-green.svg"></a>
   <a href="VERSION"><img alt="Package version 0.0.1.0" src="https://img.shields.io/badge/package-0.0.1.0-blue.svg"></a>
-  <a href="docs/roadmap.md"><img alt="Development progress 0.0.12.0 slice 3" src="https://img.shields.io/badge/development-0.0.12.0%20slice%203-teal.svg"></a>
+  <a href="docs/roadmap.md"><img alt="Development progress 0.0.12.0 slice 4" src="https://img.shields.io/badge/development-0.0.12.0%20slice%204-teal.svg"></a>
   <img alt="Platform macOS arm64" src="https://img.shields.io/badge/platform-macOS%20arm64-lightgrey.svg">
   <img alt="Tauri 2" src="https://img.shields.io/badge/Tauri-2-24C8DB.svg">
   <img alt="Rust" src="https://img.shields.io/badge/Rust-1.100.1-dea584.svg">
@@ -21,7 +21,7 @@ Gecheng is a lightweight city builder for macOS. Lay roads, zone districts and c
 
 > **[0.0.11.0 AI city advisor (local rules)](docs/ipc-v0.0.11.0.md) is complete and playable from source.** Once your city reaches 100 residents at month-end, open “AI 顾问” in the HUD to diagnose bottlenecks, preview financial changes or locate recommended sites.
 >
-> **0.0.12.0 is still in development.** Slice 3 adds scheduling in the app shell, proposal generation, voting, automatic shelving and trending topics for citizens. Tauri, HTTP and Mock now support queries and votes. The interfaces for trending topics and council votes are still to come.
+> **0.0.12.0 is still in development.** Slice 4 is complete. Select Citizen Opinion in the top bar to open a drawer labeled Local Mode and browse current and past trending topics. The top bar also shows active policies and how many months each has left. The council badge and proposal cards with two voting options are planned for slice 5.
 >
 > No installer has been released yet. The package version in [`VERSION`](VERSION) remains `0.0.1.0`.
 
@@ -56,7 +56,7 @@ The [full roadmap](docs/roadmap.md) includes acceptance criteria for each milest
 | Core loop | 0.0.0.1–0.0.0.4 | ✅ Done | Roads, housing, residents and monthly taxes |
 | Subsystems | 0.0.1.0–0.0.10.0 | ✅ Implemented | Commerce, industry, jobs, utilities, finance, environment, happiness, multiple-slot manual save/load, autosave, corrupt-save recovery, the launch lobby, preset maps, heatmaps, alerts, the starter checklist, population milestones and AI buildings. |
 | AI city advisor (local rules) | [0.0.11.0](docs/ipc-v0.0.11.0.md) | ✅ Complete | Local diagnostic rules A01–A20, financial draft previews and single-use confirmation, command replay, tile highlights and camera movement. |
-| Trending topics and council proposals (local templates) | 0.0.12.0 | In progress | Slices 1–2 added protocols, replay of votes and shelved proposals, saved policies and proposal history, 12 proposal templates and 44 trending topic templates. Slice 3 adds scheduling at month-end and city turning points, the proposal lifecycle and trending topics. Tauri, HTTP and Mock support queries and voting. |
+| Trending topics and council proposals (local templates) | 0.0.12.0 | In progress | Slices 1–3 added protocols, replay, save support, scheduling, the proposal lifecycle, 12 proposal templates and 44 trending topic templates. Tauri, HTTP and Mock support queries and voting. Slice 4 adds a Citizen Opinion button and drawer labeled Local Mode for current and past trending topics. The top bar shows active policies and months remaining. The council badge and two-option proposal cards are planned for slice 5. |
 | Language models | 0.0.13.0–0.0.13.1 | Planned | Optional OpenAI-compatible endpoints with a local template fallback |
 | Polish & playtest prep | 0.0.14.0–0.0.14.2 | Planned | Local playtest stats, diagnostic exports, balance, visuals and controls |
 | MVP test release | 0.1.0.0 | Planned | Distribute a macOS arm64 installer to early testers once all checks pass |

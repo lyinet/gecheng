@@ -98,7 +98,7 @@ export type BuzzIssue = { tick: number, headlines: BuzzHeadlines, };
 
 export type PendingProposal = { proposal_id: number, arrived_tick: number, template_id: string, topic: string, option_a: string, option_b: string, };
 
-export type ProposalStatus = { city_epoch: number, pending: PendingProposal | null, current_buzz: BuzzIssue | null, buzz_history: Array<BuzzIssue>, };
+export type ProposalStatus = { city_epoch: number, pending: PendingProposal | null, active_policies: Array<ActivePolicy>, current_buzz: BuzzIssue | null, buzz_history: Array<BuzzIssue>, };
 
 export type TerrainKind = "plain" | "water" | "mountain";
 
