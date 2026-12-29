@@ -105,7 +105,7 @@ function mockOverlayPacket(epoch: number, seq: number, cells?: Uint8Array): Uint
 
 export interface MockSimBridgeOptions {
   /** 预设场景名（可通过 URL 参数 ?e2e=1&scenario=low_funds 传入） */
-  scenario?: "default" | "low_funds" | "empty_funds";
+  scenario?: "default" | "low_funds" | "empty_funds" | "advisor_highlights";
   /** 显式覆盖初始国库（单位：分） */
   initialTreasuryCents?: number;
   /** 展示版本号（默认 0.0.0.1） */
@@ -317,6 +317,7 @@ export class MockSimBridge implements SimBridge {
   private stateSeq = 0;
   private commandSeq = 0;
   private readonly advisorDrafts = new Map<number, AdvisorDraft>();
+  private readonly advisorHighlights: boolean;
   private lastDraftId = 0;
   private overlayRev = 0;
   private speed: SimSpeed = "paused";
@@ -339,6 +340,7 @@ export class MockSimBridge implements SimBridge {
   public readonly controller: MockSimBridgeController;
 
   constructor(options: MockSimBridgeOptions = {}) {
+    this.advisorHighlights = options.scenario === "advisor_highlights";
     this.cityId = options.cityId ?? "e2e-city";
     this.displayVersion = options.displayVersion ?? "0.0.0.1";
     this.hud = createInitialHud(resolveScenarioTreasury(options));
@@ -804,7 +806,7 @@ export class MockSimBridge implements SimBridge {
   }
 
   async advisorDiagnose(query: AdvisorQueryKind): Promise<AdvisorResponse> {
-    const items = mockAdvisorItems(this.hud);
+    const items = mockAdvisorItems(this.hud, this.advisorHighlights);
     const drafts: AdvisorDraft[] = [];
     const tick = this.hud.tick;
     for (const { action, rule_id } of items) {

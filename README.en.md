@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://github.com/lyinet/gecheng/blob/main/LICENSE"><img alt="License MIT" src="https://img.shields.io/badge/license-MIT-green.svg"></a>
   <a href="VERSION"><img alt="Package version 0.0.1.0" src="https://img.shields.io/badge/package-0.0.1.0-blue.svg"></a>
-  <a href="docs/roadmap.md"><img alt="Development progress 0.0.10.0" src="https://img.shields.io/badge/development-0.0.10.0-teal.svg"></a>
+  <a href="docs/roadmap.md"><img alt="Development progress 0.0.11.0" src="https://img.shields.io/badge/development-0.0.11.0-teal.svg"></a>
   <img alt="Platform macOS arm64" src="https://img.shields.io/badge/platform-macOS%20arm64-lightgrey.svg">
   <img alt="Tauri 2" src="https://img.shields.io/badge/Tauri-2-24C8DB.svg">
   <img alt="Rust" src="https://img.shields.io/badge/Rust-1.100.1-dea584.svg">
@@ -19,7 +19,9 @@
 
 Gecheng is a lightweight city builder for macOS. Lay roads, zone districts and connect utilities on a 64×64 map to give residents homes and jobs. At the end of each month, review the budget and use the pollution and land value layers to find neighborhoods that need attention.
 
-> **In development. No installer has been released yet.** The package version in [`VERSION`](VERSION) remains `0.0.1.0`. You can play from source. The latest completed milestone is **`0.0.10.0` (population milestones and AI buildings)**. **`0.0.11.0` (AI advisor, local rules)** is in progress. Slices 1–2 added the advisor protocol, local diagnosis rules A01–A20, draft registration and replay recording. You can ignore a financial draft or confirm it once. Drafts expire after 3 game months (900 ticks) and become invalid when you switch cities. Slice 3 added the AI advisor button in the HUD, a right-hand drawer and action preview cards. In slice 4, click “定位查看” on a highlight card to fly the camera to the target tiles. Cyan outlines mark recommended sites and orange-red outlines mark alert hotspots. You can switch or clear highlights and keep them visible over heatmaps. Dual-mode E2E tests and IPC documentation are planned for slice 5.
+> **[0.0.11.0 AI city advisor (local rules)](docs/ipc-v0.0.11.0.md) is complete and playable from source.** Once your city reaches 100 residents at month-end, open “AI 顾问” in the HUD to diagnose bottlenecks, preview financial changes or locate recommended sites. Plans for **0.0.12.0** include trending topics among residents and council proposals.
+>
+> No installer has been released yet. The package version in [`VERSION`](VERSION) remains `0.0.1.0`.
 
 ## Features
 
@@ -38,20 +40,21 @@ Status reflects the current source tree. To see why a home hasn't upgraded, open
 | Population milestones | [`0.0.10.0`](docs/ipc-v0.0.10.0.md) At month-end, reaching 100, 300, 800 and 1,500 residents triggers MS1–MS4. A banner lists each new grant and reward. The completed starter checklist shows the next population target. | ✅ Implemented |
 | Compute centers | Unlock at 300 residents. For a full month of operation, the first center earns ¥1,500 in AI surtax, the second ¥1,050 and each additional center ¥750. Upkeep continues during outages. | ✅ Implemented |
 | AI automated factories | Unlock at 800 residents. Each operating factory adds 10 jobs and displaces up to 60 industrial jobs. Compare raw industrial jobs, displaced jobs and effective citywide jobs with unemployment in the inspector. | ✅ Implemented |
-| AI advisor | After reaching MS1 (100 residents), click “AI 顾问” in the HUD. Choose one of three preset questions in the right-hand drawer to see a diagnosis and up to three action cards. Compare current and proposed tax rates and utility funding, then confirm or ignore each draft. Click “定位查看” to fly to a recommended site (cyan outline) or an alert hotspot (orange-red outline). Select another card to switch highlights or clear the highlight on the map after closing the drawer. Highlights stay visible over heatmaps. | 🚧 In progress (`0.0.11.0` slice 4 added camera movement and tile highlighting) |
+| AI city advisor | [`0.0.11.0`](docs/ipc-v0.0.11.0.md) After reaching MS1, click “AI 顾问”. The right-hand drawer shows the “本地规则模式” (local rules) badge and three preset questions about bottlenecks, taxes and cash flow, or expansion sites. Each answer includes up to three action cards. Compare current and proposed tax rates and utility funding, then confirm or ignore each draft. A draft can take effect only once. It expires after 3 game months (900 ticks) or becomes invalid when you switch cities. Click “定位查看” to fly to a recommended site (cyan outline) or an alert hotspot (orange-red outline). You can switch or clear highlights and keep them visible over heatmaps. | ✅ Complete |
 | Saves | [`0.0.7.0`](docs/ipc-v0.0.7.0.md) provides three manual slots, `slot-1..slot-3`, autosaves every five minutes, skips unchanged progress and keeps up to five autosaves. A corrupt save offers an explicit “Restore latest autosave” fallback, and unsaved progress triggers close confirmation. The [`0.0.6.0`](docs/ipc-v0.0.6.0.md) single-slot interface remains compatible. | ✅ Implemented |
 
 Design goals include offline play, zero telemetry and an installer under 25 MB. The city uses a fixed isometric view and procedurally generated buildings.
 
 ## Roadmap at a glance
 
-The [full roadmap](docs/roadmap.md) includes acceptance criteria for each milestone. `0.0.10.0` adds population milestones and two AI buildings.
+The [full roadmap](docs/roadmap.md) includes acceptance criteria for each milestone. The AI city advisor passed [end-to-end tests in both Mock and Rust core HTTP modes](tests/e2e/specs/v00110-advisor.spec.ts).
 
 | Phase | Milestones | Status | Scope |
 | :--- | :--- | :--- | :--- |
 | Core loop | 0.0.0.1–0.0.0.4 | ✅ Done | Roads, housing, residents and monthly taxes |
 | Subsystems | 0.0.1.0–0.0.10.0 | ✅ Implemented | Commerce, industry, jobs, utilities, finance, environment, happiness, multiple-slot manual save/load, autosave, corrupt-save recovery, the launch lobby, preset maps, heatmaps, alerts, the starter checklist, population milestones and AI buildings. |
-| Local AI rules | 0.0.11.0–0.0.12.0 | 🚧 In progress | AI advisor, citizen reactions and council proposals. In slice 4 of `0.0.11.0`, you can fly to target tiles from advisor cards and switch or clear highlights. Dual-mode E2E tests and IPC documentation are planned for slice 5. |
+| AI city advisor (local rules) | [0.0.11.0](docs/ipc-v0.0.11.0.md) | ✅ Complete | Local diagnostic rules A01–A20, financial draft previews and single-use confirmation, command replay, tile highlights and camera movement. |
+| Trending topics and council proposals (local templates) | 0.0.12.0 | Planned | City data will shape what residents discuss. Council proposals will offer two choices, and the HUD will show how many months remain on temporary policies. |
 | Language models | 0.0.13.0–0.0.13.1 | Planned | Optional OpenAI-compatible endpoints with a local template fallback |
 | Polish & playtest prep | 0.0.14.0–0.0.14.2 | Planned | Local playtest stats, diagnostic exports, balance, visuals and controls |
 | MVP test release | 0.1.0.0 | Planned | Distribute a macOS arm64 installer to early testers once all checks pass |
@@ -76,7 +79,7 @@ flowchart LR
     HTTP --> CORE
 ```
 
-See the [architecture](docs/tech-architecture.md), [simulation rules](docs/sim-rules.md) and [project overview](docs/final-plan.md). IPC notes cover [population milestones and AI buildings](docs/ipc-v0.0.10.0.md), [heatmaps and alerts](docs/ipc-v0.0.9.0.md), the [launch lobby and preset maps](docs/ipc-v0.0.8.0.md), [multiple slots, autosave and corrupt-save recovery](docs/ipc-v0.0.7.0.md), [single-slot save/load](docs/ipc-v0.0.6.0.md) and [environment and happiness](docs/ipc-v0.0.5.0.md).
+See the [architecture](docs/tech-architecture.md), [simulation rules](docs/sim-rules.md) and [project overview](docs/final-plan.md). IPC notes cover the [AI city advisor](docs/ipc-v0.0.11.0.md), [population milestones and AI buildings](docs/ipc-v0.0.10.0.md), [heatmaps and alerts](docs/ipc-v0.0.9.0.md), the [launch lobby and preset maps](docs/ipc-v0.0.8.0.md), [multiple slots, autosave and corrupt-save recovery](docs/ipc-v0.0.7.0.md), [single-slot save/load](docs/ipc-v0.0.6.0.md) and [environment and happiness](docs/ipc-v0.0.5.0.md).
 
 ## Versioning (four segments, A.B.C.D)
 
@@ -208,6 +211,26 @@ Run the population milestones and AI buildings suite in Mock mode with the follo
 pnpm exec playwright test tests/e2e/specs/v00100-milestones-ai.spec.ts
 ```
 
+### Verification results for 0.0.11.0
+
+The [advisor E2E suite](tests/e2e/specs/v00110-advisor.spec.ts) covers the MS1 unlock, A02 utility funding, A01 taxes, ignoring drafts, double-clicking confirm, reopening previews, draft expiry, and locating, switching and clearing both kinds of highlights.
+
+| Host check | Result |
+| :--- | :--- |
+| `cargo fmt --all --check`, Clippy (`-D warnings`) and `pnpm typecheck` | All passed |
+| `cargo test --workspace` | 59 suites, 569 passed |
+| `pnpm test:unit` | 39 files, 496 passed |
+| Full Playwright suite (Mock) | 108 passed, 4 skipped |
+| Full Playwright suite (Rust core over HTTP) | 106 passed, 6 skipped (all Mock-only tests; dedicated `SIMCITY_SAVE_DIR` set) |
+| Playwright advisor suite | 4 passed, 0 skipped in each mode (Mock and Rust core over HTTP) |
+| `pnpm check:full` | Passed; regenerating `generated.ts` produced no diff |
+
+Run just the advisor suite in Mock mode with the following command.
+
+```bash
+pnpm exec playwright test tests/e2e/specs/v00110-advisor.spec.ts
+```
+
 ### Browser verification with the Rust core
 
 Playwright uses `MockSimBridge` by default and skips tests that require the Rust core. To test against the Rust core, set `SIMCITY_SAVE_DIR` to **the same dedicated test directory** in both terminals. The lobby suite clears saves and resets the city before and after each test. Without this variable, the Rust core run skips `v0080-lobby-maps` and the tests in `v0060-save-load` and `v0070-multi-slot` that require empty slots or damaged files.
@@ -223,10 +246,11 @@ SIMCITY_BROWSER_HTTP=1 pnpm exec playwright test \
   tests/e2e/specs/v0080-lobby-maps.spec.ts \
   tests/e2e/specs/v0090-heatmap-alerts.spec.ts \
   tests/e2e/specs/v0091-starter-checklist.spec.ts \
-  tests/e2e/specs/v00100-milestones-ai.spec.ts
+  tests/e2e/specs/v00100-milestones-ai.spec.ts \
+  tests/e2e/specs/v00110-advisor.spec.ts
 ```
 
-Use a dedicated test instance. The environment, heatmaps and alerts, starter checklist, and population milestones and AI buildings suites reset the local service's city before and after each test. The [browser acceptance guide](docs/browser-acceptance.md) covers port settings and manual playtesting.
+Use a dedicated test instance. The environment, heatmaps and alerts, starter checklist, population milestones and AI buildings, and AI city advisor suites reset the local service's city before and after each test. The [browser acceptance guide](docs/browser-acceptance.md) covers port settings and manual playtesting.
 
 ## Contributing
 

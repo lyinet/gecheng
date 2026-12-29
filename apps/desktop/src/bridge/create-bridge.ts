@@ -50,7 +50,11 @@ function parseMockOptionsFromUrl(): MockSimBridgeOptions {
   const params = new URLSearchParams(window.location.search);
   const scenarioRaw = params.get("scenario");
   const scenario =
-    scenarioRaw === "low_funds" || scenarioRaw === "empty_funds" ? scenarioRaw : "default";
+    scenarioRaw === "low_funds" ||
+    scenarioRaw === "empty_funds" ||
+    (scenarioRaw === "advisor_highlights" && params.get("e2e") === "1")
+      ? scenarioRaw
+      : "default";
   const treasuryRaw = params.get("treasury_cents");
   const parsedTreasury =
     treasuryRaw !== null && /^-?\d+$/.test(treasuryRaw) ? Number(treasuryRaw) : undefined;
