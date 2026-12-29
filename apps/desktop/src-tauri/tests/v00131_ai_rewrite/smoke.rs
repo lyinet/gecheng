@@ -17,6 +17,9 @@ use crate::ai_rewrite::{
 
 const CITY: &str = "river";
 
+#[path = "scheduler.rs"]
+mod scheduler;
+
 fn run(test: impl Future<Output = ()>) {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -104,6 +107,15 @@ struct Fixture {
 
 impl Fixture {
     fn new(status: u16, response: String, delay: Duration) -> Self {
+        Self::with_before_reply(status, response, delay, || {})
+    }
+
+    fn with_before_reply(
+        status: u16,
+        response: String,
+        delay: Duration,
+        before_reply: impl Fn() + Send + 'static,
+    ) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(AiSecretsStore::new(dir.path()));
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -128,6 +140,7 @@ impl Fixture {
                 stream.set_nonblocking(true).unwrap();
                 let request = read_request(&mut stream).await;
                 seen.lock().unwrap().push(request);
+                before_reply();
                 if status == 0 {
                     // 读完请求就断开，模拟未收到 HTTP 响应。
                     continue;
@@ -177,11 +190,15 @@ impl Fixture {
     }
 
     fn usage(&self) -> (u32, u64) {
+        self.usage_for(CITY)
+    }
+
+    fn usage_for(&self, city: &str) -> (u32, u64) {
         let limit = self.store.load_view().unwrap().0.config.daily_limit;
         let quota = &self.store.quota;
         (
             quota.usage_today(limit).unwrap().used_today,
-            quota.city_status(CITY).unwrap().tokens_used,
+            quota.city_status(city).unwrap().tokens_used,
         )
     }
 

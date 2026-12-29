@@ -6,6 +6,7 @@ mod advisor;
 mod proposals;
 pub use advisor::AdvisorApplyOutcome;
 pub use proposals::parse_proposal_vote;
+pub(crate) use proposals::BuzzTask;
 
 use super::autosave::{AutosaveController, AutosaveOutcome};
 use super::save_repository::{

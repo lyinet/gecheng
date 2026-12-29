@@ -28,16 +28,110 @@ fn city() -> (SimService, Clock) {
     (service, clock)
 }
 
-fn first_council() -> (SimService, Clock) {
-    let (mut service, clock) = city();
+fn publish_first_buzz(service: &mut SimService, clock: &Clock) {
     // 已有盈利月的城市。用实际月结发起议会，不依赖经济模型的初始收支。
     service.proposals.profitable = true;
     service.set_speed(SimSpeed::X4).unwrap();
     clock.elapse(7_500);
     service.pump("0.0.12.0").unwrap();
+}
+
+fn first_council() -> (SimService, Clock) {
+    let (mut service, clock) = city();
+    publish_first_buzz(&mut service, &clock);
     let card = service.proposal_status().pending.unwrap();
     assert_eq!((card.proposal_id, card.arrived_tick), (1, 300));
     (service, clock)
+}
+
+#[cfg(debug_assertions)]
+impl SimService {
+    pub(crate) fn first_buzz_for_test() -> Self {
+        first_council().0
+    }
+
+    pub(crate) fn publish_first_buzz_month_for_test(&mut self) {
+        // 仓库服务使用实际时钟，直接推进到首个月结，不等待节拍。
+        self.proposals.profitable = true;
+        self.set_speed(SimSpeed::X4).unwrap();
+        self.advance_ticks(MONTH_TICKS).unwrap();
+    }
+
+    pub(crate) fn reload_buzz_for_test(&mut self) {
+        let payload = self.encode_payload().unwrap();
+        self.load_payload(&payload).unwrap();
+    }
+}
+
+fn buzz_reply(task: &BuzzTask, source: RewriteSource) -> RewriteResult<Vec<Headline>> {
+    let mut value = task.candidates.clone();
+    for item in &mut value {
+        item.text = "街坊热议河畔步道".into();
+    }
+    RewriteResult {
+        source,
+        value,
+        fallback_reason: None,
+    }
+}
+
+#[test]
+fn buzz_write_requires_remote_source_exact_length_and_latest_batch() {
+    let (mut service, _) = first_council();
+    let task = service.take_buzz_task().unwrap();
+    let original = service.proposal_status().current_buzz.unwrap();
+    let unchanged = |sim: &SimService| {
+        assert_eq!(json!(sim.proposal_status().current_buzz), json!(original));
+    };
+    let rewrite = |source| buzz_reply(&task, source);
+    service.apply_buzz_rewrite(&task, rewrite(RewriteSource::Local));
+    unchanged(&service);
+    let mut short = rewrite(RewriteSource::Remote);
+    short.value.pop();
+    service.apply_buzz_rewrite(&task, short);
+    unchanged(&service);
+
+    // 同纪元、同 tick 的新一期也不能被前一期覆盖。
+    service.proposals.issues.push(original.clone());
+    service.apply_buzz_rewrite(&task, rewrite(RewriteSource::Remote));
+    unchanged(&service);
+    assert_eq!(
+        json!(service.proposal_status().buzz_history),
+        json!([original])
+    );
+}
+
+#[test]
+fn late_reply_preserves_first_issue_and_pending_task_after_city_replacement() {
+    for reload in [false, true] {
+        let (mut service, clock) = city();
+        let initial = service.encode_payload().unwrap();
+        publish_first_buzz(&mut service, &clock);
+        let old = service.take_buzz_task().unwrap();
+
+        if reload {
+            service.load_payload(&initial).unwrap();
+        } else {
+            service.new_city("新城", "plain", "0.0.13.1").unwrap();
+        }
+        assert!(service.proposal_status().current_buzz.is_none());
+        publish_first_buzz(&mut service, &clock);
+        let local = service.proposal_status().current_buzz.unwrap();
+
+        // 旧请求在新城发刊后才返回，此时新一期仍在等待派发。
+        service.apply_buzz_rewrite(&old, buzz_reply(&old, RewriteSource::Remote));
+        assert_eq!(json!(service.proposal_status().current_buzz), json!(local));
+        let fresh = service.take_buzz_task().unwrap();
+        assert_ne!(fresh.city_epoch, old.city_epoch);
+        assert_eq!((fresh.batch, fresh.tick), (old.batch, old.tick));
+        assert_eq!(fresh.candidates.len(), old.candidates.len());
+        assert!(service.take_buzz_task().is_none());
+
+        service.apply_buzz_rewrite(&fresh, buzz_reply(&fresh, RewriteSource::Remote));
+        let status = service.proposal_status();
+        assert_ne!(json!(status.current_buzz), json!(local));
+        assert!(status.buzz_history.is_empty());
+    }
 }
 
 #[test]

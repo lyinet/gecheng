@@ -8,6 +8,7 @@
 use ai_advisor::AiAdvisor;
 
 pub mod ai_advisor;
+pub mod ai_buzz;
 pub mod ai_gateway;
 pub mod ai_quota;
 pub mod ai_rewrite;
@@ -427,11 +428,12 @@ fn install_panic_hook() {
 
 /// 壳层节拍循环：每 50 ms 轮询一次，`TickScheduler` 决定到期 Tick 数（暂停时恒为 0），
 /// 到期就交引擎推进（日结、成长）并广播状态帧。倍速与节拍不写回放流（tech §5.3）。
-fn spawn_tick_loop(managed: SharedSim) {
+fn spawn_tick_loop(managed: SharedSim, mut buzz: ai_buzz::BuzzScheduler) {
     std::thread::spawn(move || loop {
         if let Some(frame) = managed.pump() {
             managed.broadcast_frame(&frame);
         }
+        buzz.dispatch(&managed, |state| &state.service);
         std::thread::sleep(std::time::Duration::from_millis(50));
     });
 }
@@ -454,7 +456,9 @@ pub fn build_app<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
                 .unwrap_or_else(|| {
                     std::env::temp_dir().join(format!("gecheng-ai-{}", std::process::id()))
                 });
-            app.manage(AiAdvisor::new(ai_dir));
+            let advisor = AiAdvisor::new(ai_dir);
+            let buzz = advisor.buzz_scheduler();
+            app.manage(advisor);
             let preferred = app
                 .path()
                 .app_data_dir()
@@ -481,7 +485,7 @@ pub fn build_app<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
             } else {
                 eprintln!("[gecheng] 模拟核心状态锁不可用，无法配置存档目录");
             }
-            spawn_tick_loop(loop_sim);
+            spawn_tick_loop(loop_sim, buzz);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

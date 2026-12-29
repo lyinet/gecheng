@@ -42,6 +42,10 @@ impl AiAdvisor {
         }
     }
 
+    pub fn buzz_scheduler(&self) -> crate::ai_buzz::BuzzScheduler {
+        crate::ai_buzz::BuzzScheduler::new(Arc::clone(&self.store))
+    }
+
     #[cfg(all(test, debug_assertions))]
     pub(crate) fn with_store(store: Arc<AiSecretsStore>) -> Self {
         Self { store }

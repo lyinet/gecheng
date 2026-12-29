@@ -100,6 +100,7 @@ fn main() {
 
     // 壳层节拍线程（与桌面端 lib.rs 同节奏：50 ms 轮询、由 TickScheduler 决定到期 Tick 数）
     let tick_state = Arc::clone(&state);
+    let mut buzz = http_ai_advisor().buzz_scheduler();
     std::thread::spawn(move || loop {
         {
             let mut service = match tick_state.service.lock() {
@@ -110,6 +111,7 @@ fn main() {
                 tick_state.broadcast(frame);
             }
         }
+        buzz.dispatch(&tick_state, |state| &state.service);
         std::thread::sleep(Duration::from_millis(50));
     });
 

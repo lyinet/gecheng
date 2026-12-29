@@ -1,6 +1,7 @@
 //! 议会和热搜只存在于当前城市会话。只有表决和自动搁置经过内核提交。
 
 use super::{DispatchOutcome, SimService};
+use crate::ai_rewrite::{Headline, RewriteResult, RewriteSource};
 use sim_core::SimEngine;
 use sim_protocol::types::CommandErrorCode;
 use sim_protocol::{
@@ -18,6 +19,26 @@ const PROPOSAL_MS: u64 = 240_000;
 const SHELVE_RUNNING_MS: u64 = 120_000;
 const BUZZ_TICKS: u64 = 2 * MONTH_TICKS;
 const BUZZ_MS: u64 = 120_000;
+
+pub(crate) struct BuzzTask {
+    pub(crate) city_epoch: u32,
+    pub(crate) batch: usize,
+    pub(crate) tick: u64,
+    pub(crate) city_id: String,
+    pub(crate) candidates: Vec<Headline>,
+}
+
+fn buzz_headlines(items: &[Headline]) -> Option<BuzzHeadlines> {
+    match items {
+        [a, b] => Some(BuzzHeadlines::Two([a.text.clone(), b.text.clone()])),
+        [a, b, c] => Some(BuzzHeadlines::Three([
+            a.text.clone(),
+            b.text.clone(),
+            c.text.clone(),
+        ])),
+        _ => None,
+    }
+}
 
 struct Entry {
     city_epoch: u32,
@@ -45,7 +66,9 @@ pub(super) struct ProposalScheduler {
     last_proposal_ms: u64,
     last_buzz_ms: u64,
     recent_templates: VecDeque<String>,
+    // 每个纪元内只追加，长度即从 1 开始的期号。仅最新一期需要保留待派发候选。
     issues: Vec<BuzzIssue>,
+    undispatched: Option<Vec<Headline>>,
 }
 
 impl ProposalScheduler {
@@ -68,6 +91,7 @@ impl ProposalScheduler {
             last_buzz_ms: now,
             recent_templates: VecDeque::new(),
             issues: Vec::new(),
+            undispatched: None,
         }
     }
 
@@ -208,10 +232,15 @@ impl ProposalScheduler {
             .take_while(|t| t.trigger == "daily" || triggers.contains(&t.trigger.as_str()))
             .count();
         let selected = &pool[..pool.len().min(relevant.clamp(2, 3))];
-        let headlines = match selected {
-            [a, b, c] => BuzzHeadlines::Three([fill(&a.text), fill(&b.text), fill(&c.text)]),
-            [a, b] => BuzzHeadlines::Two([fill(&a.text), fill(&b.text)]),
-            _ => return Ok(()),
+        let candidates: Vec<_> = selected
+            .iter()
+            .map(|template| Headline {
+                template_id: template.template_id.clone(),
+                text: fill(&template.text),
+            })
+            .collect();
+        let Some(headlines) = buzz_headlines(&candidates) else {
+            return Ok(());
         };
         let tick = check_safe_u64(state.tick)?;
         for template in selected {
@@ -222,6 +251,7 @@ impl ProposalScheduler {
             }
         }
         self.issues.push(BuzzIssue { tick, headlines });
+        self.undispatched = Some(candidates);
         self.last_buzz_ms = self.sampled_ms;
         Ok(())
     }
@@ -266,6 +296,43 @@ pub fn parse_proposal_vote(
 }
 
 impl SimService {
+    pub(crate) fn take_buzz_task(&mut self) -> Option<BuzzTask> {
+        let candidates = self.proposals.undispatched.take()?;
+        Some(BuzzTask {
+            city_epoch: self.ai_city_epoch(),
+            batch: self.proposals.issues.len(),
+            tick: self.proposals.issues.last()?.tick,
+            city_id: self.ai_city_id(),
+            candidates,
+        })
+    }
+
+    pub(crate) fn apply_buzz_rewrite(
+        &mut self,
+        task: &BuzzTask,
+        result: RewriteResult<Vec<Headline>>,
+    ) {
+        if result.source != RewriteSource::Remote
+            || self.ai_city_epoch() != task.city_epoch
+            || self.proposals.issues.len() != task.batch
+        {
+            return;
+        }
+        let Some(issue) = self.proposals.issues.last_mut() else {
+            return;
+        };
+        let expected = match &issue.headlines {
+            BuzzHeadlines::Two(_) => 2,
+            BuzzHeadlines::Three(_) => 3,
+        };
+        if issue.tick != task.tick || result.value.len() != expected {
+            return;
+        }
+        if let Some(headlines) = buzz_headlines(&result.value) {
+            issue.headlines = headlines;
+        }
+    }
+
     pub fn proposal_status(&self) -> ProposalStatus {
         let scheduler = &self.proposals;
         let (current_buzz, history) = match scheduler.issues.split_last() {
