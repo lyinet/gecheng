@@ -286,6 +286,29 @@ fn route(state: &ServerState, method: &str, raw_path: &str, body: &[u8]) -> (u16
         }
         ("POST", "/api/sim_inspect_tile") => inspect(state, body, SimService::inspect_tile),
         ("POST", "/api/sim_inspect_building") => inspect(state, body, SimService::inspect_building),
+        ("POST", "/api/proposal_status") => {
+            match with_service(state, |service| Ok(service.proposal_status())) {
+                Ok(status) => (200, json!(status)),
+                Err(e) => e,
+            }
+        }
+        ("POST", "/api/proposal_resolve") => {
+            let body = match json_body(true) {
+                Ok(body) => body,
+                Err(e) => return e,
+            };
+            match with_service(state, |service| {
+                let (id, option) = service::parse_proposal_vote(&body, "proposal_id")?;
+                let outcome = service.proposal_resolve(id, option)?;
+                if let Some(frame) = outcome.frame {
+                    state.broadcast(frame);
+                }
+                Ok(outcome.result)
+            }) {
+                Ok(result) => (200, json!(result)),
+                Err(e) => map_invalid_argument(e),
+            }
+        }
         ("POST", "/api/advisor_diagnose") => {
             advisor_request(state, body, |service, req: DiagnoseRequest| {
                 service.advisor_diagnose(req.query)

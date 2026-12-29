@@ -16,6 +16,7 @@ import type {
   NewCityRequest,
   NewCityResponse,
   OverlayLayer,
+  ProposalStatus,
   ReplayCommand,
   SaveGameResponse,
   SaveSlotList,
@@ -33,6 +34,18 @@ import { MAX_SAFE_INT, MIN_SAFE_INT, OVERLAY_HEADER_BYTES, TILE_COUNT } from "./
  */
 export type Unsubscribe = () => void;
 
+export type { ProposalStatus } from "./generated";
+
+export function assertProposalVote(args: [number, "a" | "b"]): void {
+  const [id, option] = args;
+  if (
+    args.length !== 2 || !Number.isSafeInteger(id) || id <= 0 ||
+    (option !== "a" && option !== "b")
+  ) {
+    throw new TypeError("表决只能提交提案 ID 和选项 a 或 b");
+  }
+}
+
 /**
  * 模拟桥接同构接口（tech-architecture §2.3，D-T-01）
  * TauriBridge 与 MockSimBridge 均实现本接口；前端业务层严禁直接导入 @tauri-apps/api。
@@ -44,6 +57,8 @@ export interface SimBridge {
   inspectBuilding(index: number): Promise<BuildingInspection | null>;
   getOverlay(layer: OverlayLayer): Promise<OverlaySnapshot>;
   dispatch(command: SimCommand): Promise<CommandResult>;
+  proposalStatus(): Promise<ProposalStatus>;
+  proposalResolve(proposalId: number, option: "a" | "b"): Promise<CommandResult>;
   advisorDiagnose(query: AdvisorQueryKind): Promise<AdvisorResponse>;
   advisorPreviewDraft(draftId: number): Promise<AdvisorDraftPreview>;
   advisorApplyDraft(draftId: number): Promise<AdvisorDraftResult>;

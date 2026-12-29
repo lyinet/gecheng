@@ -1,3 +1,4 @@
+import { assertProposalVote, type ProposalStatus } from "../../../../packages/shared-protocol/src/bridge";
 import {
   type AdvisorDraftPreview,
   type AdvisorDraftResult,
@@ -122,6 +123,20 @@ export class HttpSimBridge implements SimBridge {
     const result = validateCommandResultSafeIntegers(response.result);
     // 服务端已把帧放入帧缓冲，subscribeState 的轮询会按 seq 顺序送达（同一条路径，不重复直推）
     return result;
+  }
+
+  public async proposalStatus(): Promise<ProposalStatus> {
+    this.stats.invokeCount += 1;
+    return this.post<ProposalStatus>("/api/proposal_status", {});
+  }
+
+  public async proposalResolve(...args: [number, "a" | "b"]): Promise<CommandResult> {
+    assertProposalVote(args);
+    const [proposal_id, option] = args;
+    this.stats.invokeCount += 1;
+    return validateCommandResultSafeIntegers(
+      await this.post<CommandResult>("/api/proposal_resolve", { proposal_id, option }),
+    );
   }
 
   public async advisorDiagnose(query: AdvisorQueryKind): Promise<AdvisorResponse> {

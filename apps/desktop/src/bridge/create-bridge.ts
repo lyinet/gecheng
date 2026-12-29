@@ -139,6 +139,14 @@ export function createSimBridge(): BridgeBundle {
       stats.dispatchCount += 1;
       return validateCommandResultSafeIntegers(await mock.dispatch(command));
     },
+    async proposalStatus() {
+      stats.invokeCount += 1;
+      return mock.proposalStatus();
+    },
+    async proposalResolve(...args: [number, "a" | "b"]) {
+      stats.invokeCount += 1;
+      return validateCommandResultSafeIntegers(await mock.proposalResolve(...args));
+    },
     async advisorDiagnose(query) {
       stats.invokeCount += 1;
       return mock.advisorDiagnose(query);

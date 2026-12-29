@@ -3,13 +3,16 @@
 //! Tauri 命令只负责把参数转进来、把结果/帧转出去；业务与校验都在这里做，供单测直接覆盖。
 
 mod advisor;
+mod proposals;
 pub use advisor::AdvisorApplyOutcome;
+pub use proposals::parse_proposal_vote;
 
 use super::autosave::{AutosaveController, AutosaveOutcome};
 use super::save_repository::{
     classify_slot, fallback_from_autosaves, find_fallback_autosave, FallbackCandidate,
     LocalSaveRepository, SaveRepoError, SaveRepository, SlotKind, SlotSummary, DEFAULT_SAVE_SLOT,
 };
+use proposals::ProposalScheduler;
 use sim_core::save::{decode_state_payload_at_version, encode_state_payload, SAVE_SCHEMA_VERSION};
 use sim_core::{preset_maps, SimEngine};
 use sim_protocol::save::SaveMetadata;
@@ -117,6 +120,7 @@ fn save_error_status(error: &SaveRepoError) -> (SaveSlotStatus, IpcErrorCode, bo
 /// 模拟服务：持有引擎，负责入参校验、执行、状态帧产出。
 pub struct SimService {
     engine: SimEngine,
+    proposals: ProposalScheduler,
     advisor_drafts: BTreeMap<u64, AdvisorDraft>,
     last_draft_id: u64,
     scheduler: TickScheduler,
@@ -330,6 +334,7 @@ impl SimService {
         cleanup_repository(&mut repository);
         let autosave = AutosaveController::new(&clock, &engine);
         Ok(Self {
+            proposals: ProposalScheduler::new(&engine, clock.now_ms()),
             engine,
             advisor_drafts: BTreeMap::new(),
             last_draft_id: 0,
@@ -354,6 +359,7 @@ impl SimService {
     fn replace_city(&mut self, engine: SimEngine) {
         self.engine.replace_city(engine);
         self.advisor_drafts.clear();
+        self.proposals = ProposalScheduler::new(&self.engine, self.scheduler.clock.now_ms());
     }
 
     /// 全量快照（启动初始化与 `state_seq` 失步兜底）。`display_version` 由调用方从构建期注入。
@@ -407,6 +413,12 @@ impl SimService {
 
     /// 玩家指令只带 i32/u8，含 64 位草案 ID 和效果的内部指令不能经此入口提交。
     pub fn dispatch(&mut self, command: SimCommand) -> Result<DispatchOutcome, IpcError> {
+        if matches!(command, SimCommand::ResolveProposal { .. }) {
+            return Err(IpcError {
+                code: IpcErrorCode::InvalidArgument,
+                message: "议会提案只能通过提案 ID 和选项表决".into(),
+            });
+        }
         if matches!(command, SimCommand::ApplyAdvisorDraft { .. }) {
             return Err(IpcError {
                 code: IpcErrorCode::InvalidArgument,
@@ -435,6 +447,7 @@ impl SimService {
 
     /// 切换倍速：内核侧递增 `state_seq` 并出帧（不写回放流），节拍器同步重置基线。
     pub fn set_speed(&mut self, speed: SimSpeed) -> Result<StateFrame, IpcError> {
+        self.sample_proposal_clock();
         let frame = self.engine.set_speed(speed);
         self.scheduler.set_speed(speed);
         frame.validate_safe_integers()?;
@@ -449,10 +462,10 @@ impl SimService {
         self.scheduler.ticks_due()
     }
 
-    /// 每批正数 Tick 推送一帧（含只有 HUD 时间变化的帧），0 Tick 不推送。
+    /// 每批正数 Tick 推送一帧。没有到期 Tick 时也要处理刚满运行时限的搁置。
     /// 引擎统一分配帧序号，倍速与节拍不写回放流（tech §5.2、§5.3）。
     pub fn advance_ticks(&mut self, ticks: u64) -> Result<Option<StateFrame>, IpcError> {
-        let frame = self.engine.step_ticks_frame(ticks);
+        let frame = self.advance_with_proposals(ticks)?;
         if let Some(f) = &frame {
             f.validate_safe_integers()?;
         }

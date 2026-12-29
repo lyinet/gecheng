@@ -1,3 +1,4 @@
+import { assertProposalVote, type ProposalStatus } from "../../../../packages/shared-protocol/src/bridge";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import {
   type AdvisorDraftPreview,
@@ -116,6 +117,28 @@ export class TauriSimBridge implements SimBridge {
     const result = await invoke<CommandResult>("sim_dispatch", { command });
     validateCommandResultSafeIntegers(result);
     return result;
+  }
+
+  public async proposalStatus(): Promise<ProposalStatus> {
+    this.stats.invokeCount += 1;
+    try {
+      return await invoke<ProposalStatus>("proposal_status");
+    } catch (error) {
+      throw queryError(error);
+    }
+  }
+
+  public async proposalResolve(...args: [number, "a" | "b"]): Promise<CommandResult> {
+    assertProposalVote(args);
+    const [proposalId, option] = args;
+    this.stats.invokeCount += 1;
+    try {
+      return validateCommandResultSafeIntegers(
+        await invoke<CommandResult>("proposal_resolve", { proposalId, option }),
+      );
+    } catch (error) {
+      throw queryError(error);
+    }
   }
 
   public async advisorDiagnose(query: AdvisorQueryKind): Promise<AdvisorResponse> {

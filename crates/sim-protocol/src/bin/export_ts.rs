@@ -3,8 +3,8 @@ use std::path::PathBuf;
 
 use sim_protocol::save::{ENGINE_RULES_VERSION, SAVE_SCHEMA_VERSION};
 use sim_protocol::types::{
-    ActivePolicy, BuzzHeadlines, BuzzIssue, PolicyGroup, ProposalEffect, ProposalHistoryEntry,
-    ProposalResult,
+    ActivePolicy, BuzzHeadlines, BuzzIssue, PendingProposal, PolicyGroup, ProposalEffect,
+    ProposalHistoryEntry, ProposalResult, ProposalStatus,
 };
 use sim_protocol::types::{
     AdvisorActionCard, AdvisorActionPatch, AdvisorBudgetPatch, AdvisorDiagnosis, AdvisorDraft,
@@ -59,6 +59,8 @@ fn build_generated_ts() -> String {
         ProposalHistoryEntry::decl(),
         BuzzHeadlines::decl(),
         BuzzIssue::decl(),
+        PendingProposal::decl(),
+        ProposalStatus::decl(),
         TerrainKind::decl(),
         ZoneKind::decl(),
         TileOccupancy::decl(),

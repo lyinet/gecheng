@@ -100,3 +100,25 @@ impl BuzzIssue {
         Ok(())
     }
 }
+
+/// 供议会卡片展示。效果只保存在壳层登记表。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct PendingProposal {
+    #[ts(type = "number")]
+    pub proposal_id: u64,
+    #[ts(type = "number")]
+    pub arrived_tick: u64,
+    pub template_id: String,
+    pub topic: String,
+    pub option_a: String,
+    pub option_b: String,
+}
+
+/// 一次查询读取同一城市的提案和热搜。往期按时间升序，不含当前期。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ProposalStatus {
+    pub city_epoch: u32,
+    pub pending: Option<PendingProposal>,
+    pub current_buzz: Option<BuzzIssue>,
+    pub buzz_history: Vec<BuzzIssue>,
+}

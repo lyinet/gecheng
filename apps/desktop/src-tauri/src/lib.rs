@@ -239,6 +239,34 @@ fn advisor_diagnose(
     service.advisor_diagnose(query)
 }
 
+#[tauri::command]
+fn proposal_status(state: State<'_, SharedSim>) -> Result<sim_protocol::ProposalStatus, IpcError> {
+    let service = state.service.lock().map_err(|_| lock_err("模拟核心状态"))?;
+    Ok(service.proposal_status())
+}
+
+#[tauri::command]
+fn proposal_resolve(
+    request: tauri::ipc::Request<'_>,
+    state: State<'_, SharedSim>,
+) -> Result<CommandResult, IpcError> {
+    let tauri::ipc::InvokeBody::Json(body) = request.body() else {
+        return Err(IpcError {
+            code: IpcErrorCode::InvalidArgument,
+            message: "表决需要 JSON 请求体".into(),
+        });
+    };
+    let (proposal_id, option) = service::parse_proposal_vote(body, "proposalId")?;
+    let outcome = {
+        let mut service = state.service.lock().map_err(|_| lock_err("模拟核心状态"))?;
+        service.proposal_resolve(proposal_id, option)?
+    };
+    if let Some(frame) = outcome.frame {
+        state.broadcast_frame(&frame);
+    }
+    Ok(outcome.result)
+}
+
 /// Tauri 默认忽略未声明的顶层参数。与 HTTP 一样拒绝夹带效果的请求。
 fn require_draft_id_only(request: tauri::ipc::Request<'_>) -> Result<(), IpcError> {
     match request.body() {
@@ -410,6 +438,8 @@ pub fn build_app<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
             sim_inspect_building,
             sim_get_overlay,
             sim_dispatch,
+            proposal_status,
+            proposal_resolve,
             advisor_diagnose,
             advisor_preview_draft,
             advisor_apply_draft,

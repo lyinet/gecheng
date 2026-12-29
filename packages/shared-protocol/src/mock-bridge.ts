@@ -1,3 +1,4 @@
+import { assertProposalVote, type ProposalStatus } from "./bridge";
 import type {
   AdvisorDraft,
   AdvisorDraftPreview,
@@ -105,7 +106,7 @@ function mockOverlayPacket(epoch: number, seq: number, cells?: Uint8Array): Uint
 
 export interface MockSimBridgeOptions {
   /** 预设场景名（可通过 URL 参数 ?e2e=1&scenario=low_funds 传入） */
-  scenario?: "default" | "low_funds" | "empty_funds" | "advisor_highlights";
+  scenario?: "default" | "low_funds" | "empty_funds" | "advisor_highlights" | "pending_proposal";
   /** 显式覆盖初始国库（单位：分） */
   initialTreasuryCents?: number;
   /** 展示版本号（默认 0.0.0.1） */
@@ -316,6 +317,7 @@ export class MockSimBridge implements SimBridge {
   private cityEpoch = 1;
   private stateSeq = 0;
   private commandSeq = 0;
+  private proposalState: "pending" | "resolved" | "empty" = "empty";
   private readonly advisorDrafts = new Map<number, AdvisorDraft>();
   private readonly advisorHighlights: boolean;
   private lastDraftId = 0;
@@ -340,6 +342,7 @@ export class MockSimBridge implements SimBridge {
   public readonly controller: MockSimBridgeController;
 
   constructor(options: MockSimBridgeOptions = {}) {
+    if (options.scenario === "pending_proposal") this.proposalState = "pending";
     this.advisorHighlights = options.scenario === "advisor_highlights";
     this.cityId = options.cityId ?? "e2e-city";
     this.displayVersion = options.displayVersion ?? "0.0.0.1";
@@ -394,6 +397,7 @@ export class MockSimBridge implements SimBridge {
         this.cityName = "格城";
         this.mapId = "plain";
         this.cityEpoch = resetOpts?.cityEpoch ?? this.cityEpoch + 1;
+        this.proposalState = "empty";
         this.advisorDrafts.clear();
         this.stateSeq = 0;
         this.commandSeq = 0;
@@ -467,6 +471,7 @@ export class MockSimBridge implements SimBridge {
     this.cityName = cityName;
     this.mapId = request.map_id;
     this.cityEpoch = assertSafeInteger(this.cityEpoch + 1, "NewCityResponse.snapshot.city_epoch");
+    this.proposalState = "empty";
     this.advisorDrafts.clear();
     this.stateSeq = 0;
     this.commandSeq = 0;
@@ -625,6 +630,7 @@ export class MockSimBridge implements SimBridge {
     this.mapId = saved.mapId;
     this.displayVersion = saved.displayVersion;
     this.cityEpoch = assertSafeInteger(this.cityEpoch + 1, "LoadGameResponse.snapshot.city_epoch");
+    this.proposalState = "empty";
     this.advisorDrafts.clear();
     this.stateSeq = 0;
     this.commandSeq = saved.commandSeq;
@@ -802,6 +808,34 @@ export class MockSimBridge implements SimBridge {
     this.listeners.add(onFrame);
     return () => {
       this.listeners.delete(onFrame);
+    };
+  }
+
+  async proposalStatus(): Promise<ProposalStatus> {
+    return {
+      city_epoch: this.cityEpoch,
+      pending: this.proposalState === "pending" ? {
+        proposal_id: 1, arrived_tick: 0, template_id: "city_festival",
+        topic: "城市庆典", option_a: "举办全城庆典", option_b: "节省庆典开支",
+      } : null,
+      current_buzz: this.proposalState !== "empty" ? {
+        tick: 0, headlines: [`${this.cityName}要办庆典了？`, "市民热议庆典预算"],
+      } : null,
+      buzz_history: [],
+    };
+  }
+
+  async proposalResolve(...args: [number, "a" | "b"]): Promise<CommandResult> {
+    assertProposalVote(args);
+    if (this.proposalState !== "pending" || args[0] !== 1) {
+      throw new RangeError("提案不存在或已处理");
+    }
+    const commandId = assertSafeInteger(this.commandSeq + 1, "CommandResult.command_id");
+    this.proposalState = "resolved";
+    this.commandSeq = commandId;
+    return {
+      ok: true, command_id: commandId, city_epoch: this.cityEpoch, state_seq: this.stateSeq,
+      accepted_tiles: [], rejected_tiles: [], total_cost_cents: 0, error: null,
     };
   }
 
