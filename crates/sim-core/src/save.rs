@@ -50,12 +50,24 @@ fn check_size(size: usize) -> Result<(), SaveError> {
 }
 
 pub(crate) fn check_text(text: &str) -> Result<(), SaveError> {
+    // §10.1 仅放行 "template_id":"jobs_quota"，历史和回放共用此检查。
+    // 同时核对键的起点，避免把其他键中转义引号后的后缀当成 template_id。
+    for (index, word) in text.match_indices("quota") {
+        let is_template = text[..index]
+            .strip_suffix(r#""template_id":"jobs_"#)
+            .is_some_and(|prefix| {
+                let prefix = prefix.trim_end();
+                prefix.is_empty() || prefix.ends_with(['{', ','])
+            });
+        if !is_template || !text[index + word.len()..].starts_with('"') {
+            return Err(SaveError::InvalidStructure("存档包含禁止内容 quota".into()));
+        }
+    }
     for forbidden in [
         "api_key",
         "apiKey",
         "ai_secrets",
         "sk-",
-        "quota",
         "city_epoch",
         "state_seq",
     ] {
@@ -81,20 +93,16 @@ fn json_bytes(value: &impl serde::Serialize) -> Result<Vec<u8>, SaveError> {
 /// D-T-29 内存往返用的原始状态（含会话回放，保留旧测试夹具的稀疏字段）。
 /// 手动存档必须用 encode_envelope，它排除回放且保留上次 K3 的发布输入。
 pub fn encode_state_payload(state: &SimState) -> Result<Vec<u8>, SaveError> {
-    let json = sized_json(state)?;
-    // 只有此入口含回放。§10.1 的 jobs_quota 是模板 ID，恰好含配额扫描词。
-    // 仅排除这个完整的键值对，其余文本及正式存档仍执行原检查。
-    for part in json.split(r#""template_id":"jobs_quota""#) {
-        check_text(part)?;
-    }
-    Ok(json.into_bytes())
+    json_bytes(state)
 }
 
 /// 从规范化 JSON payload 解码核心状态。
 pub fn decode_state_payload(payload: &[u8]) -> Result<SimState, SaveError> {
     check_size(payload.len())?;
+    let text = std::str::from_utf8(payload).map_err(|e| SaveError::Serialization(e.to_string()))?;
+    check_text(text)?;
     let state: SimState =
-        serde_json::from_slice(payload).map_err(|e| SaveError::Serialization(e.to_string()))?;
+        serde_json::from_str(text).map_err(|e| SaveError::Serialization(e.to_string()))?;
     state
         .validate_basics()
         .map_err(SaveError::InvalidStructure)?;

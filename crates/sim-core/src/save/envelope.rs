@@ -17,7 +17,7 @@ use crate::{
     game_data::{GameData, RuleOverrides},
     pollution,
     rng::RngState,
-    state::{self, PublishedNetwork},
+    state::{self, is_zero_cents, PublishedNetwork},
     BuildingOrder, SimEngine, SimState,
 };
 
@@ -75,12 +75,12 @@ struct SavedState {
     next_entity_id: u64,
     proposal_seq: u64,
     last_proposal_tick: u64,
-    // 提案明细及本月一次性收支暂不进规范载荷，保留原存档格式。
-    #[serde(skip)]
+    // 缺省值不写入，重新编码时保留 0.0.11.0 的 schema 2 规范字节。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     active_policies: Vec<ActivePolicy>,
-    #[serde(skip)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     ai_proposal_history: Vec<ProposalHistoryEntry>,
-    #[serde(skip)]
+    #[serde(default, skip_serializing_if = "is_zero_cents")]
     month_one_time_cents: i64,
     milestone_mask: u8,
     #[serde(skip)]
@@ -100,10 +100,6 @@ struct SavedState {
     pollution_sources: Option<Vec<pollution::Source>>,
     #[serde(skip)]
     replay_log: Vec<ReplayEntry>,
-}
-
-fn is_zero_cents(value: &i64) -> bool {
-    *value == 0
 }
 
 // 规范存档省略零值 AI 税和仅供本轮会话展示的提案一次性收支。
@@ -302,7 +298,7 @@ pub fn decode_envelope_with_rules(
 #[cfg(test)]
 mod save_corrupt {
     use super::*;
-    use sim_protocol::{BendDirection, SimCommand, SimSpeed, TileCoord};
+    use sim_protocol::{BendDirection, ProposalResult, SimCommand, SimSpeed, TileCoord};
 
     fn metadata() -> SaveMetadata {
         SaveMetadata {
@@ -315,6 +311,113 @@ mod save_corrupt {
 
     fn city() -> SimEngine {
         SimEngine::new_with_seed([9; 32], "12345678-abcd-4321-9876-123456789abc").unwrap()
+    }
+
+    fn city_with_proposal() -> SimEngine {
+        let mut engine = city();
+        engine.step_ticks(10);
+        let template = engine
+            .game_data()
+            .proposal_templates
+            .iter()
+            .find(|item| item.template_id == "jobs_quota")
+            .unwrap();
+        let command = SimCommand::ResolveProposal {
+            proposal_id: 1,
+            result: ProposalResult::B,
+            arrived_tick: 7,
+            template_id: template.template_id.clone(),
+            template_version: 1,
+            effects: template.option_b.effects.clone(),
+        };
+        assert!(engine.apply_command(command).0.ok);
+        engine
+    }
+
+    #[test]
+    fn jobs_quota_round_trip_preserves_policy_history_and_month_balance() {
+        let mut original = city_with_proposal();
+        original.state_mut().pending_proposals = 1;
+        let bytes = encode_envelope(&original, 1, &metadata()).unwrap();
+        let payload = std::str::from_utf8(&bytes[SAVE_HEADER_LEN..]).unwrap();
+        assert!(payload.contains(r#""template_id":"jobs_quota""#));
+        assert!(!payload.contains("pending_proposals"));
+
+        let loaded = decode_envelope(&bytes).unwrap().engine;
+        let before = original.state();
+        let state = loaded.state();
+        assert_eq!(state.pending_proposals, 0);
+        assert_eq!(state.proposal_seq, 1);
+        assert_eq!(state.last_proposal_tick, 7);
+        assert_eq!(state.month_one_time_cents, 150_000);
+        assert_eq!(state.active_policies().count(), 1);
+        assert_eq!(state.active_policies, before.active_policies);
+        assert_eq!(state.ai_proposal_history.len(), 1);
+        assert_eq!(state.ai_proposal_history, before.ai_proposal_history);
+        assert_eq!(loaded.compute_state_hash(), original.compute_state_hash());
+    }
+
+    #[test]
+    fn proposal_replay_restores_the_same_state_hash() {
+        let original = city_with_proposal();
+        let replayed = SimEngine::replay_from_seed(
+            [9; 32],
+            original.state().city_id.clone(),
+            original.export_replay(),
+        )
+        .unwrap();
+        assert_eq!(replayed.compute_state_hash(), original.compute_state_hash());
+    }
+
+    #[test]
+    fn fullbuild_before_proposals_loads_with_empty_defaults() {
+        let bytes = include_bytes!("../../../../tests/fixtures/fullbuild.simsave");
+        let loaded = decode_envelope(bytes).unwrap().engine;
+        let state = loaded.state();
+        assert!(state.active_policies.is_empty());
+        assert!(state.ai_proposal_history.is_empty());
+        assert_eq!(state.month_one_time_cents, 0);
+        let json = serde_json::to_string(state).unwrap();
+        assert!(!json.contains("active_policies"));
+        assert!(!json.contains("ai_proposal_history"));
+        assert!(!json.contains("month_one_time_cents"));
+    }
+
+    #[test]
+    fn each_nondefault_proposal_field_changes_the_hash_independently() {
+        let mut engine = city_with_proposal();
+        let state = engine.state_mut();
+        let policy = state.active_policies.pop().unwrap();
+        let entry = state.ai_proposal_history.pop().unwrap();
+        state.month_one_time_cents = 0;
+        let baseline = engine.compute_state_hash();
+
+        engine.state_mut().month_one_time_cents = 1;
+        assert_ne!(engine.compute_state_hash(), baseline);
+        engine.state_mut().month_one_time_cents = 0;
+        engine.state_mut().active_policies.push(policy);
+        assert_ne!(engine.compute_state_hash(), baseline);
+        engine.state_mut().active_policies.clear();
+        engine.state_mut().ai_proposal_history.push(entry);
+        assert_ne!(engine.compute_state_hash(), baseline);
+    }
+
+    #[test]
+    fn quota_is_rejected_outside_the_exact_template_pair() {
+        let mut original = city_with_proposal();
+        let mut details = metadata();
+        details.city_name = "jobs_quota".into();
+        assert!(matches!(
+            encode_envelope(&original, 1, &details),
+            Err(SaveError::InvalidStructure(_))
+        ));
+        for id in ["jobs_quota_extra", "other_quota"] {
+            original.state_mut().ai_proposal_history[0].template_id = id.into();
+            assert!(matches!(
+                encode_envelope(&original, 1, &metadata()),
+                Err(SaveError::InvalidStructure(_))
+            ));
+        }
     }
 
     fn place(engine: &mut SimEngine, def_id: &str, x: i32) {

@@ -381,7 +381,7 @@ fn unsafe_ids_and_overflow_cannot_commit_any_part_of_a_proposal() {
 }
 
 #[test]
-fn reserved_ids_and_arrival_survive_the_existing_save_without_proposal_details() {
+fn reserved_ids_arrival_policies_and_history_survive_save_round_trip() {
     let mut state = fresh().state().clone();
     state.proposal_seq = 40;
     let mut city = SimEngine::from_state(state).unwrap();
@@ -394,23 +394,23 @@ fn reserved_ids_and_arrival_survive_the_existing_save_without_proposal_details()
     assert_eq!(city.state().monthly_records[0].one_time_cents, Some(10_000));
     let bytes = save_bytes(&city);
     let payload = std::str::from_utf8(&bytes[save::SAVE_HEADER_LEN..]).unwrap();
-    for field in [
-        "active_policies",
-        "ai_proposal_history",
-        "one_time_cents",
-        "replay_log",
-    ] {
-        assert!(!payload.contains(field));
-    }
+    assert!(payload.contains(r#""active_policies":["#));
+    assert!(payload.contains(r#""ai_proposal_history":["#));
+    assert!(!payload.contains(r#""one_time_cents":"#));
+    assert!(!payload.contains("replay_log"));
     let restored = save::decode_envelope(&bytes).unwrap().engine;
     assert_eq!(restored.state().proposal_seq, 43);
     assert_eq!(restored.state().last_proposal_tick, 19);
+    let original = city.state();
+    let loaded = restored.state();
+    assert_eq!(loaded.active_policies, original.active_policies);
+    assert_eq!(loaded.ai_proposal_history, original.ai_proposal_history);
     assert_eq!(restored.compute_state_hash(), city.compute_state_hash());
     assert_eq!(save_bytes(&restored), bytes);
 }
 
 #[test]
-fn jobs_quota_is_allowed_only_as_an_exact_template_id_in_the_memory_replay() {
+fn jobs_quota_is_allowed_only_as_an_exact_template_id_in_replay_and_saves() {
     let mut city = fresh();
     let decision = |id, template: &str| SimCommand::ResolveProposal {
         proposal_id: id,
@@ -426,10 +426,17 @@ fn jobs_quota_is_allowed_only_as_an_exact_template_id_in_the_memory_replay() {
     assert_eq!(decoded.replay_log.as_slice(), city.export_replay());
     let envelope = save_bytes(&city);
     let payload = std::str::from_utf8(&envelope[save::SAVE_HEADER_LEN..]).unwrap();
-    assert!(!payload.contains("quota"));
-    let mut before = city.state().clone();
-    before.city_id = "jobs_quota".into();
-    assert!(save::encode_state_payload(&before).is_err());
+    assert!(payload.contains(r#""template_id":"jobs_quota""#));
+    let saved = save::decode_envelope(&envelope).unwrap();
+    let history = &saved.engine.state().ai_proposal_history;
+    assert_eq!(history, &city.state().ai_proposal_history);
+    for city_id in ["jobs_quota", "jobs_quota_extra", "other_quota"] {
+        let mut before = city.state().clone();
+        before.city_id = city_id.into();
+        assert!(save::encode_state_payload(&before).is_err());
+        let invalid = SimEngine::from_state(before).unwrap();
+        assert!(save::encode_envelope(&invalid, 1, &saved.metadata).is_err());
+    }
     for forbidden in ["jobs_quota_extra", "other_quota", "api_key", "sk-example"] {
         let mut after = city.clone();
         apply(&mut after, decision(2, forbidden));

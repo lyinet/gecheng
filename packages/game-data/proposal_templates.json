@@ -1,0 +1,230 @@
+[
+  {
+    "template_id": "deficit_bond",
+    "trigger": "deficit",
+    "topic": "发行市政债",
+    "option_a": {
+      "text": "发债救急，预留税款还本付息",
+      "effects": [
+        { "type": "TreasuryDelta", "amount_yuan": 5000 },
+        { "type": "TaxIncomeMultiplierPct", "pct_delta": -10, "months": 6 }
+      ]
+    },
+    "option_b": {
+      "text": "临时加税填补赤字，请市民共渡难关",
+      "effects": [
+        { "type": "HappinessTempBonus", "delta": -5, "months": 3 },
+        { "type": "TaxIncomeMultiplierPct", "pct_delta": 10, "months": 3 }
+      ]
+    }
+  },
+  {
+    "template_id": "deficit_land",
+    "trigger": "deficit",
+    "topic": "出售市政地块",
+    "option_a": {
+      "text": "拍卖闲置地块，搁置市民活动广场计划",
+      "effects": [
+        { "type": "TreasuryDelta", "amount_yuan": 3000 },
+        { "type": "HappinessTempBonus", "delta": -3, "months": 6 }
+      ]
+    },
+    "option_b": {
+      "text": "保留公共用地，暂时加税维持开支",
+      "effects": [
+        { "type": "TaxIncomeMultiplierPct", "pct_delta": 5, "months": 3 },
+        { "type": "HappinessTempBonus", "delta": -2, "months": 3 }
+      ]
+    }
+  },
+  {
+    "template_id": "pollution_cap",
+    "trigger": "pollution",
+    "topic": "工业排放整治",
+    "option_a": {
+      "text": "给停产改造的工厂减税，让街坊喘口气",
+      "effects": [
+        { "type": "HappinessTempBonus", "delta": 6, "months": 4 },
+        { "type": "TaxIncomeMultiplierPct", "pct_delta": -8, "months": 4 }
+      ]
+    },
+    "option_b": {
+      "text": "向超排企业收取罚款，暂缓停工整治",
+      "effects": [
+        { "type": "TreasuryDelta", "amount_yuan": 1000 },
+        { "type": "HappinessTempBonus", "delta": -5, "months": 4 }
+      ]
+    }
+  },
+  {
+    "template_id": "pollution_green",
+    "trigger": "pollution",
+    "topic": "绿化专项资金",
+    "option_a": {
+      "text": "拨款在厂区和住宅之间种防护林",
+      "effects": [
+        { "type": "TreasuryDelta", "amount_yuan": -3000 },
+        { "type": "HappinessTempBonus", "delta": 8, "months": 6 }
+      ]
+    },
+    "option_b": {
+      "text": "缩减绿化带，把结余退回市库",
+      "effects": [
+        { "type": "TreasuryDelta", "amount_yuan": 500 },
+        { "type": "HappinessTempBonus", "delta": -3, "months": 3 }
+      ]
+    }
+  },
+  {
+    "template_id": "power_subsidy",
+    "trigger": "power",
+    "topic": "电费补贴",
+    "option_a": {
+      "text": "动用市库补贴受停电影响的住户",
+      "effects": [
+        { "type": "TreasuryDelta", "amount_yuan": -2000 },
+        { "type": "HappinessTempBonus", "delta": 6, "months": 3 }
+      ]
+    },
+    "option_b": {
+      "text": "收回电费补贴，留作应急资金",
+      "effects": [
+        { "type": "TreasuryDelta", "amount_yuan": 2000 },
+        { "type": "HappinessTempBonus", "delta": -6, "months": 3 }
+      ]
+    }
+  },
+  {
+    "template_id": "power_limit",
+    "trigger": "power",
+    "topic": "算力中心限电令",
+    "option_a": {
+      "text": "优先保障居民用电，给错峰运行的机房减税",
+      "effects": [
+        { "type": "TaxIncomeMultiplierPct", "pct_delta": -10, "months": 2 },
+        { "type": "HappinessTempBonus", "delta": 5, "months": 2 }
+      ]
+    },
+    "option_b": {
+      "text": "向机房加征保供税，居民继续轮流限电",
+      "effects": [
+        { "type": "TaxIncomeMultiplierPct", "pct_delta": 5, "months": 2 },
+        { "type": "HappinessTempBonus", "delta": -6, "months": 2 }
+      ]
+    }
+  },
+  {
+    "template_id": "jobs_training",
+    "trigger": "jobs",
+    "topic": "再就业培训",
+    "option_a": {
+      "text": "市府出资培训转岗工人，安排带薪实习",
+      "effects": [
+        { "type": "TreasuryDelta", "amount_yuan": -3000 },
+        { "type": "EmploymentTempBonus", "jobs_delta": 150, "months": 6 }
+      ]
+    },
+    "option_b": {
+      "text": "给愿意带徒的企业减税，增设学徒岗",
+      "effects": [
+        { "type": "TaxIncomeMultiplierPct", "pct_delta": -10, "months": 4 },
+        { "type": "EmploymentTempBonus", "jobs_delta": 100, "months": 4 }
+      ]
+    }
+  },
+  {
+    "template_id": "jobs_quota",
+    "trigger": "jobs",
+    "topic": "AI 工厂用工配额",
+    "option_a": {
+      "text": "要求工厂保留人工岗位，提供税收减免",
+      "effects": [
+        { "type": "EmploymentTempBonus", "jobs_delta": 200, "months": 3 },
+        { "type": "TaxIncomeMultiplierPct", "pct_delta": -12, "months": 3 }
+      ]
+    },
+    "option_b": {
+      "text": "允许工厂缴费抵扣用工名额",
+      "effects": [
+        { "type": "TreasuryDelta", "amount_yuan": 1500 },
+        { "type": "HappinessTempBonus", "delta": -6, "months": 4 }
+      ]
+    }
+  },
+  {
+    "template_id": "ai_open_day",
+    "trigger": "ai",
+    "topic": "落成开放日",
+    "option_a": {
+      "text": "市府包场，邀请市民免费参观",
+      "effects": [
+        { "type": "TreasuryDelta", "amount_yuan": -1000 },
+        { "type": "HappinessTempBonus", "delta": 5, "months": 3 }
+      ]
+    },
+    "option_b": {
+      "text": "改办收费商展，向参展商征税",
+      "effects": [
+        { "type": "TaxIncomeMultiplierPct", "pct_delta": 5, "months": 3 },
+        { "type": "HappinessTempBonus", "delta": -3, "months": 3 }
+      ]
+    }
+  },
+  {
+    "template_id": "ai_hearing",
+    "trigger": "ai",
+    "topic": "数据安全听证会",
+    "option_a": {
+      "text": "公开听证，给配合数据审计的企业减税",
+      "effects": [
+        { "type": "TaxIncomeMultiplierPct", "pct_delta": -5, "months": 4 },
+        { "type": "HappinessTempBonus", "delta": 4, "months": 4 }
+      ]
+    },
+    "option_b": {
+      "text": "改为闭门审查，向运营方加征监管税",
+      "effects": [
+        { "type": "TaxIncomeMultiplierPct", "pct_delta": 8, "months": 4 },
+        { "type": "HappinessTempBonus", "delta": -5, "months": 4 }
+      ]
+    }
+  },
+  {
+    "template_id": "city_festival",
+    "trigger": "city",
+    "topic": "城市庆典",
+    "option_a": {
+      "text": "拨款办街头庆典，让街坊免费入场",
+      "effects": [
+        { "type": "TreasuryDelta", "amount_yuan": -2000 },
+        { "type": "HappinessTempBonus", "delta": 6, "months": 3 }
+      ]
+    },
+    "option_b": {
+      "text": "出售庆典冠名权，给赞助商预留看台",
+      "effects": [
+        { "type": "TreasuryDelta", "amount_yuan": 500 },
+        { "type": "HappinessTempBonus", "delta": -2, "months": 2 }
+      ]
+    }
+  },
+  {
+    "template_id": "city_invest",
+    "trigger": "city",
+    "topic": "招商引资",
+    "option_a": {
+      "text": "给落户企业减税，换取本地招聘承诺",
+      "effects": [
+        { "type": "TaxIncomeMultiplierPct", "pct_delta": -8, "months": 6 },
+        { "type": "EmploymentTempBonus", "jobs_delta": 120, "months": 6 }
+      ]
+    },
+    "option_b": {
+      "text": "收取园区入驻费，取消本地招工要求",
+      "effects": [
+        { "type": "TreasuryDelta", "amount_yuan": 1000 },
+        { "type": "EmploymentTempBonus", "jobs_delta": -50, "months": 3 }
+      ]
+    }
+  }
+]

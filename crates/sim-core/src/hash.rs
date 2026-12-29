@@ -173,7 +173,48 @@ pub fn compute_state_hash(state: &SimState, game_data_hash: &str) -> String {
         }
     }
 
+    // 旧轨迹没有提案明细，不追加标记、空列表长度或零金额。
+    if !state.active_policies.is_empty()
+        || !state.ai_proposal_history.is_empty()
+        || state.month_one_time_cents != 0
+    {
+        update_proposals(&mut hasher, state);
+    }
+
     hex_encode(&hasher.finalize())
+}
+
+fn update_proposals(hasher: &mut Sha256, state: &SimState) {
+    hasher.update(b"PROPOSALS_V1");
+    hasher.update(state.month_one_time_cents.to_le_bytes());
+    // 按冲突组固定编码，包含过期但尚未在 K2 移除的政策。
+    hasher.update((state.active_policies.len() as u64).to_le_bytes());
+    for (tag, group) in [
+        (0u8, sim_protocol::PolicyGroup::Happiness),
+        (1, sim_protocol::PolicyGroup::TaxIncome),
+        (2, sim_protocol::PolicyGroup::Employment),
+    ] {
+        for policy in state.active_policies.iter().filter(|p| p.group == group) {
+            hasher.update([tag]);
+            hasher.update(policy.value.to_le_bytes());
+            hasher.update(policy.start_tick.to_le_bytes());
+            hasher.update(policy.expires_at_tick.to_le_bytes());
+            hasher.update(policy.proposal_id.to_le_bytes());
+        }
+    }
+    // 历史顺序决定最近使用的模板，保留消费顺序。
+    hasher.update((state.ai_proposal_history.len() as u64).to_le_bytes());
+    for entry in &state.ai_proposal_history {
+        hasher.update(entry.proposal_id.to_le_bytes());
+        update_str(hasher, &entry.template_id);
+        hasher.update([match entry.result {
+            sim_protocol::ProposalResult::A => 0u8,
+            sim_protocol::ProposalResult::B => 1,
+            sim_protocol::ProposalResult::Shelved => 2,
+        }]);
+        hasher.update(entry.arrived_tick.to_le_bytes());
+        hasher.update(entry.resolved_tick.to_le_bytes());
+    }
 }
 
 fn update_str(hasher: &mut Sha256, s: &str) {

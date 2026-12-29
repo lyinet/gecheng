@@ -160,13 +160,13 @@ pub struct SimState {
     /// 已分配的最大提案 ID，壳层从下一号继续。回放依靠已消费的 ID 恢复上界。
     pub proposal_seq: u64,
     pub last_proposal_tick: u64,
-    /// 本轮提案状态只在内存维护。过期条目等到 K2 清理，读取时按 Tick 过滤。
-    #[serde(skip)]
+    /// 过期条目等到 K2 清理，读取时按 Tick 过滤。旧档没有提案明细。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub active_policies: Vec<ActivePolicy>,
-    #[serde(skip)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ai_proposal_history: Vec<ProposalHistoryEntry>,
     /// 本月已即时入账的提案收支，K2 只记账。
-    #[serde(skip)]
+    #[serde(default, skip_serializing_if = "is_zero_cents")]
     pub month_one_time_cents: i64,
     pub milestone_mask: u8,
     pub pending_proposals: u8,
@@ -201,6 +201,10 @@ pub struct SimState {
 }
 
 fn is_zero(value: &u8) -> bool {
+    *value == 0
+}
+
+pub(crate) fn is_zero_cents(value: &i64) -> bool {
     *value == 0
 }
 

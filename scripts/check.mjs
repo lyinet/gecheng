@@ -182,6 +182,98 @@ function validateBuilding(b, i) {
   return errs;
 }
 
+// sim-rules §9.1，字段与 sim_protocol::ProposalEffect 对齐。
+const PROPOSAL_EFFECT_RANGES = new Map([
+  ['TreasuryDelta', ['amount_yuan', -5000, 5000]],
+  ['HappinessTempBonus', ['delta', -10, 10]],
+  ['TaxIncomeMultiplierPct', ['pct_delta', -15, 15]],
+  ['EmploymentTempBonus', ['jobs_delta', -200, 500]],
+]);
+
+function validateProposalText(tag, text) {
+  if (typeof text !== 'string' || !text.trim() || /[\p{Number}{}]/u.test(text)) {
+    throw new Error(`${tag} 文案须非空且不能包含数字或占位符`);
+  }
+}
+
+function validateProposalOption(tag, option) {
+  validateProposalText(tag, option?.text);
+  if (!Array.isArray(option.effects)) throw new Error(`${tag} 缺少效果列表`);
+  let gain = false;
+  let cost = false;
+  for (const effect of option.effects) {
+    const range = PROPOSAL_EFFECT_RANGES.get(effect?.type);
+    if (!range) throw new Error(`${tag} 未知效果 ${effect?.type}`);
+    const [field, lo, hi] = range;
+    const value = effect[field];
+    if (!Number.isInteger(value) || value < lo || value > hi) {
+      throw new Error(`${tag} ${field}=${value} 须为 [${lo}, ${hi}] 的整数`);
+    }
+    if (effect.type === 'TreasuryDelta') {
+      if ('months' in effect) throw new Error(`${tag} TreasuryDelta 不能指定 months`);
+    } else if (!Number.isInteger(effect.months) || effect.months < 1 || effect.months > 6) {
+      throw new Error(`${tag} ${effect.type} 期限须为 1 至 6 个整月`);
+    }
+    if (value > 0) gain = true;
+    if (value < 0) cost = true;
+  }
+  if (!gain || !cost) throw new Error(`${tag} 必须同时包含收益和代价`);
+}
+
+function validateLocalTemplates() {
+  const readTemplates = (file) => {
+    let items;
+    try { items = JSON.parse(readFileSync(join(ROOT, 'packages/game-data', file), 'utf8')); }
+    catch (e) { throw new Error(`${file} 读取或解析失败：${e.message}`); }
+    if (!Array.isArray(items)) throw new Error(`${file} 须为数组`);
+    return items;
+  };
+  const proposals = readTemplates('proposal_templates.json');
+  const buzz = readTemplates('buzz_templates.json');
+  if (proposals.length !== 12) throw new Error(`提案模板应为 12 个，实际为 ${proposals.length}`);
+  if (buzz.length < 40) throw new Error(`热搜模板至少 40 条，实际为 ${buzz.length}`);
+
+  const ids = new Set();
+  const registerId = (item) => {
+    const id = item?.template_id;
+    if (typeof id !== 'string' || !id.trim()) throw new Error('template_id 缺失或为空');
+    if (ids.has(id)) throw new Error(`template_id 重复：${id}`);
+    ids.add(id);
+    return id;
+  };
+  const proposalTriggers = new Map([
+    ['deficit', ['deficit_bond', 'deficit_land']],
+    ['pollution', ['pollution_cap', 'pollution_green']],
+    ['power', ['power_subsidy', 'power_limit']],
+    ['jobs', ['jobs_training', 'jobs_quota']],
+    ['ai', ['ai_open_day', 'ai_hearing']],
+    ['city', ['city_festival', 'city_invest']],
+  ]);
+  for (const item of proposals) {
+    const id = registerId(item);
+    if (!proposalTriggers.get(item.trigger)?.includes(id)) {
+      throw new Error(`提案 ${id} 与触发类别 ${item.trigger} 不符合 §10.1`);
+    }
+    validateProposalText(`${id} 议题`, item.topic);
+    validateProposalOption(`${id} 选项 A`, item.option_a);
+    validateProposalOption(`${id} 选项 B`, item.option_b);
+  }
+
+  const missing = new Set([...proposalTriggers.keys(), 'daily']);
+  for (const item of buzz) {
+    const id = registerId(item);
+    if (item.trigger !== 'daily' && !proposalTriggers.has(item.trigger)) {
+      throw new Error(`${id} 未知热搜类别：${item.trigger}`);
+    }
+    missing.delete(item.trigger);
+    if (typeof item.text !== 'string' || !item.text.trim()) throw new Error(`${id} 热搜文案为空`);
+    const literal = item.text.replace(/\{(?:city_name|population|unemployment_rate)\}/g, '');
+    if (/[{}]/.test(literal)) throw new Error(`${id} 含未知或不完整的占位符：${item.text}`);
+  }
+  if (missing.size) throw new Error(`热搜缺少类别：${[...missing].join(', ')}`);
+  return `${proposals.length} 个提案与 ${buzz.length} 条热搜校验通过`;
+}
+
 function gameDataCheck(cur) {
   const notes = [];
   const buildingsPath = join(ROOT, 'packages/game-data/buildings.json');
@@ -212,6 +304,9 @@ function gameDataCheck(cur) {
     return { status: 'fail', note: `字段/数值范围校验失败 ${errors.length} 处：${errors.slice(0, 12).join('；')}${errors.length > 12 ? ' …' : ''}` };
   }
   notes.push('字段与数值范围校验通过');
+
+  try { notes.push(validateLocalTemplates()); }
+  catch (e) { return { status: 'fail', note: e.message }; }
 
   const profilePath = join(ROOT, 'packages/game-data/rules_profile.json');
   if (existsSync(profilePath)) {
@@ -286,7 +381,7 @@ function buildSteps(cur, tier) {
     if (r.status !== 0) return r;
     return sh('git', ['diff', '--exit-code', '--', 'packages/shared-protocol/src/generated.ts']);
   }, () => has('packages/shared-protocol/src/generated.ts'));
-  add('7 game-data 自检', '16 组建筑 / 字段与数值范围 / 临时规则关闭', () => {
+  add('7 game-data 自检', '16 组建筑 / 字段与数值范围 / 提案与热搜模板 / 临时规则关闭', () => {
     const r = gameDataCheck(cur);
     return { status: r.status === 'fail' ? 1 : 0, stdout: r.note + '\n', stderr: '', ms: 0, forceStatus: r.status };
   }, () => has('packages/game-data/buildings.json'));
