@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://github.com/lyinet/gecheng/blob/main/LICENSE"><img alt="许可证 MIT" src="https://img.shields.io/badge/license-MIT-green.svg"></a>
   <a href="VERSION"><img alt="打包版本 0.0.1.0" src="https://img.shields.io/badge/package-0.0.1.0-blue.svg"></a>
-  <a href="docs/roadmap.md"><img alt="开发进度 0.0.12.0 切片 5" src="https://img.shields.io/badge/development-0.0.12.0%20slice%205-teal.svg"></a>
+  <a href="docs/roadmap.md"><img alt="开发进度 0.0.12.0 已完成" src="https://img.shields.io/badge/development-0.0.12.0%20done-teal.svg"></a>
   <img alt="平台 macOS arm64" src="https://img.shields.io/badge/platform-macOS%20arm64-lightgrey.svg">
   <img alt="Tauri 2" src="https://img.shields.io/badge/Tauri-2-24C8DB.svg">
   <img alt="Rust" src="https://img.shields.io/badge/Rust-1.100.1-dea584.svg">
@@ -19,9 +19,7 @@
 
 格城是一款面向 macOS 的轻量城市建造策略游戏。在 64×64 的地图上铺路、划区、接通水电，让居民有房住、有工作。月底核对收支，再用污染和地价图层找出需要改善的街区。
 
-> **[0.0.11.0 AI 市政顾问（本地规则版）](docs/ipc-v0.0.11.0.md)已完成，可以从源码试玩。** 月结时人口达到 100 后，打开顶栏「AI 顾问」即可排查经营瓶颈、预览财政调整或定位推荐地块。
->
-> **0.0.12.0 仍在开发中。** 切片 5 已完成。新提案到达时，顶栏会显示「议会提案」徽标和 3 秒提示。点击徽标可在二选一提案卡上比较两种方案的利弊，也可以选择「稍后再议」。表决成功后，顶栏会立即刷新生效政策和剩余月数。切片 6 将完成双模 E2E 和 IPC 文档。
+> **[0.0.12.0 市民热搜与议会提案（本地模板版）](docs/ipc-v0.0.12.0.md)已完成，可以从源码试玩。** 打开「市民舆情」查看本城热搜。首个盈利月结算后，点击顶栏「议会提案」比较两种方案的利弊，立即表决或选择「稍后再议」。
 >
 > 尚未发布安装包。根目录 [`VERSION`](VERSION) 记录的打包版本仍为 `0.0.1.0`。
 
@@ -43,6 +41,7 @@
 | 算力中心 | 300 人解锁。首座满月运转贡献 ¥1,500 AI 附加税，第 2 座 ¥1,050，第 3 座起每座 ¥750。断供停产仍需维护 | ✅ 已实现 |
 | AI 自动化工厂 | 800 人解锁。每座运转时提供 10 个岗位，最多替代 60 个工业岗位。检查器显示原始、被替代和有效岗位，可对照失业率判断影响 | ✅ 已实现 |
 | AI 市政顾问 | [`0.0.11.0`](docs/ipc-v0.0.11.0.md) 达成 MS1 后，点击「AI 顾问」。右侧抽屉显示「本地规则模式」角标和 3 个快捷问题，可排查经营瓶颈、优化税率与收支或推荐扩建位置。每次最多显示 3 张动作卡。预览税率和水电拨款的「改动前 → 改动后」，再选「确认执行」或「忽略」。每份草案只能生效一次，满 3 个游戏月（900 Tick）过期，切城后失效。点击「定位查看」，镜头飞至推荐选址（青色框）或告警热点（橙红框）。高亮可切换、清除，也可与热力图同时显示 | ✅ 已完成 |
+| 市民热搜与议会提案 | [`0.0.12.0`](docs/ipc-v0.0.12.0.md) 「市民舆情」按期展示本城热搜，每期 2–3 条。新提案到达时，顶栏显示徽标和 3 秒提示。表决后立即显示生效政策和剩余月数。读档会恢复生效政策，丢弃未决提案 | ✅ 已完成 |
 | 存档 | [`0.0.7.0`](docs/ipc-v0.0.7.0.md) 提供 `slot-1..slot-3` 三个手动槽位，每 5 分钟自动存档，未变化时跳过并最多保留 5 份。坏档可显式「恢复最近自动存档」回退，未保存进度会触发关窗确认。仍兼容 [`0.0.6.0`](docs/ipc-v0.0.6.0.md) 的单槽接口 | ✅ 已实现 |
 
 设计目标是支持离线游玩、零遥测，安装包控制在 25 MB 以内。城市采用固定等距视角，建筑由代码生成。
@@ -56,7 +55,7 @@
 | 核心循环 | 0.0.0.1–0.0.0.4 | ✅ 已完成 | 铺路、住宅入住、月底收税 |
 | 各子系统 | 0.0.1.0–0.0.10.0 | ✅ 已实现 | 商业与工业、就业、水电、财政、环境、满意度、多槽位手动存读档、自动存档、坏档回退、启动大厅、预设地图、热力图与预警、起步清单、人口里程碑和 AI 建筑 |
 | AI 市政顾问（本地规则版） | [0.0.11.0](docs/ipc-v0.0.11.0.md) | ✅ 已完成 | A01–A20 本地诊断、财政草案预览与单次确认、指令回放、地块高亮与镜头定位 |
-| 市民热搜与议会提案（本地模板版） | 0.0.12.0 | 开发中 | 切片 1–3 已完成协议、回放、存档、调度和提案生命周期，提供 12 个提案模板和 44 条热搜模板，Tauri、HTTP 和 Mock 均支持查询与表决。切片 4 的「市民舆情」抽屉标注「本地模式」，展示当期和往期热搜。切片 5 已加入议会徽标、3 秒提示和二选一利弊卡片，支持「稍后再议」，表决成功后立即刷新顶栏政策。切片 6 将完成双模 E2E 和 IPC 文档。 |
+| 市民热搜与议会提案（本地模板版） | [0.0.12.0](docs/ipc-v0.0.12.0.md) | ✅ 已完成 | 12 个提案模板、44 条热搜模板、当期与往期热搜、二选一表决、自动搁置、限时政策、存档与回放 |
 | 接入大模型 | 0.0.13.0–0.0.13.1 | 规划中 | 可选的 OpenAI 兼容接口，失败时回退到本地模板 |
 | 打磨与试玩准备 | 0.0.14.0–0.0.14.2 | 规划中 | 本地试玩统计、诊断包、数值校准、画面和操作打磨 |
 | MVP 测试版 | 0.1.0.0 | 规划中 | 通过全部门禁后向首批试玩者分发 macOS arm64 安装包 |
@@ -81,7 +80,7 @@ flowchart LR
     HTTP --> CORE
 ```
 
-参阅[技术架构](docs/tech-architecture.md)、[模拟规则](docs/sim-rules.md)和[项目总览](docs/final-plan.md)。接口说明见[AI 市政顾问](docs/ipc-v0.0.11.0.md)、[人口里程碑与 AI 建筑](docs/ipc-v0.0.10.0.md)、[热力图与预警](docs/ipc-v0.0.9.0.md)、[启动大厅与预设地图](docs/ipc-v0.0.8.0.md)、[多槽位、自动存档与坏档回退](docs/ipc-v0.0.7.0.md)、[单槽位存读档](docs/ipc-v0.0.6.0.md)和[环境与满意度](docs/ipc-v0.0.5.0.md)。
+参阅[技术架构](docs/tech-architecture.md)、[模拟规则](docs/sim-rules.md)和[项目总览](docs/final-plan.md)。接口说明见[市民热搜与议会提案](docs/ipc-v0.0.12.0.md)、[AI 市政顾问](docs/ipc-v0.0.11.0.md)、[人口里程碑与 AI 建筑](docs/ipc-v0.0.10.0.md)、[热力图与预警](docs/ipc-v0.0.9.0.md)、[启动大厅与预设地图](docs/ipc-v0.0.8.0.md)、[多槽位、自动存档与坏档回退](docs/ipc-v0.0.7.0.md)、[单槽位存读档](docs/ipc-v0.0.6.0.md)和[环境与满意度](docs/ipc-v0.0.5.0.md)。
 
 ## 版本号说明（四段式 A.B.C.D）
 
@@ -232,6 +231,23 @@ pnpm exec playwright test tests/e2e/specs/v00100-milestones-ai.spec.ts
 pnpm exec playwright test tests/e2e/specs/v00110-advisor.spec.ts
 ```
 
+### 0.0.12.0 验证结果
+
+| 宿主机检查 | 结果 |
+| :--- | :--- |
+| `cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`pnpm typecheck` | 全部通过 |
+| `cargo test --workspace` | 61 个套件，602 项通过，0 失败 |
+| Vitest（`pnpm test:unit`） | 41 个文件，521 项通过，0 失败 |
+| Playwright 全量（Mock） | 111 项通过，4 项跳过（其中 0.0.12.0 专项 3 项全部通过：[议会卡片](tests/e2e/specs/v00120-council-card.spec.ts) 1 项、[提案与舆情](tests/e2e/specs/v00120-proposals.spec.ts) 2 项） |
+| Playwright 专项（真内核 HTTP） | 4 项全部通过，覆盖市民舆情、议会表决与重复提交拒绝、读档丢弃未决提案和保留生效政策（已设置专用 `SIMCITY_SAVE_DIR`） |
+| `pnpm check:full` | 通过（1–11 及 F1–F4 全绿；重新导出 `generated.ts` 无差异） |
+
+单独运行提案与舆情的 Mock 用例可用以下命令。
+
+```bash
+pnpm exec playwright test tests/e2e/specs/v00120-proposals.spec.ts
+```
+
 ### 浏览器真内核验证
 
 Playwright 默认使用 `MockSimBridge`，跳过仅支持真内核的用例。验证 Rust 内核时，请在两个终端将 `SIMCITY_SAVE_DIR` 设为**同一个专用测试目录**。大厅用例会在每次测试前后清理存档并重置城市。未设置该变量时，`v0080-lobby-maps` 和依赖空槽或损坏文件的 `v0060-save-load`、`v0070-multi-slot` 真内核用例会跳过。
@@ -248,10 +264,11 @@ SIMCITY_BROWSER_HTTP=1 pnpm exec playwright test \
   tests/e2e/specs/v0090-heatmap-alerts.spec.ts \
   tests/e2e/specs/v0091-starter-checklist.spec.ts \
   tests/e2e/specs/v00100-milestones-ai.spec.ts \
-  tests/e2e/specs/v00110-advisor.spec.ts
+  tests/e2e/specs/v00110-advisor.spec.ts \
+  tests/e2e/specs/v00120-proposals.spec.ts
 ```
 
-环境、热力图与预警、起步清单、里程碑与 AI 建筑、市政顾问用例都会在每条测试前后重置本地服务中的城市。请使用专门的测试实例，端口设置和手动试玩步骤见[浏览器验收指南](docs/browser-acceptance.md)。
+环境、热力图与预警、起步清单、里程碑与 AI 建筑、市政顾问、议会提案与市民舆情套件都会在每条测试前后重置本地服务中的城市。议会存读档用例还会写入并清理 `slot-1`。请使用专门的测试实例，端口设置和手动试玩步骤见[浏览器验收指南](docs/browser-acceptance.md)。
 
 ## 参与贡献
 
