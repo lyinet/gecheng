@@ -18,9 +18,47 @@ const TOO_LARGE: &str = "诊断包超出 ZIP 大小限制";
 type ExportResult<T> = Result<T, &'static str>;
 
 pub(crate) struct ExportPaths {
-    pub data: PathBuf,
-    pub saves: PathBuf,
-    pub logs: Option<PathBuf>,
+    pub(crate) data: PathBuf,
+    pub(crate) saves: PathBuf,
+    pub(crate) logs: Option<PathBuf>,
+}
+
+pub fn export_for_http(
+    data: PathBuf,
+    saves: PathBuf,
+    target: &Path,
+    current_city: &str,
+) -> ExportResult<u64> {
+    ExportPaths {
+        data,
+        saves,
+        logs: None,
+    }
+    .export(target, current_city)
+}
+
+/// 只在导出失败时匹配扫描器的类别，避免在桥接层复制规则表。
+pub fn is_scan_category(message: &str) -> bool {
+    matches!(message, "已配置密钥" | "城市名")
+        || Scanner::new(None, Vec::new()).is_ok_and(|scanner| {
+            scanner
+                .patterns
+                .iter()
+                .any(|(category, _)| *category == message)
+        })
+}
+
+#[test]
+fn scan_categories_cover_all_rules() -> ExportResult<()> {
+    assert!(is_scan_category("已配置密钥"));
+    assert!(is_scan_category("城市名"));
+    let scanner = Scanner::new(None, Vec::new())?;
+    assert_eq!(scanner.patterns.len(), 4);
+    for (category, _) in &scanner.patterns {
+        assert!(is_scan_category(category));
+    }
+    assert!(!is_scan_category("无法写入诊断包"));
+    Ok(())
 }
 
 impl ExportPaths {

@@ -338,6 +338,19 @@ export class MockSimBridge implements SimBridge {
   };
   private aiKeyConfigured = false;
   private aiProbes = { date: "", used_today: 0 };
+  private diagExportOutcome: "saved" | "cancelled" | "scan_aborted" = "saved";
+
+  public setDiagExportOutcome(outcome: "saved" | "cancelled" | "scan_aborted"): void {
+    this.diagExportOutcome = outcome;
+  }
+
+  public async diagExport(): Promise<import("./bridge").DiagExportResult> {
+    if (this.diagExportOutcome === "scan_aborted") {
+      throw Object.assign(new Error("诊断包扫描中止"), { code: "diag_scan_aborted" });
+    }
+    if (this.diagExportOutcome === "cancelled") return { status: "cancelled" };
+    return { status: "saved", bytes: 1024 };
+  }
 
   public async aiGetConfig(): Promise<AiConfigView> {
     return { config: { ...this.aiConfig }, key_configured: this.aiKeyConfigured };

@@ -156,6 +156,10 @@ export function createSimBridge(): BridgeBundle {
       stats.invokeCount += 1;
       return validateFreeQuestion(await mock.advisorFreeQuestion(request));
     },
+    async diagExport() {
+      stats.invokeCount += 1;
+      return mock.diagExport();
+    },
     async aiGetConfig() {
       stats.invokeCount += 1;
       return validateAiConfigView(await mock.aiGetConfig());

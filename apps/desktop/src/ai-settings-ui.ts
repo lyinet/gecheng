@@ -1,5 +1,5 @@
 import { AI_PRESETS } from "../../../packages/shared-protocol/src/ai-presets";
-import type { SimBridge } from "../../../packages/shared-protocol/src/bridge";
+import type { DiagExportResult, SimBridge } from "../../../packages/shared-protocol/src/bridge";
 import type {
   AiConfigView,
   AiConnectionTestResult,
@@ -12,6 +12,29 @@ export type AiSettingsBridge = Pick<
   SimBridge,
   "aiGetConfig" | "aiSetConfig" | "aiClearKey" | "aiTestConnection" | "aiUsageToday"
 >;
+
+export type SettingsDrawerBridge = AiSettingsBridge & Pick<SimBridge, "diagExport">;
+
+function isScanAbort(error: unknown): boolean {
+  const fields = typeof error === "object" && error !== null ? error : null;
+  const code = fields && "code" in fields ? fields.code : undefined;
+  const message = fields && "message" in fields ? fields.message : error;
+  if (typeof code === "string" && /^(?:diag_(?:export_)?)?scan_aborted$/i.test(code)) return true;
+  return typeof message === "string" && (
+    message === "城市名" || message === "已配置密钥" || message.includes("扫描中止")
+  );
+}
+
+export function diagExportNotice(
+  outcome: DiagExportResult | { status: "failed"; error: unknown },
+): { role: "status" | "alert"; text: string } {
+  if (outcome.status === "saved") return { role: "status", text: "诊断包已导出" };
+  if (outcome.status === "cancelled") return { role: "status", text: "已取消导出诊断包" };
+  return {
+    role: "alert",
+    text: isScanAbort(outcome.error) ? "诊断包未通过安全检查，已停止导出" : "诊断包导出失败",
+  };
+}
 
 export interface AiSettingsView {
   config: AiProviderConfig | null;

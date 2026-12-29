@@ -173,6 +173,23 @@ export class TauriSimBridge implements SimBridge {
     }
   }
 
+  public async diagExport(): ReturnType<SimBridge["diagExport"]> {
+    try {
+      this.stats.invokeCount += 1;
+      const choice = await invoke<{ status?: unknown; path?: unknown }>("diag_choose_export_path");
+      if (choice?.status === "cancelled") return { status: "cancelled" };
+      if (choice?.status !== "chosen" || typeof choice.path !== "string" || !choice.path.startsWith("/")) {
+        throw new Error("诊断包保存位置无效");
+      }
+      this.stats.invokeCount += 1;
+      const bytes = await invoke<number>("diag_export", { targetPath: choice.path });
+      if (!Number.isSafeInteger(bytes) || bytes < 0) throw new Error("诊断包大小无效");
+      return { status: "saved", bytes };
+    } catch (error) {
+      throw queryError(error);
+    }
+  }
+
   private async invokeAi(command: string, args?: { request: AiConfigUpdateRequest }): Promise<unknown> {
     this.stats.invokeCount += 1;
     try {

@@ -421,6 +421,19 @@ fn sim_unsubscribe_state(
     Ok(())
 }
 
+pub mod diagnostics;
+
+#[tauri::command]
+async fn diag_choose_export_path() -> Result<diagnostics::ExportChoice, IpcError> {
+    tauri::async_runtime::spawn_blocking(diagnostics::choose_export_path)
+        .await
+        .unwrap_or(Err("系统保存对话框不可用"))
+        .map_err(|message| IpcError {
+            code: IpcErrorCode::InternalError,
+            message: message.to_owned(),
+        })
+}
+
 #[tauri::command]
 fn diag_export(
     target_path: String,
@@ -433,7 +446,11 @@ fn diag_export(
         .export(std::path::Path::new(&target_path), &city)
         .map_err(|message| IpcError {
             code: IpcErrorCode::InternalError,
-            message: message.to_owned(),
+            message: if diagnostics::is_scan_category(message) {
+                "诊断包扫描中止".to_owned()
+            } else {
+                message.to_owned()
+            },
         })
 }
 
@@ -516,6 +533,7 @@ pub fn build_app<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         .invoke_handler(tauri::generate_handler![
             sim_get_full_snapshot,
             sim_get_snapshot,
+            diag_choose_export_path,
             diag_export,
             sim_save_game,
             sim_load_game,

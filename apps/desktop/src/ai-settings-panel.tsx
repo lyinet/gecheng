@@ -3,11 +3,45 @@ import { AI_PRESETS, isAiPreset } from "../../../packages/shared-protocol/src/ai
 import {
   applyAiPreset,
   createAiSettingsController,
+  diagExportNotice,
   EMPTY_AI_SETTINGS_VIEW,
-  type AiSettingsBridge,
+  type SettingsDrawerBridge,
 } from "./ai-settings-ui";
 
-export function AiSettingsDrawer({ bridge, onClose }: { bridge: AiSettingsBridge; onClose: () => void }) {
+function DiagExportButton({ bridge }: { bridge: Pick<SettingsDrawerBridge, "diagExport"> }) {
+  const [result, setResult] = useState<ReturnType<typeof diagExportNotice> | "pending" | null>(null);
+  const inFlight = useRef(false);
+
+  useEffect(() => () => {
+    inFlight.current = false;
+  }, []);
+
+  async function exportDiagnostics() {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setResult("pending");
+    try {
+      const outcome = await bridge.diagExport();
+      if (inFlight.current) setResult(diagExportNotice(outcome));
+    } catch (error) {
+      if (inFlight.current) setResult(diagExportNotice({ status: "failed", error }));
+    } finally {
+      inFlight.current = false;
+    }
+  }
+
+  return (
+    <div>
+      <button type="button" className="hud-action-button" data-testid="diag-export"
+        disabled={result === "pending"} onClick={() => void exportDiagnostics()}>
+        {result === "pending" ? "导出中…" : "导出诊断包"}
+      </button>
+      {result && result !== "pending" && <p role={result.role}>{result.text}</p>}
+    </div>
+  );
+}
+
+export function AiSettingsDrawer({ bridge, onClose }: { bridge: SettingsDrawerBridge; onClose: () => void }) {
   const [view, setView] = useState(EMPTY_AI_SETTINGS_VIEW);
   const password = useRef<HTMLInputElement>(null);
   const controller = useMemo(() => createAiSettingsController(bridge, setView, {
@@ -33,7 +67,7 @@ export function AiSettingsDrawer({ bridge, onClose }: { bridge: AiSettingsBridge
           关闭
         </button>
       </div>
-      <div className="advisor-drawer-body ai-settings-body" aria-busy={busy}>
+      <div className="advisor-drawer-body ai-settings-body">
         {phase === "loading" && <p role="status">正在读取 AI 配置…</p>}
         {phase === "error" && (
           <button type="button" className="hud-action-button" onClick={() => void controller.refresh()}>
@@ -41,7 +75,7 @@ export function AiSettingsDrawer({ bridge, onClose }: { bridge: AiSettingsBridge
           </button>
         )}
         {config && (
-          <fieldset className="ai-settings-fields" disabled={busy}>
+          <fieldset className="ai-settings-fields" disabled={busy} aria-busy={busy}>
             <label className="ai-settings-switch">
               <input type="checkbox" role="switch" checked={config.enabled}
                 onChange={(event) => controller.edit({ enabled: event.currentTarget.checked })} />
@@ -105,6 +139,7 @@ export function AiSettingsDrawer({ bridge, onClose }: { bridge: AiSettingsBridge
         )}
         {notice && <p role="status">{notice}</p>}
         {error && <p role="alert">{error}</p>}
+        <DiagExportButton bridge={bridge} />
       </div>
     </aside>
   );

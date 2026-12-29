@@ -12,6 +12,9 @@
 //! 未设置时使用本进程专属临时目录。安全边界：只绑 127.0.0.1，
 //! 不要改成 0.0.0.0 对外暴露——接口无鉴权，仅供本机验收。
 
+#[path = "sim_http/diag_export.rs"]
+mod diag_export_http;
+
 use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -373,6 +376,7 @@ fn route_with_ai<'a>(
                 Err(e) => map_invalid_argument(e),
             }
         }
+        ("POST", "/api/diag_export") => diag_export_http::handle(state, body),
         ("POST", "/api/advisor_free_question") => advisor_free_question(state, advisor(), body),
         ("GET" | "POST", "/api/ai_get_config") => ai_response(advisor().config_view()),
         ("POST", "/api/ai_set_config") => match serde_json::from_slice(body) {

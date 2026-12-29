@@ -163,6 +163,21 @@ export class HttpSimBridge implements SimBridge {
     );
   }
 
+  public async diagExport(): ReturnType<SimBridge["diagExport"]> {
+    this.stats.invokeCount += 1;
+    const result = await this.post<{ status?: unknown; bytes?: unknown }>("/api/diag_export", {});
+    if (result?.status === "cancelled") return { status: "cancelled" };
+    if (
+      result?.status === "saved" &&
+      typeof result.bytes === "number" &&
+      Number.isSafeInteger(result.bytes) &&
+      result.bytes >= 0
+    ) {
+      return { status: "saved", bytes: result.bytes };
+    }
+    throw new Error("诊断包导出响应无效");
+  }
+
   public async aiGetConfig(): Promise<AiConfigView> {
     this.stats.invokeCount += 1;
     return validateAiConfigView(await this.post<unknown>("/api/ai_get_config", {}));

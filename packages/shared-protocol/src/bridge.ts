@@ -53,6 +53,10 @@ export function assertProposalVote(args: [number, "a" | "b"]): void {
   }
 }
 
+export type DiagExportResult =
+  | { status: "saved"; bytes: number }
+  | { status: "cancelled" };
+
 /**
  * 模拟桥接同构接口（tech-architecture §2.3，D-T-01）
  * TauriBridge 与 MockSimBridge 均实现本接口；前端业务层严禁直接导入 @tauri-apps/api。
@@ -68,6 +72,7 @@ export interface SimBridge {
   proposalResolve(proposalId: number, option: "a" | "b"): Promise<CommandResult>;
   advisorDiagnose(query: AdvisorQueryKind): Promise<AdvisorResponse>;
   advisorFreeQuestion(request: AdvisorFreeQuestionRequest): Promise<AdvisorFreeQuestionResponse>;
+  diagExport(): Promise<DiagExportResult>;
   aiGetConfig(): Promise<AiConfigView>;
   aiSetConfig(request: AiConfigUpdateRequest): Promise<AiConfigView>;
   aiClearKey(): Promise<AiConfigView>;
