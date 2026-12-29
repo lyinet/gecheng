@@ -14,6 +14,7 @@ pub mod ai_quota;
 pub mod ai_rewrite;
 pub mod ai_secrets;
 pub mod autosave;
+pub mod diag_export;
 pub mod playtest_metrics;
 pub mod save_repository;
 pub mod service;
@@ -420,6 +421,22 @@ fn sim_unsubscribe_state(
     Ok(())
 }
 
+#[tauri::command]
+fn diag_export(
+    target_path: String,
+    state: State<'_, SharedSim>,
+    paths: State<'_, diag_export::ExportPaths>,
+) -> Result<u64, IpcError> {
+    // 快照命令返回时服务锁已释放。目录遍历、校验和归档均在锁外完成。
+    let city = sim_get_full_snapshot(state)?.city_name;
+    paths
+        .export(std::path::Path::new(&target_path), &city)
+        .map_err(|message| IpcError {
+            code: IpcErrorCode::InternalError,
+            message: message.to_owned(),
+        })
+}
+
 /// 安装脱敏 panic hook，防止意外崩溃把敏感路径写进外部日志。
 fn install_panic_hook() {
     std::panic::set_hook(Box::new(|info| {
@@ -458,7 +475,7 @@ pub fn build_app<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
                     std::env::temp_dir().join(format!("gecheng-ai-{}", std::process::id()))
                 });
             let advisor = AiAdvisor::new(ai_dir.clone());
-            let recorder = advisor.playtest_recorder(ai_dir);
+            let recorder = advisor.playtest_recorder(ai_dir.clone());
             let buzz = advisor.buzz_scheduler();
             app.manage(advisor);
             let preferred = app
@@ -480,6 +497,11 @@ pub fn build_app<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
                     let _ = std::fs::create_dir_all(&fallback);
                     fallback
                 });
+            app.manage(diag_export::ExportPaths {
+                data: ai_dir,
+                saves: root.clone(),
+                logs: app.path().app_log_dir().ok(),
+            });
             let repository = LocalSaveRepository::new(root);
             let managed = app.state::<SharedSim>();
             if let Ok(mut service) = managed.service.lock() {
@@ -494,6 +516,7 @@ pub fn build_app<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         .invoke_handler(tauri::generate_handler![
             sim_get_full_snapshot,
             sim_get_snapshot,
+            diag_export,
             sim_save_game,
             sim_load_game,
             sim_get_save_slot_info,
